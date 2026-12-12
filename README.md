@@ -1,47 +1,75 @@
 # Vodka NoMesh
 
-[**Download v0.8.0 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/vodka-nomesh-v0.8.0-win64.zip) · [SHA-256](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/SHA256SUMS.txt) · [Release notes](docs/releases/v0.8.0.md)
+[**Download v0.8.3 for Windows x64 (pre-release)**](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.3/vodka-nomesh-v0.8.3-rc1-win64.zip) · [SHA-256](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.3/SHA256SUMS-083.txt) · [Release notes](docs/releases/v0.8.3.md)
+
+[Previous stable release v0.8.0](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/vodka-nomesh-v0.8.0-win64.zip) · [SHA-256](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/SHA256SUMS.txt) · [Release notes](docs/releases/v0.8.0.md)
 
 Vodka NoMesh translates mesh shader work into compute and raster passes for Direct3D 12 GPUs without native mesh shaders. It also includes compatibility paths for missing barycentrics and ray tracing.
 
 | Choose | When to use it | Executable |
 | --- | --- | --- |
-| **Vodka v0.8.0** · default branch | Start here for XeSS upscaling and frame generation, the Vodka launcher and the latest mesh fixes. | `vodka.exe` |
+| **Vodka v0.8.3** · pre-release | Try the lighting and AMD changes with XeSS upscaling and frame generation. | `vodka.exe` |
 | [LARP v0.7.0](https://github.com/cgz12345/larp-nomesh-patch/tree/larp-patch) | Use the original LARP release if it runs better on your system or you need a comparison. | `larp.exe` |
 
 > **v0.7.1 was withdrawn** after reports of crashes and rendering regressions. I released it without enough gameplay testing, and I’m sorry for the time you spent troubleshooting. Please keep your saves and shader cache when changing versions.
 
 ## First launch
 
-1. Extract the entire Windows ZIP into its own writable folder. Keep the bundled DLLs and shader directories together. Use separate folders for Vodka and LARP.
-2. **Precompile shaders before playing.** Use the PowerShell commands below with your game folder. Allow the first pass to finish. Some scene-specific pipelines may still compile during play.
-3. Run `Play-LARP-NoMesh.cmd` from this package and select your game executable. The script starts `vodka.exe`. For the graphical launcher, open `vodka-launcher.exe`.
-4. Press **F10** for settings. Restart after changing resolution or selecting XeSS frame generation.
+Extract the whole ZIP into a new writable folder. Keep the DLLs and shader folders together. Use the same launcher and cache for preparation and play.
 
-### Precompile shaders
+### Recommended settings
 
-Open PowerShell in the extracted Vodka folder. Replace the example path with your game directory. The commands use the command launcher’s default cache folder.
+On my **Tesla V100 16 GB**, I use **1664×936**, **XeSS Balanced** for upscaling and **XeSS frame generation 2×**. Selecting 1680×1050 fell back to 1664×936 on my system. Start with automatic memory budgets. Restart after changing resolution or frame generation. If performance is poor, try 1280×720 with frame generation off to check base FPS.
+
+### Recommended — prepare shaders before playing
+
+1. Open `vodka-launcher.exe` and select your game folder.
+2. In **Settings → Advanced**, search for **Lazy Pipeline Compilation** and leave it **off**.
+3. Click **Prepare Shaders** and wait for it to finish. Then click **Play**. Let the initial pipeline loading finish too.
+4. Keep the cache between runs. Some effects can still stutter the first time you see them.
+
+### Start sooner — skip the separate preparation step
+
+In **Settings → Advanced**, enable **Lazy Pipeline Compilation**, then click **Play** directly. Skip **Prepare Shaders**. The game still prepares compute and previously used graphics pipelines while loading. New graphics pipelines compile as needed, so entering a new area can briefly reduce FPS. To return to full preloading, turn the option off and follow the recommended steps above.
+
+### PowerShell alternative
+
+Open PowerShell in the extracted folder. Choose **one** of the following methods. Replace the example path with the folder containing `game_scarlett_master.exe`.
+
+**Prepare first, then play** (recommended)
 
 ```powershell
-$env:LARP_GAME_DIR = 'D:\Games\YourGame'
+$game = 'D:\Games\YourGame'
 $env:LARP_CACHE_DIR = Join-Path $PWD 'cache'
 $env:LARP_SHADER_REPLACE = Join-Path $PWD 'shader-replace'
-.\vodka.exe prepare-shaders --pipelines "$env:LARP_GAME_DIR"
+.\vodka.exe prepare-shaders "$game"
+if ($LASTEXITCODE -eq 0) {
+    .\Play-LARP-NoMesh.cmd -GameExe "$game\game_scarlett_master.exe"
+}
 ```
 
-If memory is tight, append `--jobs 4`. Keep the cache between sessions.
+If memory is tight, add `--jobs 4` to the preparation command. The launcher normally skips the optional `--pipelines` driver check. Leave that flag out for ordinary play.
 
-**Known issue (RX 5700 XT / AMD shader preparation crash):** if the command above fails with `0xC0000005`, try the same command without `--pipelines` to cache translations without driver PSO checks. Keep the cache and report the last console output in [#58](https://github.com/cgz12345/larp-nomesh-patch/issues/58). The PowerShell precompile procedure worked on my V100; success on AMD RDNA1 is not yet confirmed. See the [v0.8.0 known issue](docs/releases/v0.8.0.md#known-issue-shader-compilation-crashes-especially-rx-5700-xt).
+**Start directly and allow menu input during warmup** (optional)
 
-## Recommended settings
+```powershell
+$game = 'D:\Games\YourGame'
+$env:LARP_LAZY_PIPELINES = '1'
+$env:LARP_NO_HOLD = '1'
+.\Play-LARP-NoMesh.cmd -GameExe "$game\game_scarlett_master.exe"
+```
 
-On the **Tesla V100 16 GB**, my preferred setup is **1664×936**, **XeSS Balanced** and **XeSS frame generation 2×**. The local run fell back from 1680×1050 to 1664×936. The SDK reported `shown=2` during gameplay. To check your own result, look for `XeSS frame generation: generating` and compare presents per second with pictures shown in the log.
+`LARP_LAZY_PIPELINES` defers unseen graphics pipelines. `LARP_NO_HOLD` releases the startup menu input hold. Neither removes all loading or compilation stalls. Close this PowerShell window after playing to discard these session settings.
+
+## Hardware notes
+
+To verify XeSS 2×, compare presents per second with pictures shown in the log during steady gameplay.
 
 | GPU | Evidence and limits |
 | --- | --- |
 | NVIDIA Volta | Local V100 gameplay confirmed XeSS 2× output. |
 | NVIDIA Pascal | GTX 10-series users have reported lighting artifacts and GPU hangs on earlier builds. [#18](https://github.com/cgz12345/larp-nomesh-patch/issues/18) · [#48](https://github.com/cgz12345/larp-nomesh-patch/issues/48) |
-| AMD RDNA 1 | The AMD compatibility path is included. RX 5600 XT and RX 5700 XT reports cover LARP v0.7.0. Vodka v0.8.0 still needs confirmation on these cards. [#6](https://github.com/cgz12345/larp-nomesh-patch/issues/6) · [#19](https://github.com/cgz12345/larp-nomesh-patch/issues/19) |
+| AMD RDNA 1 | v0.8.3 includes compatibility changes. RX 5700 XT world entry remains unverified. [#61](https://github.com/cgz12345/larp-nomesh-patch/issues/61) · [#65](https://github.com/cgz12345/larp-nomesh-patch/issues/65) |
 
 XeSS frame generation depends on the GPU and driver. Intel recommends Radeon RX 6000 or newer for AMD systems. [Intel XeSS hardware guidance](https://www.intel.com/content/www/us/en/developer/topic-technology/gamedev/xess.html)
 
