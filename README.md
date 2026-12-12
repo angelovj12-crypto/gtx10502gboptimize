@@ -1,6 +1,6 @@
 # Vodka NoMesh
 
-[**Download v0.8.3 for Windows x64 (pre-release)**](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.3/vodka-nomesh-v0.8.3-rc1-win64.zip) · [SHA-256](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.3/SHA256SUMS-083.txt) · [Release notes](docs/releases/v0.8.3.md)
+[**Download v0.8.3 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.3/vodka-nomesh-v0.8.3-rc1-win64.zip) · [SHA-256](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.3/SHA256SUMS-083.txt) · [Release notes](docs/releases/v0.8.3.md)
 
 [Previous stable release v0.8.0](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/vodka-nomesh-v0.8.0-win64.zip) · [SHA-256](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/SHA256SUMS.txt) · [Release notes](docs/releases/v0.8.0.md)
 
@@ -8,7 +8,7 @@ Vodka NoMesh translates mesh shader work into compute and raster passes for Dire
 
 | Choose | When to use it | Executable |
 | --- | --- | --- |
-| **Vodka v0.8.3** · pre-release | Try the lighting and AMD changes with XeSS upscaling and frame generation. | `vodka.exe` |
+| **Vodka v0.8.3** · stable release | Try the lighting and AMD changes with XeSS upscaling and frame generation. | `vodka.exe` |
 | [LARP v0.7.0](https://github.com/cgz12345/larp-nomesh-patch/tree/larp-patch) | Use the original LARP release if it runs better on your system or you need a comparison. | `larp.exe` |
 
 > **v0.7.1 was withdrawn** after reports of crashes and rendering regressions. I released it without enough gameplay testing, and I’m sorry for the time you spent troubleshooting. Please keep your saves and shader cache when changing versions.
