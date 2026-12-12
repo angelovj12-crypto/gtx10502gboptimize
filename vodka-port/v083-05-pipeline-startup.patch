@@ -1,0 +1,892 @@
+diff --git a/apps/larp/src/translate.rs b/apps/larp/src/translate.rs
+--- a/apps/larp/src/translate.rs
++++ b/apps/larp/src/translate.rs
+@@ -890,27 +890,75 @@
+ /// The bytes of shader containers [`prepare_shaders`] holds at once, about.
+ const PREPARE_BATCH: usize = 256 << 20;
+ 
+-/// Every shader container in the files under `paths`, by its bytes.
+-fn each_container(paths: &[PathBuf], mut f: impl FnMut(std::borrow::Cow<'_, [u8]>)) {
+-    for root in paths {
+-        for entry in walkdir::WalkDir::new(root)
+-            .into_iter()
+-            .filter_map(Result::ok)
+-        {
+-            if !entry.file_type().is_file()
+-                || entry.metadata().map_or(0, |m| m.len()) > MAX_FILE
+-            {
+-                continue;
+-            }
+-            let Ok(data) = std::fs::read(entry.path()) else {
+-                continue;
+-            };
+-            for src in sources(&data) {
+-                if let Some(bytes) = src.bytes() {
+-                    f(bytes);
+-                }
+-            }
+-        }
++fn input_files(paths: &[PathBuf]) -> impl Iterator<Item = walkdir::DirEntry> {
++    paths.iter().flat_map(walkdir::WalkDir::new).filter_map(Result::ok).filter(|entry| {
++        entry.file_type().is_file() && entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE)
++    })
++}
++
++/// Visit a file's readable containers, including duplicates that can still
++/// supply a shader if another file disappears before translation.
++fn visit_containers(path: &Path, mut visit: impl FnMut(std::borrow::Cow<'_, [u8]>)) -> bool {
++    let Ok(data) = std::fs::read(path) else { return false };
++    let mut found = false;
++    for src in sources(&data) {
++        if let Some(bytes) = src.bytes() {
++            found = true;
++            visit(bytes);
++        }
++    }
++    found
++}
++
++/// Count the unique shaders for progress and remember which files to revisit.
++/// The launcher displays "containers" lines before the total is known.
++fn scan_containers(paths: &[PathBuf]) -> (HashSet<blake3::Hash>, HashSet<PathBuf>) {
++    use std::io::Write as _;
++    let mut seen = HashSet::new();
++    let mut files = HashSet::new();
++    let mut last = std::time::Instant::now();
++    let mut report = |files: usize, unique: usize| {
++        if last.elapsed().as_secs() >= 2 {
++            println!("containers   scanning for shaders (files scanned: {files}, unique shaders: {unique})");
++            let _ = std::io::stdout().flush();
++            last = std::time::Instant::now();
++        }
++    };
++    println!("containers   scanning for shaders");
++    let _ = std::io::stdout().flush();
++    for (scanned, entry) in input_files(paths).enumerate() {
++        if visit_containers(entry.path(), |bytes| {
++            seen.insert(blake3::hash(&bytes));
++            report(scanned, seen.len());
++        }) {
++            files.insert(entry.into_path());
++        }
++        report(scanned + 1, seen.len());
++    }
++    (seen, files)
++}
++
++/// Walk again to preserve the size and symlink checks if the tree changed,
++/// but only reopen the files where the first pass found containers.
++fn remaining_containers(
++    paths: &[PathBuf],
++    mut files: HashSet<PathBuf>,
++    seen: &mut HashSet<blake3::Hash>,
++    mut visit: impl FnMut(Vec<u8>),
++) {
++    for entry in input_files(paths) {
++        if seen.is_empty() || files.is_empty() {
++            break;
++        }
++        let path = entry.path();
++        if !files.remove(path) {
++            continue;
++        }
++        visit_containers(path, |bytes| {
++            if seen.remove(&blake3::hash(&bytes)) {
++                visit(bytes.into_owned());
++            }
++        });
+     }
+ }
+ 
+@@ -941,14 +989,7 @@
+     );
+     let _ = std::io::stdout().flush();
+ 
+-    // First pass: count the unique shader containers across all input paths
+-    // so we report accurate PROGRESS done/total counts, keeping only their
+-    // hashes.
+-    let mut seen: HashSet<blake3::Hash> = HashSet::new();
+-    each_container(&paths, |bytes| {
+-        seen.insert(blake3::hash(&bytes));
+-    });
+-
++    let (mut seen, files) = scan_containers(&paths);
+     let total = seen.len();
+     println!("PROGRESS 0/{total}");
+     let _ = std::io::stdout().flush();
+@@ -1017,10 +1058,8 @@
+ 
+     // Second pass: the containers counted, each once, a batch at a time.
+     let mut batcher = Batcher::new(PREPARE_BATCH);
+-    each_container(&paths, |bytes| {
+-        if seen.remove(&blake3::hash(&bytes))
+-            && let Some(batch) = batcher.push(bytes.into_owned())
+-        {
++    remaining_containers(&paths, files, &mut seen, |bytes| {
++        if let Some(batch) = batcher.push(bytes) {
+             prepare(&batch);
+         }
+     });
+@@ -1105,6 +1144,61 @@
+     }
+ 
+     #[test]
++    fn scan_revisits_only_shader_files_and_keeps_duplicate_sources_as_fallbacks() -> std::io::Result<()> {
++        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
++        let root = std::env::temp_dir().join(format!("vodka-scan-{}-{nonce}", std::process::id()));
++        std::fs::create_dir(&root)?;
++        let mut shader = [0u8; 32];
++        shader[..4].copy_from_slice(b"DXBC");
++        shader[24] = 32;
++        let first = root.join("first");
++        let other = root.join("other");
++        let copy = root.join("copy");
++        std::fs::write(&first, shader)?;
++        std::fs::write(&other, b"invalid DXBC")?;
++        std::fs::write(&copy, [shader, shader].concat())?;
++
++        let paths = [first.clone(), other.clone(), copy.clone()];
++        let (mut seen, files) = scan_containers(&paths);
++        assert_eq!(seen.len(), 1);
++        assert_eq!(files.len(), 2);
++        assert!(files.contains(&first) && files.contains(&copy));
++        std::fs::remove_file(first)?;
++        let mut changed = shader;
++        changed[4] = 1;
++        std::fs::write(&copy, [changed, shader, shader].concat())?;
++        let mut prepared = Vec::new();
++        remaining_containers(&paths, files, &mut seen, |bytes| prepared.push(bytes));
++        assert_eq!(prepared, [shader]);
++        assert!(seen.is_empty());
++        std::fs::remove_file(other)?;
++        std::fs::remove_file(copy)?;
++        std::fs::remove_dir(root)
++    }
++
++    #[test]
++    fn scan_finds_packed_shaders_in_nested_files() -> std::io::Result<()> {
++        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
++        let root = std::env::temp_dir().join(format!("vodka-packed-{}-{nonce}", std::process::id()));
++        let dir = root.join("nested");
++        std::fs::create_dir_all(&dir)?;
++        let path = dir.join("archive");
++        // A raw deflate stream containing a 32-byte DXBC header with no parts.
++        let archive = b"SGD5\x00\x32\x17\0\0\0\xe7\xdc\x0d\0\x17\0\0\0\x20\0\0\0\x73\x89\x70\x72\x66\xc0\x02\x14\xa0\x34\x00";
++        std::fs::write(&path, archive)?;
++        let paths = [root.clone()];
++        let (mut seen, files) = scan_containers(&paths);
++        assert_eq!(seen.len(), 1);
++        let mut prepared = Vec::new();
++        remaining_containers(&paths, files, &mut seen, |bytes| prepared.push(bytes));
++        assert_eq!(prepared.len(), 1);
++        assert_eq!(Container::parse(&prepared[0]).unwrap().size, 32);
++        std::fs::remove_file(path)?;
++        std::fs::remove_dir(dir)?;
++        std::fs::remove_dir(root)
++    }
++
++    #[test]
+     fn containers_are_handed_on_in_batches_of_bounded_bytes() {
+         let mut batcher = Batcher::new(100);
+         let mut batches = Vec::new();
+diff --git a/crates/larp-gpu/src/pipeline/blobs.rs b/crates/larp-gpu/src/pipeline/blobs.rs
+--- a/crates/larp-gpu/src/pipeline/blobs.rs
++++ b/crates/larp-gpu/src/pipeline/blobs.rs
+@@ -466,14 +466,13 @@
+     /// This thread makes a pipeline only for its blob ([`unless_on_disk`]),
+     /// and whether [`pipeline`] passed one over because it had one.
+     static WARMING: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+-    /// The name of the pipeline [`pipeline`] was last asked for on this
+-    /// thread ([`take_last_name`]).
++    /// The last graphics or mesh pipeline name for the warm manifest
++    /// on this thread ([`take_last_name`]).
+     static LAST_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
+ }
+ 
+-/// The name of the pipeline [`pipeline`] was last asked for on this
+-/// thread, made, loaded or passed over, taken (so `None` until it is asked
+-/// for another): what `super::manifest` keeps against a title pipeline's key.
++/// Takes the graphics or mesh pipeline name recorded for the warm manifest
++/// on this thread, whether made, loaded or passed over.
+ pub(crate) fn take_last_name() -> Option<String> {
+     LAST_NAME.with(|name| name.borrow_mut().take())
+ }
+@@ -503,8 +502,12 @@
+     WARMING.get().1
+ }
+ 
+-/// Checks the cache during warming, before building the host description.
+-pub(crate) fn pass_over_if_on_disk(name: &str) -> bool {
++/// Record the name once for the manifest and check the cache when warming.
++/// A compute pipeline always needs its host object and never uses the manifest.
++fn pass_over_if_on_disk(kind: &str, name: &str) -> bool {
++    if kind == "compute" {
++        return false;
++    }
+     LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
+     if WARMING.get().0 && on_disk(name) {
+         WARMING.set((true, true));
+@@ -656,8 +659,7 @@
+     kind: &str,
+     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
+ ) -> windows::core::Result<ID3D12PipelineState> {
+-    LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
+-    if kind != "compute" && pass_over_if_on_disk(name) {
++    if pass_over_if_on_disk(kind, name) {
+         return Err(windows::core::Error::from(windows::Win32::Foundation::E_ABORT));
+     }
+     let kind = KINDS.iter().position(|&k| k == kind).unwrap_or(KINDS.len() - 1);
+@@ -1205,6 +1207,16 @@
+     use super::*;
+ 
+     #[test]
++    fn only_graphics_and_mesh_record_warm_manifest_names() {
++        let _ = take_last_name();
++        for kind in ["graphics", "mesh", "compute"] {
++            let (skipped, passed) = unless_on_disk(false, || pass_over_if_on_disk(kind, "name"));
++            assert!(!skipped && !passed);
++            assert_eq!(take_last_name().as_deref(), (kind != "compute").then_some("name"));
++        }
++    }
++
++    #[test]
+     fn scan_uses_metadata_and_load_validates_payload() -> std::io::Result<()> {
+         let root = std::env::temp_dir().join(format!("larp-blob-scan-{}", std::process::id()));
+         std::fs::create_dir(&root)?;
+diff --git a/crates/larp-gpu/src/pipeline/created.rs b/crates/larp-gpu/src/pipeline/created.rs
+--- a/crates/larp-gpu/src/pipeline/created.rs
++++ b/crates/larp-gpu/src/pipeline/created.rs
+@@ -33,14 +33,14 @@
+ //! title pipeline has across runs (`make::key_of`: the title's bytes can
+ //! differ in their padding). The creating thread only puts its record
+ //! aside ([`note`]); the files are read and written by whoever saves
+-//! ([`save`]: the blobs' writer, and the end). A run's first save reads the files whole
+-//! and works out every record's key, on the saving thread. A file's
++//! ([`save`]: the blobs' writer, and the end). The first save indexes the
++//! files a record at a time, keeping only their keys. A file's
+ //! reading ends at the first record that does not read (one a kill cut
+ //! short), and the next append writes over it.
+ 
+ use std::collections::{HashMap, HashSet};
+ use std::ffi::{CStr, CString};
+-use std::io::{Seek, SeekFrom, Write};
++use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+ use std::path::Path;
+ use std::sync::{Arc, Mutex};
+ 
+@@ -152,7 +152,8 @@
+     keys: HashSet<String>,
+     fresh: Vec<(String, Vec<u8>)>,
+     shaders: HashSet<String>,
+-    fresh_shaders: Vec<(String, Vec<u8>)>,
++    // The shared shader already owns its immutable container until the end of the run.
++    fresh_shaders: Vec<Arc<Shader>>,
+     quads: HashSet<String>,
+     fresh_quads: Vec<String>,
+     drawn: HashSet<String>,
+@@ -175,7 +176,7 @@
+         noted.fresh.push((key.to_owned(), record.body()));
+         for s in shaders {
+             if noted.shaders.insert(s.hash.clone()) {
+-                noted.fresh_shaders.push((s.hash.clone(), s.container.clone()));
++                noted.fresh_shaders.push(Arc::clone(s));
+             }
+         }
+     }
+@@ -234,23 +235,101 @@
+ 
+ static DISK: Mutex<Option<Disk>> = Mutex::new(None);
+ 
++const IO_BUFFER: usize = 1024 * 1024;
++
++/// A missing file has no entries. Propagate other errors so a subsequent
++/// save retries the scan before truncating either file.
++fn index_file(path: &Path, tag: &[u8; 8], key: fn(&[u8]) -> Option<String>) -> io::Result<(HashSet<String>, u64)> {
++    let file = match std::fs::File::open(path) {
++        Ok(file) => file,
++        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((HashSet::new(), 0)),
++        Err(e) => return Err(e),
++    };
++    index_records(BufReader::with_capacity(IO_BUFFER, file), tag, key)
++}
++
++/// Follow replay's stopping rules. Reuse storage for one record, growing
++/// only with bytes actually read, even if the last length is torn.
++fn index_records(
++    mut input: impl Read,
++    tag: &[u8; 8],
++    key: fn(&[u8]) -> Option<String>,
++) -> io::Result<(HashSet<String>, u64)> {
++    let mut keys = HashSet::new();
++    let mut body = Vec::new();
++    input.by_ref().take(tag.len() as u64).read_to_end(&mut body)?;
++    if body.as_slice() != tag {
++        return Ok((keys, 0));
++    }
++    let mut whole = tag.len() as u64;
++    loop {
++        let mut len = [0; 4];
++        match input.read_exact(&mut len) {
++            Ok(()) => {}
++            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
++            Err(e) => return Err(e),
++        }
++        let len = u64::from(u32::from_le_bytes(len));
++        body.clear();
++        if input.by_ref().take(len).read_to_end(&mut body)? as u64 != len {
++            break;
++        }
++        let Some(key) = key(&body) else { break };
++        keys.insert(key);
++        whole += 4 + len;
++    }
++    Ok((keys, whole))
++}
++
++fn load_disk(dir: &Path) -> io::Result<Disk> {
++    let (keys, whole) = index_file(&dir.join(FILE), TAG, |body| Some(listed(body)?.key()))?;
++    let (shaders, shaders_whole) = index_file(&dir.join(SHADERS_FILE), SHADERS_TAG, |body| {
++        Some(blake3::hash(body).to_hex()[..16].to_owned())
++    })?;
++    Ok(Disk {
++        keys,
++        whole,
++        shaders,
++        shaders_whole,
++        quads: read_keys(&dir.join(QUADS_FILE)),
++        drawn: read_keys(&dir.join(DRAWN_FILE)),
++    })
++}
++
+ /// Writes `bodies`, each behind its length, at `whole` of the file at
+ /// `path` (behind `tag` in a new file); the file's length then.
+-fn append(path: &Path, whole: u64, tag: &[u8; 8], bodies: &[(String, Vec<u8>)]) -> std::io::Result<u64> {
+-    let mut out = Vec::new();
+-    if whole == 0 {
+-        out.extend_from_slice(tag);
+-    }
+-    for (_, body) in bodies {
+-        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+-        out.extend_from_slice(body);
+-    }
++fn append<'a>(path: &Path, whole: u64, tag: &[u8; 8], bodies: impl Iterator<Item = &'a [u8]>) -> std::io::Result<u64> {
+     let mut file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
+     file.set_len(whole)?;
+     file.seek(SeekFrom::End(0))?;
+-    file.write_all(&out)?;
+-    file.sync_data()?;
+-    Ok(whole + out.len() as u64)
++    let mut out = BufWriter::with_capacity(IO_BUFFER, file);
++    if whole == 0 {
++        out.write_all(tag)?;
++    }
++    for body in bodies {
++        let len = u32::try_from(body.len()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
++        out.write_all(&len.to_le_bytes())?;
++        out.write_all(body)?;
++    }
++    out.flush()?;
++    out.get_ref().sync_data()?;
++    out.stream_position()
++}
++
++/// Keep the text lists streaming too. Repeated lines after a failed
++/// append are harmless because the reader collects them into a set.
++fn append_keys(path: &Path, keys: &[String]) -> io::Result<()> {
++    let file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
++    let mut out = BufWriter::new(file);
++    for key in keys {
++        writeln!(out, "{key}")?;
++    }
++    out.flush()
++}
++
++fn read_keys(path: &Path) -> HashSet<String> {
++    let Ok(file) = std::fs::File::open(path) else { return HashSet::new() };
++    BufReader::new(file).lines().map_while(Result::ok).filter(|line| !line.is_empty()).collect()
+ }
+ 
+ /// Appends what was put aside and the files lack: the containers first,
+@@ -262,6 +341,14 @@
+     let dir = super::blobs::dir()?;
+     // Held over the writes: one save at a time.
+     let mut disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
++    let disk = match disk.as_mut() {
++        Some(disk) => disk,
++        None if !waiting() => return None,
++        None => match load_disk(dir) {
++            Ok(index) => disk.insert(index),
++            Err(e) => return Some(Err(e)),
++        },
++    };
+     let (fresh, fresh_shaders, fresh_quads, fresh_drawn) = {
+         let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+         let noted = noted.as_mut()?;
+@@ -275,19 +362,7 @@
+     if fresh.is_empty() && fresh_shaders.is_empty() && fresh_quads.is_empty() && fresh_drawn.is_empty() {
+         return None;
+     }
+-    let disk = disk.get_or_insert_with(|| {
+-        let (records, whole) = parse(&std::fs::read(dir.join(FILE)).unwrap_or_default());
+-        let (stored, shaders_whole) = parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default());
+-        Disk {
+-            keys: records.iter().map(Listed::key).collect(),
+-            whole,
+-            shaders: stored.into_keys().collect(),
+-            shaders_whole,
+-            quads: quads(),
+-            drawn: drawn(),
+-        }
+-    });
+-    let new_shaders: Vec<_> = fresh_shaders.into_iter().filter(|(hash, _)| !disk.shaders.contains(hash)).collect();
++    let new_shaders: Vec<_> = fresh_shaders.into_iter().filter(|s| !disk.shaders.contains(&s.hash)).collect();
+     let new: Vec<_> = fresh.into_iter().filter(|(key, _)| !disk.keys.contains(key)).collect();
+     let new_quads: Vec<_> = fresh_quads.into_iter().filter(|key| !disk.quads.contains(key)).collect();
+     let new_drawn: Vec<_> = fresh_drawn.into_iter().filter(|key| !disk.drawn.contains(key)).collect();
+@@ -300,10 +375,11 @@
+         }
+     };
+     if !new_shaders.is_empty() {
+-        match append(&dir.join(SHADERS_FILE), disk.shaders_whole, SHADERS_TAG, &new_shaders) {
++        let bodies = new_shaders.iter().map(|s| s.container.as_slice());
++        match append(&dir.join(SHADERS_FILE), disk.shaders_whole, SHADERS_TAG, bodies) {
+             Ok(whole) => {
+                 disk.shaders_whole = whole;
+-                disk.shaders.extend(new_shaders.into_iter().map(|(hash, _)| hash));
++                disk.shaders.extend(new_shaders.into_iter().map(|s| s.hash.clone()));
+             }
+             Err(e) => {
+                 put_back(new_shaders, new, new_quads, new_drawn);
+@@ -312,7 +388,7 @@
+         }
+     }
+     if !new.is_empty() {
+-        match append(&dir.join(FILE), disk.whole, TAG, &new) {
++        match append(&dir.join(FILE), disk.whole, TAG, new.iter().map(|(_, body)| body.as_slice())) {
+             Ok(whole) => disk.whole = whole,
+             Err(e) => {
+                 put_back(Vec::new(), new, new_quads, new_drawn);
+@@ -323,10 +399,7 @@
+     let count = new.len();
+     disk.keys.extend(new.into_iter().map(|(key, _)| key));
+     if !new_quads.is_empty() {
+-        let written = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(QUADS_FILE)).and_then(|mut file| {
+-            file.write_all(new_quads.iter().map(|key| format!("{key}\n")).collect::<String>().as_bytes())
+-        });
+-        match written {
++        match append_keys(&dir.join(QUADS_FILE), &new_quads) {
+             Ok(()) => disk.quads.extend(new_quads),
+             Err(e) => {
+                 put_back(Vec::new(), Vec::new(), new_quads, new_drawn);
+@@ -335,10 +408,7 @@
+         }
+     }
+     if !new_drawn.is_empty() {
+-        let written = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(DRAWN_FILE)).and_then(|mut file| {
+-            file.write_all(new_drawn.iter().map(|key| format!("{key}\n")).collect::<String>().as_bytes())
+-        });
+-        match written {
++        match append_keys(&dir.join(DRAWN_FILE), &new_drawn) {
+             Ok(()) => disk.drawn.extend(new_drawn),
+             Err(e) => {
+                 put_back(Vec::new(), Vec::new(), Vec::new(), new_drawn);
+@@ -412,15 +482,13 @@
+ /// of.
+ pub(crate) fn quads() -> HashSet<String> {
+     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
+-    let listed = std::fs::read_to_string(dir.join(QUADS_FILE)).unwrap_or_default();
+-    listed.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
++    read_keys(&dir.join(QUADS_FILE))
+ }
+ 
+ /// The keys of the graphics pipelines actually drawn in earlier runs.
+ pub(crate) fn drawn() -> HashSet<String> {
+     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
+-    let listed = std::fs::read_to_string(dir.join(DRAWN_FILE)).unwrap_or_default();
+-    listed.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
++    read_keys(&dir.join(DRAWN_FILE))
+ }
+ 
+ /// One creation read back from the file.
+@@ -567,3 +635,109 @@
+     let Some(dir) = super::blobs::dir() else { return Vec::new() };
+     parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn saving_indexes_the_same_complete_shaders_as_replay() {
++        for (count, len) in [(2, 8), (256, 2048)] {
++            let mut bytes = SHADERS_TAG.to_vec();
++            for i in 0..count {
++                bytes.extend_from_slice(&(len as u32).to_le_bytes());
++                bytes.extend_from_slice(&vec![i as u8; len]);
++            }
++            let whole = bytes.len() as u64;
++            bytes.extend_from_slice(&[255, 255, 255, 255, 1, 2]);
++            let (keys, saved) = index_records(bytes.as_slice(), SHADERS_TAG, |body| {
++                Some(blake3::hash(body).to_hex()[..16].to_owned())
++            }).unwrap();
++            let (replay, read) = parse_shaders(&bytes);
++            assert_eq!((saved, read), (whole, whole));
++            assert_eq!((keys.len(), replay.len()), (count, count));
++            for i in 0..count {
++                let body = vec![i as u8; len];
++                let hash = blake3::hash(&body).to_hex();
++                assert!(keys.contains(&hash[..16]));
++                assert_eq!(replay[&hash[..16]], body);
++            }
++        }
++    }
++
++    #[test]
++    fn saving_stops_at_the_same_invalid_pipeline_as_replay() {
++        let mut bytes = TAG.to_vec();
++        for body in [Record::new(false).body(), vec![1, 255], Record::new(true).body()] {
++            bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
++            bytes.extend_from_slice(&body);
++        }
++        let (records, whole) = parse(&bytes);
++        let (keys, saved) = index_records(bytes.as_slice(), TAG, |body| Some(listed(body)?.key())).unwrap();
++        assert_eq!(records.len(), 1);
++        assert_eq!(keys, HashSet::from([records[0].key()]));
++        assert_eq!(saved, whole);
++    }
++
++    #[test]
++    fn text_keys_append_once_per_line_and_read_as_a_set() -> io::Result<()> {
++        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
++        let path = std::env::temp_dir().join(format!("larp-keys-{}-{nonce}", std::process::id()));
++        append_keys(&path, &["one".to_owned(), "two".to_owned()])?;
++        append_keys(&path, &["one".to_owned()])?;
++        assert_eq!(std::fs::read(&path)?, b"one\ntwo\none\n");
++        assert_eq!(read_keys(&path), HashSet::from(["one".to_owned(), "two".to_owned()]));
++        std::fs::remove_file(path)
++    }
++
++    #[cfg(windows)]
++    #[test]
++    fn an_unreadable_cache_is_not_treated_as_empty() -> std::io::Result<()> {
++        use std::os::windows::fs::OpenOptionsExt;
++
++        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
++        let dir = std::env::temp_dir().join(format!("larp-locked-{}-{nonce}", std::process::id()));
++        std::fs::create_dir(&dir)?;
++        assert_eq!(load_disk(&dir)?.shaders_whole, 0);
++        let shader = dir.join(SHADERS_FILE);
++        let pipeline = dir.join(FILE);
++        let shaders_whole = append(&shader, 0, SHADERS_TAG, [b"first".as_slice()].into_iter())?;
++        let body = Record::new(false).body();
++        let whole = append(&pipeline, 0, TAG, [body.as_slice()].into_iter())?;
++        for path in [&pipeline, &shader] {
++            let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(path)?;
++            assert!(load_disk(&dir).is_err());
++            drop(lock);
++            let disk = load_disk(&dir)?;
++            assert_eq!((disk.whole, disk.shaders_whole), (whole, shaders_whole));
++            assert_eq!((disk.keys.len(), disk.shaders.len()), (1, 1));
++        }
++        std::fs::remove_file(shader)?;
++        std::fs::remove_file(pipeline)?;
++        std::fs::remove_dir(dir)
++    }
++
++    #[test]
++    fn append_replaces_an_incomplete_tail_and_writes_the_tag_once() -> std::io::Result<()> {
++        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
++        let dir = std::env::temp_dir().join(format!("larp-created-{}-{nonce}", std::process::id()));
++        std::fs::create_dir(&dir)?;
++        let path = dir.join(SHADERS_FILE);
++        let large = vec![3; 2 * 1024 * 1024];
++        let whole = append(&path, 0, SHADERS_TAG, [large.as_slice()].into_iter())?;
++        let mut expected = SHADERS_TAG.to_vec();
++        expected.extend_from_slice(&(large.len() as u32).to_le_bytes());
++        expected.extend_from_slice(&large);
++        assert_eq!(whole, expected.len() as u64);
++        std::fs::OpenOptions::new().append(true).open(&path)?.write_all(&[20, 0, 0, 0, 1, 2, 3, 4])?;
++        let indexed = load_disk(&dir)?;
++        assert_eq!(indexed.shaders_whole, whole);
++        assert_eq!(indexed.shaders.len(), 1);
++        let end = append(&path, indexed.shaders_whole, SHADERS_TAG, [b"ok".as_slice()].into_iter())?;
++        expected.extend_from_slice(&[2, 0, 0, 0, b'o', b'k']);
++        assert_eq!(end, expected.len() as u64);
++        assert_eq!(std::fs::read(&path)?, expected);
++        std::fs::remove_file(path)?;
++        std::fs::remove_dir(dir)
++    }
++}
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -1,7 +1,7 @@
+ //! Host pipelines are made by workers, from the start on: every pipeline
+ //! the list of an earlier run names ([`listed`], `super::created`) and
+-//! every one the title creates is queued at once, and the title is kept at
+-//! its menu until the queue is empty ([`holding_input`]), with the count
++//! every one the title creates is queued at once. Startup workers continue
++//! until the queue drains ([`startup_active`]), with the count
+ //! across the top of the picture ([`progress`]). Translating a shader and
+ //! the host driver's compile take from milliseconds to seconds each, and
+ //! the title draws with any of its 84,000 pipelines with no word before:
+@@ -374,7 +374,8 @@
+         // loaded from disk blobs into RAM at startup, eliminating multi-second
+         // mid-gameplay draw-thread stalls.
+         let keep_preload = self.should_preload_keep();
+-        let warming = !self.computes() && !keep_preload && self.asked.load(Ordering::Relaxed) == u64::MAX;
++        let is_compute = self.computes();
++        let warming = !is_compute && !keep_preload && self.asked.load(Ordering::Relaxed) == u64::MAX;
+         let expected = if warming { super::manifest::expected(&self.key) } else { None };
+         let decision = super::manifest::warm_decision(
+             super::manifest::mode(),
+@@ -395,7 +396,8 @@
+                     }
+                     _ => true,
+                 };
+-                if made.is_some() || passed {
++                // Only graphics and mesh pipelines can ever use a manifest entry.
++                if !is_compute && (made.is_some() || passed) {
+                     super::manifest::note(&self.key, name, super::samplers::take_run_own());
+                 } else if !checked {
+                     super::manifest::forget(&self.key);
+@@ -424,7 +426,7 @@
+             notify_done();
+             return;
+         };
+-        let compute = made.is_some() && self.computes();
++        let compute = made.is_some() && is_compute;
+         let keep = made.is_none() || compute || keep_preload || {
+             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+             let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
+@@ -1326,7 +1328,7 @@
+ /// Compute dispatches are synchronous. Deferring them to their first
+ /// dispatch can cost seconds of the opening sequence while its clock runs.
+ /// In lazy mode use the title's own two creation batches, with the usual
+-/// input hold and render-phase fence, without replaying every permutation.
++/// startup workers and render-phase fence, without replaying every permutation.
+ pub(crate) fn created(p: Pending) -> Arc<Pending> {
+     static START: std::sync::Once = std::sync::Once::new();
+     let lazy = lazy_pipelines();
+@@ -1461,19 +1463,11 @@
+ /// Whether [`listed`] has queued all it had.
+ static LISTED_QUEUED: AtomicBool = AtomicBool::new(false);
+ 
+-/// Whether the title is kept at its menu ([`holding_input`]).
++/// Initial compilation stays in burst mode through the first uninterrupted
++/// empty interval, including when the player has already pressed Start.
+ static HOLD: AtomicBool = AtomicBool::new(false);
+ 
+-/// Whether the title gets no input yet: from its first creation of a
+-/// pipeline until the workers' queue has been empty for [`HOLD_EMPTY`]
+-/// with the listed pipelines queued. The title's menu shows and its world
+-/// does not start; the menu's own first batch is created within 4 s of
+-/// the first creation (58,003 graphics pipelines), far
+-/// faster than the workers make it, so a queue that long empty has no
+-/// more coming before a button is pressed. Held once: the pipelines the title creates
+-/// later (the second batch of a first run, with no list; tens in play)
+-/// are made beside the title.
+-pub fn holding_input() -> bool {
++pub(super) fn startup_active() -> bool {
+     HOLD.load(Ordering::Relaxed)
+ }
+ 
+@@ -1575,7 +1569,7 @@
+                         kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
+                         kept_preloaded = KEPT_PRELOADED.load(Ordering::Relaxed),
+                         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
+-                        "pipelines: every queued one is made, the title gets its input"
++                        "pipelines: startup queue drained, switching to steady workers"
+                     );
+                     super::shed_dxil();
+                 }
+@@ -1891,7 +1885,7 @@
+     assert_eq!(worker_lanes(7, true, false, caps), (false, true));
+ }
+ 
+-/// Whether burst worker `index` leaves once the startup menu hold ends
++/// Whether burst worker `index` leaves once the startup compilation ends
+ /// (`index >= steady && !holding`).
+ fn leaves(index: usize, steady: usize, holding: bool) -> bool {
+     index >= steady && !holding
+@@ -1901,7 +1895,7 @@
+     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+     let caps = in_world_caps_current();
+     loop {
+-        if leaves(worker, steady, holding_input()) {
++        if leaves(worker, steady, startup_active()) {
+             queue.done(worker);
+             return None;
+         }
+@@ -2354,7 +2348,7 @@
+         let mut current_bulk = None;
+         sync_worker_priority(bulk_building(), &mut current_bulk);
+         loop {
+-            if leaves(i, steady, holding_input()) {
++            if leaves(i, steady, startup_active()) {
+                 QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
+                 WORKERS.fetch_sub(1, Ordering::Relaxed);
+                 return;
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -12,6 +12,7 @@
+ //! title pipeline's key only for one build of everything between them: the
+ //! executable (translator, root signatures, the host's description of the
+ //! state), the translation's settings ([`translation_settings`]), the
++//! screen effects left out (`crate::shader_cache::postfx_asked`), the
+ //! shader replacements, the static samplers' places (`super::samplers`), the
+ //! host's D3D12 runtime and the environment's switches. The file holds a hash
+ //! of all of them ([`Parts`]); a file of another identity is not read, and the
+@@ -40,6 +41,8 @@
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::{Mutex, OnceLock};
+ 
++use larp_shader::emit::Strips;
++
+ const FILE: &str = "warm-manifest-v1.bin";
+ const MAGIC: &[u8; 8] = b"VICMAN01";
+ /// The first of the identity's parts: a change of the format or of what a
+@@ -52,7 +55,7 @@
+ /// Variables of these names change nothing a blob's name follows from:
+ /// runtime knobs, logging, UI/presentation toggles, stall and crash
+ /// diagnostics, and this switch itself.
+-const RUNTIME_ONLY: [&str; 59] = [
++const RUNTIME_ONLY: &[&str] = &[
+     "LARP_UPLOAD_ARENA_SHARED",
+     "LARP_UPLOAD_ARENA_AHEAD",
+     "LARP_HEAP_GROW_ONE",
+@@ -93,7 +96,13 @@
+     "LARP_GAME_LANGUAGE",
+     "LARP_WEATHER_FIX",
+     "LARP_VSYNC",
+-    "LARP_TEARING",
++    "LARP_NO_TEARING",
++    "LARP_PERF_OVERLAY",
++    "LARP_OVERLAY_THEME",
++    "LARP_DLSS_PRESET",
++    "LARP_XESS_FG",
++    // Input and prompts. Keep these exact so an unrelated new switch
++    // still participates in the identity by default.
+     "LARP_MOUSE_RAW_THREAD",
+     "LARP_KEPT_BY_HEAP",
+     "LARP_MESH_INDIRECT_SPLIT",
+@@ -102,6 +111,22 @@
+     "LARP_CARD_MESH_PIPELINES",
+     "LARP_MESH_SCOPED_BARRIERS",
+     "LARP_MESH_ROOT_DELTA",
++    "LARP_INPUT_SCRIPT",
++    "LARP_PROMPTS",
++    "LARP_MNK_BINDINGS",
++    "LARP_DS_TRIGGERS",
++    "LARP_DS_TRIGGER_STRENGTH",
++    "LARP_DS_TRIGGER_RUMBLE",
++    "LARP_DS_HAPTICS",
++    "LARP_DS_LIGHTBAR",
++    "LARP_DS_TOUCHPAD",
++    "LARP_DS_SDL",
++    // Store entitlements, the DirectStorage cap and queue/thread layout.
++    "LARP_OWNED",
++    "LARP_DSTORAGE_CACHE_GB",
++    "LARP_ALIAS_LET_GO",
++    "LARP_SUBRENDER_WORKERS",
++    "LARP_ASYNC_COMPUTE",
+     "LARP_HEAP_DIRECT",
+     "LARP_OBJECT_DIRECT",
+     "LARP_BARRIER_MERGE",
+@@ -436,6 +461,10 @@
+     /// The translation's settings ([`translation_settings`]); its sources
+     /// are in [`Parts::exe`].
+     translation: [u8; 32],
++    /// The screen effects left out (`crate::shader_cache::postfx_asked`):
++    /// given by the settings file, not the environment, they change the
++    /// translation of the programs they strip and drop their replacements.
++    postfx: Strips,
+     diagnostics: bool,
+     /// The shader replacements (`crate::shader_replace::identity`).
+     replacements: [u8; 32],
+@@ -459,6 +488,8 @@
+         part(&self.dir);
+         part(&self.exe);
+         part(&self.translation);
++        let postfx = self.postfx;
++        part(&[postfx.vignette, postfx.gradient, postfx.dof, postfx.heat_haze].map(u8::from));
+         part(&[u8::from(self.diagnostics)]);
+         part(&self.replacements);
+         part(self.samplers);
+@@ -488,6 +519,9 @@
+         dir: dir.as_os_str().as_encoded_bytes().to_vec(),
+         exe,
+         translation: translation_settings(),
++        // The settings file is read before the title runs (`larp_hle::settings::load`),
++        // so before its first pipeline loads the manifest (`make::listed`).
++        postfx: crate::shader_cache::postfx_asked(),
+         diagnostics: cfg!(feature = "diagnostics"),
+         replacements: crate::shader_replace::identity(),
+         // After the host is made: its device primes the samplers.
+@@ -583,6 +617,7 @@
+             dir: b"F:/cache/pipelines/blobs".to_vec(),
+             exe: [1; 32],
+             translation: [2; 32],
++            postfx: Strips::default(),
+             diagnostics: false,
+             replacements: [3; 32],
+             samplers: b"title places",
+@@ -602,10 +637,14 @@
+     #[test]
+     fn every_part_changes_the_identity() {
+         type Flip = fn(&mut Parts);
+-        let flips: [(&str, Flip); 12] = [
++        let flips: [(&str, Flip); 16] = [
+             ("dir", |p| p.dir.push(b'2')),
+             ("exe", |p| p.exe[31] ^= 1),
+             ("translation settings", |p| p.translation[0] ^= 1),
++            ("depth of field left out", |p| p.postfx.dof = true),
++            ("vignette left out", |p| p.postfx.vignette = true),
++            ("dark edges left out", |p| p.postfx.gradient = true),
++            ("heat haze left out", |p| p.postfx.heat_haze = true),
+             ("diagnostics", |p| p.diagnostics = true),
+             ("replacements", |p| p.replacements[5] ^= 1),
+             ("samplers refused", |p| p.samplers = b"this run's places"),
+@@ -635,12 +674,39 @@
+             "LARP_KEEP_WORLD_LOAD", "LARP_QUAD_PREWARM", "LARP_QUAD_VARIANT_WAIT", "LARP_PIPELINE_BLOBS_MEMORY_MB",
+             "LARP_PIPELINE_WAIT_MS", "LARP_PIPELINE_HOLD_PRIORITY", "LARP_WORKER_STACK_MB", "LARP_LOG",
+             "LARP_LOG_FILE", "LARP_CARD_TIMES", "LARP_WARM_MANIFEST", "LARP_HIDE_PIPELINE_BANNER",
+-            "LARP_GAME_LANGUAGE", "LARP_WEATHER_FIX", "LARP_VSYNC", "LARP_TEARING", "larp_log", "PATH", "LARPX",
++            "LARP_GAME_LANGUAGE", "LARP_WEATHER_FIX", "LARP_VSYNC", "LARP_NO_TEARING", "larp_log", "PATH", "LARPX",
+             "LARP_SHADER_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs",
+         ];
+         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
+         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
+         assert_eq!(names, [&b"LARP_PRELOADX"[..], b"LARP_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]);
++    }
++
++    #[test]
++    fn runtime_changes_reuse_entries_but_description_inputs_do_not() {
++        let base = parts();
++        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
++        let with = |key: &str| {
++            let mut changed = base.clone();
++            changed.env.extend(blob_env([(OsString::from(key), OsString::from("1"))].into_iter()));
++            decode(&bytes, &changed.identity())
++        };
++        for key in [
++            "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
++            "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
++            "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
++            "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_SUBRENDER_WORKERS",
++            "LARP_ASYNC_COMPUTE",
++        ] {
++            let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
++            assert_eq!(entries.get(&name(1)), Some(&name(2)));
++        }
++        for key in [
++            "LARP_INPUT_SCRIPT_2", "LARP_DS_UNKNOWN", "LARP_MIP_BIAS", "LARP_SHADER_REPLACE", "LARP_DLSS_INT8",
++            "LARP_MFG_UNLOCKER", "LARP_RT", "VKD3D_CONFIG",
++        ] {
++            assert!(with(key).is_none(), "{key} must stay in the identity");
++        }
+     }
+ 
+     #[test]

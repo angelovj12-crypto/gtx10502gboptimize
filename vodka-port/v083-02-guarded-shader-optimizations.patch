@@ -1,0 +1,195 @@
+diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
+--- a/crates/larp-gpu/src/shader_replace.rs
++++ b/crates/larp-gpu/src/shader_replace.rs
+@@ -172,6 +172,7 @@
+     requires_ray: bool,
+     wide: Option<Box<File>>,
+     no_ray: Option<Box<File>>,
++    no_ray_wide: Option<Box<File>>,
+ }
+ 
+ /// The usable files of the folder, or why the folder was not read.
+@@ -218,10 +219,13 @@
+     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
+     let base = files().get(&(ReplacementHash::parse(hash)?, stage))?;
+     let miss = larp_shader::emit::sites::missed();
+-    let file = if miss && (base.requires_ray || !base.views.is_empty() || base.heap) {
+-        base.no_ray.as_deref()?
+-    } else { base };
+-    let file = if larp_shader::emit::view_heap_limit() == 2_097_151 { file.wide.as_deref()? } else { file };
++    let wide = larp_shader::emit::view_heap_limit() == 2_097_151;
++    let file = match (miss && (base.requires_ray || !base.views.is_empty() || base.heap), wide) {
++        (true, true) => base.no_ray_wide.as_deref()?,
++        (true, false) => base.no_ray.as_deref()?,
++        (false, true) => base.wide.as_deref()?,
++        (false, false) => base,
++    };
+     compatible_wave(file).then_some(file)
+ }
+ 
+@@ -257,7 +261,7 @@
+             hash.update(key.1.as_bytes());
+             hash.update(&(file.bytes.len() as u64).to_le_bytes());
+             hash.update(&file.bytes);
+-            for variant in [file.wide.as_deref(), file.no_ray.as_deref(), file.no_ray.as_deref().and_then(|v| v.wide.as_deref())] {
++            for variant in [file.wide.as_deref(), file.no_ray.as_deref(), file.no_ray_wide.as_deref()] {
+                 if let Some(variant) = variant {
+                     hash.update(&(variant.bytes.len() as u64).to_le_bytes());
+                     hash.update(&variant.bytes);
+@@ -432,10 +436,8 @@
+     for file in files.values_mut() {
+         let name = file.path.file_name().unwrap().to_owned();
+         file.wide = load_variant(&dir.join("heap-2097152").join(&name), file, false, &mut refused).map(Box::new);
+-        if let Some(mut no_ray) = load_variant(&dir.join("no-ray").join(&name), file, true, &mut refused) {
+-            no_ray.wide = load_variant(&dir.join("no-ray/heap-2097152").join(&name), file, true, &mut refused).map(Box::new);
+-            file.no_ray = Some(Box::new(no_ray));
+-        }
++        file.no_ray = load_variant(&dir.join("no-ray").join(&name), file, true, &mut refused).map(Box::new);
++        file.no_ray_wide = load_variant(&dir.join("no-ray/heap-2097152").join(&name), file, true, &mut refused).map(Box::new);
+     }
+     REFUSED.fetch_add(refused, Relaxed);
+     tracing::info!(
+@@ -443,6 +445,7 @@
+         usable = files.len(),
+         wide = files.values().filter(|f| f.wide.is_some()).count(),
+         no_ray = files.values().filter(|f| f.no_ray.is_some()).count(),
++        no_ray_wide = files.values().filter(|f| f.no_ray_wide.is_some()).count(),
+         with_structure_views = files.values().filter(|f| !f.views.is_empty()).count(),
+         with_interface = files.values().filter(|f| f.interface.is_some()).count(),
+         refused,
+@@ -624,6 +627,7 @@
+         requires_ray,
+         wide: None,
+         no_ray: None,
++        no_ray_wide: None,
+     };
+     Ok(((hash, stage), file))
+ }
+diff --git a/crates/larp-shader/src/emit/bitcode/opt.rs b/crates/larp-shader/src/emit/bitcode/opt.rs
+--- a/crates/larp-shader/src/emit/bitcode/opt.rs
++++ b/crates/larp-shader/src/emit/bitcode/opt.rs
+@@ -734,8 +734,7 @@
+                 self.fold_quad_derivatives();
+             }
+         }
+-        if self.fast_fp
+-            && self.allow_fmad_contract
++        if self.allow_fmad_contract
+             && passes & (FOLD | DEAD) == (FOLD | DEAD)
+         {
+             self.contract_non_strict_fmad();
+@@ -5858,7 +5857,9 @@
+                     }
+                     _ => None,
+                 };
+-                if let Some((x, y, z)) = fmad_operands {
++                if let Some((x, y, z)) = fmad_operands
++                    && (self.fast_fp || (self.bounded(x, 5).zip(self.bounded(y, 5)).zip(self.bounded(z, 5)).is_some_and(|((a, b), c)| (a + b).max(c) < 125.0)))
++                {
+                     let (fmad_fn, k46) = *fmad_decl.get_or_insert_with(|| {
+                         let f32t = self.float();
+                         let i32t = self.int(32);
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -6231,7 +6231,7 @@
+ 
+     #[inline]
+     fn fast_fp(&self) -> bool {
+-        super::shader_opt() & super::FAST_FP != 0
++        super::shader_opt() & super::FAST_FP != 0 && !self.has_class_check
+     }
+ 
+     /// The hardware's maximum (`max`) or minimum of two floats: as DXIL's
+@@ -6239,7 +6239,7 @@
+     /// the compare and select DXIL specifies gives either zero.
+     fn max_min(&mut self, max: bool, a: V, b: V) -> V {
+         let r = self.binary(if max { 35 } else { 36 }, a, b);
+-        if self.fast_fp() || host_float_bits() & 1 != 0 {
++        if (self.fast_fp() && [a, b].iter().any(|&v| self.s.m.f32_value(v).is_some_and(|f| f.is_finite() && f != 0.0))) || host_float_bits() & 1 != 0 {
+             return r;
+         }
+         let c = self.cur;
+@@ -6289,7 +6289,7 @@
+     /// is live (default), or [`Self::f16_emulated`] (43 ops) when `LARP_F16_NATIVE=0`.
+     fn f16_bits(&mut self, f: V, rtz: bool, kind: &str, exact: bool) -> V {
+         let c = self.cur;
+-        if self.fast_fp() {
++        if self.fast_fp() && !rtz && self.s.m.bounded(f, 6).is_some_and(|e| e <= 15.0) {
+             return self
+                 .s
+                 .op(c, "legacyF32ToF16", Attr::ReadNone, self.s.t.i32, 130, &[f]);
+@@ -6543,7 +6543,7 @@
+     /// minimum of the three instead (the host's minimum skips NaNs, so that
+     /// is the smallest number among them).
+     fn med3(&mut self, a: V, b: V, third: V) -> V {
+-        if self.fast_fp() {
++        if self.fast_fp() && [a, b, third].iter().all(|&v| self.s.m.bounded(v, 4).is_some()) {
+             let fa = self.s.m.f32_value(a).filter(|x| x.is_finite());
+             let fb = self.s.m.f32_value(b).filter(|x| x.is_finite());
+             let fc = self.s.m.f32_value(third).filter(|x| x.is_finite());
+@@ -6729,7 +6729,7 @@
+         let c = self.cur;
+         let whole = self.unary(26, x);
+         let part = self.s.m.bin(c, Bin::Sub, x, whole);
+-        if self.fast_fp() {
++        if self.fast_fp() && self.s.m.f32_value(x).is_some_and(|v| v.is_finite() && v != 0.0 && v.abs().fract() != if cosine { 0.25 } else { 0.5 }) {
+             let k = self.s.m.f32(TWO_PI.to_bits());
+             let angle = self.s.m.bin(c, Bin::Mul, part, k);
+             return self.unary(if cosine { 12 } else { 13 }, angle);
+@@ -6780,6 +6780,8 @@
+         }
+         let fast = super::shader_opt() & super::FAST_MUL_LEGACY != 0
+             && !self.has_class_check
++            && self.s.m.bounded(a, 5).is_some()
++            && self.s.m.bounded(b, 5).is_some()
+             && !self.s.m.may_be_non_finite(a, 3)
+             && !self.s.m.may_be_non_finite(b, 3);
+         legacy_product(&mut self.s.m, c, a, b, fast)
+diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
+--- a/crates/larp-shader/src/emit/mod.rs
++++ b/crates/larp-shader/src/emit/mod.rs
+@@ -338,14 +338,14 @@
+             None => v.parse().ok(),
+         });
+     let all = bitcode::opt::ALL | FAST_MUL_LEGACY | FAST_FP;
+-    parsed.map_or(bitcode::opt::ALL, |n| n & all)
++    parsed.map_or(all, |n| n & all)
+ }
+ 
+ #[cfg(test)]
+ #[test]
+-fn fast_legacy_mul_is_opt_in_by_default_and_can_be_enabled() {
+-    assert_eq!(parse_shader_opt(None) & FAST_MUL_LEGACY, 0);
+-    assert_eq!(parse_shader_opt(Some("invalid")) & FAST_MUL_LEGACY, 0);
++fn fast_legacy_mul_is_on_by_default_and_can_be_disabled() {
++    assert_ne!(parse_shader_opt(None) & FAST_MUL_LEGACY, 0);
++    assert_ne!(parse_shader_opt(Some("invalid")) & FAST_MUL_LEGACY, 0);
+     assert_eq!(parse_shader_opt(Some("0x100")), FAST_MUL_LEGACY);
+     assert_eq!(parse_shader_opt(Some("256")), FAST_MUL_LEGACY);
+     assert_eq!(parse_shader_opt(Some("0")), 0);
+@@ -354,9 +354,9 @@
+ 
+ #[cfg(test)]
+ #[test]
+-fn fast_fp_is_opt_in_by_default_and_can_be_enabled() {
+-    assert_eq!(parse_shader_opt(None) & FAST_FP, 0);
+-    assert_eq!(parse_shader_opt(Some("invalid")) & FAST_FP, 0);
++fn fast_fp_is_on_by_default_and_can_be_disabled() {
++    assert_ne!(parse_shader_opt(None) & FAST_FP, 0);
++    assert_ne!(parse_shader_opt(Some("invalid")) & FAST_FP, 0);
+     assert_eq!(parse_shader_opt(Some("0x200")), FAST_FP);
+     assert_eq!(parse_shader_opt(Some("512")), FAST_FP);
+     assert_eq!(parse_shader_opt(Some("0")), 0);
+diff --git a/crates/larp-shader/src/emit/shader.rs b/crates/larp-shader/src/emit/shader.rs
+--- a/crates/larp-shader/src/emit/shader.rs
++++ b/crates/larp-shader/src/emit/shader.rs
+@@ -1184,7 +1184,7 @@
+         // feature whose last use it removed must not be declared (the
+         // validator compares the flags with what the code uses).
+         let fast_fp = super::shader_opt() & super::FAST_FP != 0;
+-        self.m.set_fast_fp(fast_fp);
++        self.m.set_fast_fp(false);
+         let strict_outputs: Vec<u32> = self
+             .outputs
+             .iter()

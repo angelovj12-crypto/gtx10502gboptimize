@@ -1,0 +1,1176 @@
+diff --git a/apps/larp/src/hooks.rs b/apps/larp/src/hooks.rs
+--- a/apps/larp/src/hooks.rs
++++ b/apps/larp/src/hooks.rs
+@@ -3,7 +3,7 @@
+ //! what a hook learns goes to the graphics side.
+ 
+ use std::ffi::c_void;
+-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+ 
+ static FENCE_WAIT_ORIG: AtomicUsize = AtomicUsize::new(0);
+ static DEFAULT_COMPARE: AtomicUsize = AtomicUsize::new(0);
+@@ -239,7 +239,13 @@
+         return;
+     };
+     larp_hle::title_wc_heap(base + c.wc_heap_allocator);
+-    backbuffer_budget(c, base);
++    let enlarged = enlarge_render_pools(c, base);
++    backbuffer_budget(c, base, enlarged);
++}
++
++/// Only a complete set of checked patches qualifies for Series S DLAA.
++/// Back buffers still need their own budget if any of these steps fail.
++fn enlarge_render_pools(c: &larp_game::hooks::Capacities, base: usize) -> bool {
+     // The heap committed as it is used: both entries hooked, or the heap
+     // stays the title's own commit (at the size patched below).
+     let entries = [
+@@ -296,7 +302,7 @@
+         Ok(table) => table,
+         Err(e) => {
+             tracing::warn!("hook: alias pool not enlarged: {e}");
+-            return;
++            return false;
+         }
+     };
+     // An instruction that addresses the table, aimed at `to`.
+@@ -328,7 +334,7 @@
+                 let _ = unsafe { larp_loader::patch(base + rva, &new, &old) };
+             }
+         }
+-        return;
++        return false;
+     }
+     let pages = c
+         .alias_pages
+@@ -356,6 +362,7 @@
+         ALIAS_PAGES as usize >> 4,
+         c.alias_pages.len()
+     );
++    heap == c.wc_heap.len() && pages == c.alias_pages.len()
+ }
+ 
+ /// The budget of the block the title's back buffers are carved from, sized
+@@ -381,12 +388,21 @@
+ // shortcut: two buffers a set (the title makes three with triple buffering
+ // on) of four bytes a pixel, at the size asked for (the title takes the
+ // nearest of its listed modes).
+-fn backbuffer_budget(c: &larp_game::hooks::Capacities, base: usize) {
++fn backbuffer_budget(c: &larp_game::hooks::Capacities, base: usize, enlarged: bool) {
+     let sites = c.backbuffer_budget;
+-    if let Some((w, h)) = budget_now(larp_hle::settings::output_size()) {
+-        patch_backbuffer_budget(&sites, base, w, h);
+-    }
+-    larp_hle::settings::on_output(move |w, h| patch_backbuffer_budget(&sites, base, w, h));
++    let early = budget_now(larp_hle::settings::output_size())
++        .map(|(w, h)| ((w, h), patch_backbuffer_budget(&sites, base, w, h)));
++    // Only the first settings apply knows the actual output (including
++    // fallback from an unsupported 16:10 size). Patch each site once.
++    larp_hle::settings::on_output(move |w, h| {
++        let ready = match early {
++            Some((size, patched)) => patched && size == (w, h),
++            None => patch_backbuffer_budget(&sites, base, w, h),
++        };
++        if enlarged && ready {
++            larp_hle::dlss::render_pools_ready(w, h);
++        }
++    });
+ }
+ 
+ /// The output size to budget for before the title runs: the environment's,
+@@ -419,12 +435,8 @@
+ }
+ 
+ /// The back-buffer block's budget patched for a `w` x `h` output, once a run.
+-fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h: u32) {
+-    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-    let Some(size) = backbuffer_budget_for(w, h) else { return };
+-    if DONE.swap(true, Ordering::AcqRel) {
+-        return;
+-    }
++fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h: u32) -> bool {
++    let Some(size) = backbuffer_budget_for(w, h) else { return false };
+     let mut patched = 0;
+     for &(rva, opcode, stock) in sites {
+         let code = |n: u32| {
+@@ -441,6 +453,145 @@
+         }
+     }
+     tracing::info!("hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched");
++    patched == sites.len()
++}
++
++type SlotEnsureFn = unsafe extern "system" fn(usize, u32, usize) -> usize;
++type RangeLockFn = unsafe extern "system" fn(usize);
++
++static SLOT_ENSURE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
++static RANGE_ALLOCATOR: std::sync::OnceLock<RangeAllocatorHook> = std::sync::OnceLock::new();
++
++struct RangeAllocatorHook {
++    object: usize,
++    lock: RangeLockFn,
++    unlock: RangeLockFn,
++    capacity: usize,
++    watermark: usize,
++    head_a: usize,
++    head_b: usize,
++    logged: AtomicBool,
++}
++
++impl RangeAllocatorHook {
++    /// The four free/alloc helpers take this same owner-counted lock. Holding
++    /// it across the original call also covers the initial size reads and the
++    /// tail call that consumes the slot. As in the helpers, the title must
++    /// return normally for the matching unlock to run.
++    unsafe fn ensure(&self, original: SlotEnsureFn, this: usize, size: u32, slot: usize) -> usize {
++        // SAFETY: the caller supplies the original arguments and the mapped
++        // allocator's functions, lock object and aligned globals. Snapshot
++        // under the lock, but leave all logging until after the unlock.
++        let (out, geometry) = unsafe {
++            (self.lock)(self.object);
++            let geometry = if self.logged.load(Ordering::Relaxed) {
++                None
++            } else {
++                self.logged.store(true, Ordering::Relaxed);
++                Some((
++                    (self.capacity as *const u32).read_volatile(),
++                    (self.watermark as *const u16).read_volatile(),
++                    (self.head_a as *const u16).read_volatile(),
++                    (self.head_b as *const u16).read_volatile(),
++                ))
++            };
++            let out = original(this, size, slot);
++            (self.unlock)(self.object);
++            (out, geometry)
++        };
++        if let Some((capacity, watermark, head_a, head_b)) = geometry {
++            if u32::from(head_a) + 2 == capacity && u32::from(head_b) + 1 == capacity {
++                tracing::info!(capacity, watermark, head_a, head_b, "hook: range allocator geometry");
++            } else {
++                tracing::warn!(capacity, watermark, head_a, head_b, "hook: unexpected range allocator list heads");
++            }
++        }
++        out
++    }
++}
++
++unsafe extern "system" fn slot_ensure_locked(this: usize, size: u32, slot: usize) -> usize {
++    let hook = RANGE_ALLOCATOR.get().expect("set before placing the slot detour");
++    // SAFETY: the loader publishes the displaced entry before enabling the
++    // detour. The caller is the title's slot ensure caller on this build.
++    unsafe {
++        let original = std::mem::transmute::<usize, SlotEnsureFn>(
++            SLOT_ENSURE_ORIGINAL.load(Ordering::Acquire),
++        );
++        hook.ensure(original, this, size, slot)
++    }
++}
++
++/// Serialize slot changes and reject the -1 link in the free-node test (#344).
++/// Ported from larpcity/larp#709 by deebsy, based on lobomfz/VIctory-xmem#466
++/// by vMohammad24 (GPL-3.0-or-later). VODKA ports by Kal0s-design and rinsrevenge.
++///
++/// # Safety
++/// `base` must map the image identified by `blake3_hex` for the lifetime
++/// of the title. Install before any thread can execute the patched code.
++pub unsafe fn range_allocator(blake3_hex: &str, base: usize) {
++    let Some(r) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.range_allocator) else {
++        tracing::debug!("hook: range allocator unavailable for this build");
++        return;
++    };
++    let f = r.slot_ensure;
++    let p = r.is_free_node_head;
++    // Check both sites and the native lock functions before enabling either
++    // change. The loader also compares the displaced bytes at each write.
++    for (rva, expected) in [
++        (f.rva, f.entry),
++        (p.rva, p.old),
++        (r.lock.rva, r.lock.entry),
++        (r.unlock.rva, r.unlock.entry),
++    ] {
++        // SAFETY: mapped code for this exact hash, before the title runs.
++        let actual =
++            unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) };
++        if actual != expected {
++            tracing::warn!("hook: range allocator code mismatch at title+{rva:#x}, skipping both hooks");
++            return;
++        }
++    }
++    // SAFETY: verified entry points for the title's recursive lock operations.
++    let (lock, unlock) = unsafe {
++        (
++            std::mem::transmute::<usize, RangeLockFn>(base + r.lock.rva),
++            std::mem::transmute::<usize, RangeLockFn>(base + r.unlock.rva),
++        )
++    };
++    let hook = RangeAllocatorHook {
++        object: base + r.lock_object,
++        lock,
++        unlock,
++        capacity: base + r.capacity,
++        watermark: base + r.watermark,
++        head_a: base + r.head_a,
++        head_b: base + r.head_b,
++        logged: AtomicBool::new(false),
++    };
++    if RANGE_ALLOCATOR.set(hook).is_err() {
++        tracing::warn!("hook: range allocator already initialized");
++        return;
++    }
++    // SAFETY: whole instructions with no relative operands or branch targets.
++    // No title thread runs until after the detour and patch are installed.
++    if let Err(error) = unsafe {
++        larp_loader::detour(
++            base + f.rva,
++            f.entry,
++            f.rip_relative,
++            slot_ensure_locked as *const () as usize,
++            &SLOT_ENSURE_ORIGINAL,
++        )
++    } {
++        tracing::warn!(%error, "hook: range allocator slot detour failed, skipping both hooks");
++        return;
++    }
++    // SAFETY: same mapped image, same-length compare and conditional branch.
++    match unsafe { larp_loader::patch(base + p.rva, p.old, p.new) } {
++        Ok(()) => tracing::info!("hook: range allocator slot lock and free-node guard installed"),
++        Err(error) => tracing::warn!(%error, "hook: range allocator slot lock installed, free-node guard failed"),
++    }
+ }
+ 
+ const RECORD_SET_PUSH_BYTES: u32 = 0x30;
+@@ -1548,7 +1699,11 @@
+     // SAFETY: the table is for this exact image (its hash), mapped at
+     // `base`, and no title code runs yet.
+     match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, phases_created as *const () as usize, &PHASES_CREATE) } {
+-        Ok(()) => tracing::debug!("hook: frame_render_phases_create at title+{:#x} (held until every pipeline is made)", f.rva),
++        Ok(()) => {
++            // Only a successfully installed loading barrier can replace the menu input hold.
++            larp_gpu::pipeline::render_phase_wait_installed();
++            tracing::info!("pipelines: menu input enabled during startup, waiting at render phases");
++        }
+         Err(e) => tracing::warn!("hook: frame_render_phases_create at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
+     }
+ }
+@@ -2221,12 +2376,10 @@
+ /// Series S the function gives the output size, which no state of the
+ /// title's own renders at (its own upscaler renders at 0.6667 of the output
+ /// on both consoles, its Series S branch here too).
+-/// The render size on the path DLSS or FSR answers is the part of the output size
+-/// the settings ask for, on the title's grid (`larp_gpu::dlss`
+-/// `render_size`); the title's own on its consoles is 0.6667, DLSS Quality.
+-/// Native (1.0, DLAA) fits the write-combined heap as `capacities` grows it,
+-/// on Series X only: the title asserts at it on a Series S, so `dlss` answers
+-/// it there as Quality.
++/// Scaled sizes use whole 16-pixel tiles. Native DLAA uses the exact
++/// output size (see `larp_gpu::dlss::render_size`).
++/// Series S DLAA is gated on the confirmed render pools and output above.
++/// A break at +0x2219650 can also happen at lower scales (issue #485).
+ extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32, out_width: i32, out_height: i32) -> i32 {
+     type Original = extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32;
+     // SAFETY: what the detour stored before this could be reached: the
+@@ -3294,6 +3447,54 @@
+ }
+ 
+ #[cfg(test)]
++mod range_allocator_tests {
++    use super::*;
++
++    #[test]
++    fn slot_lock_spans_the_original_call_and_preserves_its_arguments_and_result() {
++        #[derive(Debug, PartialEq)]
++        enum Event {
++            Lock(usize),
++            Ensure(usize, u32, usize),
++            Unlock(usize),
++        }
++        static EVENTS: std::sync::Mutex<Vec<Event>> = std::sync::Mutex::new(Vec::new());
++        extern "system" fn lock(object: usize) {
++            EVENTS.lock().unwrap().push(Event::Lock(object));
++        }
++        extern "system" fn original(this: usize, size: u32, slot: usize) -> usize {
++            EVENTS.lock().unwrap().push(Event::Ensure(this, size, slot));
++            usize::MAX - 1
++        }
++        extern "system" fn unlock(object: usize) {
++            EVENTS.lock().unwrap().push(Event::Unlock(object));
++        }
++
++        let capacity = 5603_u32;
++        let (watermark, head_a, head_b) = (2800_u16, 5601_u16, 5602_u16);
++        let hook = RangeAllocatorHook {
++            object: 0x42,
++            lock,
++            unlock,
++            capacity: std::ptr::addr_of!(capacity) as usize,
++            watermark: std::ptr::addr_of!(watermark) as usize,
++            head_a: std::ptr::addr_of!(head_a) as usize,
++            head_b: std::ptr::addr_of!(head_b) as usize,
++            logged: AtomicBool::new(false),
++        };
++        for size in [u32::MAX, 0] {
++            // SAFETY: the mock functions accept these arguments, and the four
++            // globals above remain live and aligned throughout both calls.
++            let result = unsafe { hook.ensure(original, 11, size, 22) };
++            assert_eq!(result, usize::MAX - 1);
++            assert!(hook.logged.load(Ordering::Relaxed));
++            let events = std::mem::take(&mut *EVENTS.lock().unwrap());
++            assert_eq!(events, [Event::Lock(0x42), Event::Ensure(11, size, 22), Event::Unlock(0x42)]);
++        }
++    }
++}
++
++#[cfg(test)]
+ mod backbuffer_budget_tests {
+     use super::{backbuffer_budget_for, budget_now};
+ 
+diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
+--- a/apps/larp/src/run.rs
++++ b/apps/larp/src/run.rs
+@@ -166,12 +166,11 @@
+             Some("playstation" | "ps" | "dualsense") => SelectedPrompts::Fixed(Style::PlayStation),
+             Some("keys" | "keycaps" | "keyboard" | "kb") => SelectedPrompts::Fixed(Style::KeyCaps),
+             Some("auto") => SelectedPrompts::Auto,
+-            _ => match (mnk::enabled(), mnk::prompt_mode()) {
+-                (true, PromptMode::Auto) => SelectedPrompts::Auto,
+-                (true, PromptMode::Keys) => SelectedPrompts::Fixed(Style::KeyCaps),
+-                (true, PromptMode::PlayStation) => SelectedPrompts::Fixed(Style::PlayStation),
+-                (true, PromptMode::Xbox) => SelectedPrompts::Off,
+-                (false, _) => SelectedPrompts::Auto,
++            _ => match mnk::prompt_mode() {
++                PromptMode::Auto => SelectedPrompts::Auto,
++                PromptMode::Keys => SelectedPrompts::Fixed(Style::KeyCaps),
++                PromptMode::PlayStation => SelectedPrompts::Fixed(Style::PlayStation),
++                PromptMode::Xbox => SelectedPrompts::Off,
+             },
+         };
+         if mnk::enabled() {
+@@ -262,6 +261,8 @@
+     crate::hooks::constant_uploads(&hash, image.base());
+     crate::hooks::fence_wait(&hash, image.base());
+     crate::hooks::capacities(&hash, image.base());
++    // SAFETY: this is the mapped image for this hash, before the title runs.
++    unsafe { crate::hooks::range_allocator(&hash, image.base()) };
+     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
+     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
+     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
+diff --git a/crates/larp-game/src/hooks.rs b/crates/larp-game/src/hooks.rs
+--- a/crates/larp-game/src/hooks.rs
++++ b/crates/larp-game/src/hooks.rs
+@@ -369,6 +369,30 @@
+     /// Every instruction sequence relied on by the guard: `(rva, expected_bytes, label)`.
+     /// All entries are verified against the mapped image before placing the hook.
+     pub checks: &'static [(usize, &'static [u8], &'static str)],
++}
++
++/// The title's 16-bit range allocator. Two workers can both pass a slot's
++/// size check and overwrite a live node. A stale -1 link can then reach
++/// the merge at `+0x2626911`, which scales the index by 20 bytes (#344).
++#[derive(Debug, Clone, Copy)]
++pub struct RangeAllocator {
++    /// `slot_ensure(this, size: u32, slot) -> usize`. The size reads and
++    /// tail call at `+0xBC0750` must share the helpers' critical section.
++    pub slot_ensure: Function,
++    /// The allocator has its own recursive lock object. Its entry points
++    /// are shared with the stream pager.
++    pub lock_object: usize,
++    pub lock: Function,
++    pub unlock: Function,
++    /// After `cmp word [head_a], cx`, `jbe` rejects every unsigned index
++    /// at or above the first reserved head, including 0xFFFF.
++    pub is_free_node_head: Load,
++    /// Capacity (u32), watermark and heads (u16). The initializer at
++    /// `+0x5BA9270` reserves the last two nodes as the list heads.
++    pub capacity: usize,
++    pub watermark: usize,
++    pub head_a: usize,
++    pub head_b: usize,
+ }
+ 
+ /// The title's pick of its upscaler (`LARP_UPSCALER`, `larp_gpu::dlss`).
+@@ -1193,6 +1217,7 @@
+     pub wcheap: Option<WcHeapWrites>,
+     pub upscaler_mode: Option<UpscalerMode>,
+     pub capacities: Option<Capacities>,
++    pub range_allocator: Option<RangeAllocator>,
+     /// More recording threads than the build's five (`crate::subrender`).
+     pub record_set_guard: Option<RecordSetGuard>,
+     pub subrender: Option<&'static crate::subrender::Subrender>,
+@@ -1708,6 +1733,28 @@
+             (0x247_40EC, [0x4C, 0x8D, 0x1D]),
+             (0x5EB_278D, [0x4C, 0x8D, 0x05]),
+         ],
++    }),
++    range_allocator: Some(RangeAllocator {
++        // push rsi, rdi, rbp, rbx; sub rsp, 28h; mov ebp, [r8+4]; mov rdi, r8.
++        slot_ensure: Function {
++            rva: 0xBC_0380,
++            entry: &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x8B, 0x68, 0x04, 0x4C, 0x89, 0xC7],
++            rip_relative: &[],
++        },
++        lock_object: 0x76B_8E70,
++        // Same signatures as the lock calls in larp_hle::native_actions.
++        lock: Function { rva: 0x4B40, entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57], rip_relative: &[] },
++        unlock: Function { rva: 0x4D9_DAB0, entry: &[0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10], rip_relative: &[] },
++        // cmp word [908F030h], cx; je short (the free node's head check).
++        is_free_node_head: Load {
++            rva: 0xAD_52DB,
++            old: &[0x66, 0x39, 0x0D, 0x4E, 0x9D, 0x5B, 0x08, 0x74, 0x0A],
++            new: &[0x66, 0x39, 0x0D, 0x4E, 0x9D, 0x5B, 0x08, 0x76, 0x0A],
++        },
++        capacity: 0x908_F01C,
++        watermark: 0x908_F02E,
++        head_a: 0x908_F030,
++        head_b: 0x908_F032,
+     }),
+     upscaler_mode: Some(UpscalerMode {
+         pick: Function {
+@@ -2414,4 +2461,46 @@
+         assert_eq!(l.rva, 0x87_52D4);
+         assert_eq!(l.old, [0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]);
+     }
+-}
++
++    fn retail() -> &'static Hooks {
++        hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93").unwrap()
++    }
++
++    #[test]
++    fn range_allocator_rejects_indices_from_the_lower_head_through_ffff() {
++        let r = retail().range_allocator.unwrap();
++        let p = r.is_free_node_head;
++        assert_eq!(p.rva + 7, 0xAD_52E2);
++        assert_eq!(p.old[..3], [0x66, 0x39, 0x0D], "cmp word [rip+disp32], cx");
++        let disp = i32::from_le_bytes(p.old[3..7].try_into().unwrap()) as isize;
++        assert_eq!((p.rva + 7).wrapping_add_signed(disp), r.head_a);
++        assert_eq!(p.new[..7], p.old[..7]);
++        assert_eq!(p.old[7..], [0x74, 0x0A], "je short");
++        assert_eq!(p.new[7..], [0x76, 0x0A], "jbe short to the same rejection path");
++    }
++
++    #[test]
++    fn range_allocator_uses_the_slot_entry_and_its_own_recursive_lock() {
++        let r = retail().range_allocator.unwrap();
++        let f = r.slot_ensure;
++        assert_eq!(f.rva, 0xBC_0380);
++        assert_eq!(
++            f.entry,
++            [0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x8B, 0x68, 0x04, 0x4C, 0x89, 0xC7]
++        );
++        assert!(f.rip_relative.is_empty());
++        let pager = retail().stream_pager.unwrap();
++        assert_eq!(r.lock_object, 0x76B_8E70);
++        assert_ne!(r.lock_object, pager.lock);
++        assert_eq!((r.lock.rva, r.unlock.rva), (pager.lock_fn, pager.unlock_fn));
++    }
++
++    #[test]
++    fn range_allocator_globals_match_the_retail_initializer() {
++        let r = retail().range_allocator.unwrap();
++        assert_eq!(r.capacity, 0x908_F01C);
++        assert_eq!(r.watermark, r.capacity + 0x12);
++        assert_eq!(r.head_a, r.capacity + 0x14);
++        assert_eq!(r.head_b, r.capacity + 0x16);
++    }
++}
+diff --git a/crates/larp-gpu/src/dlss.rs b/crates/larp-gpu/src/dlss.rs
+--- a/crates/larp-gpu/src/dlss.rs
++++ b/crates/larp-gpu/src/dlss.rs
+@@ -49,6 +49,7 @@
+ use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
+ use windows::core::Interface;
+ 
++use crate::console::Console;
+ use crate::object::This;
+ 
+ /// The title's upscaler is answered by DLSS or FSR where the host has one
+@@ -98,9 +99,7 @@
+ /// Why neither DLSS nor FSR answers in this run, where neither can.
+ static NOT_USED: OnceLock<String> = OnceLock::new();
+ 
+-/// Both sides of the title's render size are multiples of this: it makes
+-/// targets of a half, a quarter and a sixteenth of the size rounding down
+-/// and counts the 16-pixel tiles they hold rounding up.
++/// Tile edge used by the title's spatial filters and sixteenth-size targets.
+ const GRID: i32 = 16;
+ 
+ /// Whether `upscaler` can answer in this run.
+@@ -140,28 +139,56 @@
+     }
+ }
+ 
++/// The settled output, only after the host has enlarged the write-combined
++/// heap and alias pool and checked the back-buffer budget for this size.
++/// Missing hooks, a partial patch or an unknown build leave this unset.
++static BUDGETED_OUTPUT: OnceLock<(u32, u32)> = OnceLock::new();
++
++/// Called once by the host's first settings apply after all budget patches succeed.
++pub fn render_pools_ready(width: u32, height: u32) {
++    let _ = BUDGETED_OUTPUT.set((width, height));
++}
++
++/// Series S needs the enlarged pools even when the output is a stock size.
++/// Limit native mode to the output presets through 1440p.
++fn native_allowed(console: Console, upscaler: u32, output: Option<(u32, u32)>) -> bool {
++    console == Console::SeriesX
++        || (upscaler == DLSS
++            && matches!(output, Some((1280, 720 | 800) | (1664, 936) | (1680, 1050) | (1920, 1080 | 1200) | (2560, 1440))))
++}
++
++/// The same decision for F10 and the next frame reset, including Auto's
++/// actual backend and the output the title settled on.
++pub fn native_available() -> bool {
++    let backend = if NOT_USED.get().is_some() { OWN } else { asked_upscaler() };
++    native_allowed(crate::console::current(), backend, BUDGETED_OUTPUT.get().copied())
++}
++
++// Keep the previous Series S guard for custom near-native scales. Only
++// exactly 1.0 opts into DLAA, including LARP_UPSCALER_SCALE overrides.
++const NATIVE: f32 = 0.98;
++const QUALITY: f32 = 2.0 / 3.0;
++
++fn resolved_scale(scale: f32, console: Console, upscaler: u32, output: Option<(u32, u32)>) -> f32 {
++    if console == Console::SeriesS && scale >= NATIVE && (scale != 1.0 || !native_allowed(console, upscaler, output)) {
++        return QUALITY;
++    }
++    scale
++}
++
+ fn asked_for() -> u64 {
+-    u64::from(asked_scale().to_bits()) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
+-}
+-
+-/// The scale asked for, as the console can take it: the title asserts
+-/// (`+0x2219650`) on a Series S rendering at the output's size (Native /
+-/// DLAA), so there a native scale is answered as Quality (0.667).
+-fn asked_scale() -> f32 {
++    let upscaler = asked_upscaler();
+     let scale = f32::from_bits(ASKED_SCALE.load(Relaxed));
+-    if scale >= NATIVE && crate::console::current() == crate::console::Console::SeriesS {
+-        static SAID: AtomicBool = AtomicBool::new(false);
+-        if !SAID.swap(true, Relaxed) {
+-            tracing::warn!("upscaler: Native / DLAA is not supported on Series S; Quality (0.667) is used instead");
+-        }
+-        return 2.0 / 3.0;
+-    }
+-    scale
+-}
+-
+-/// A render-to-output ratio at or above this is native (DLAA): as
+-/// [`perf_quality`] tells it.
+-const NATIVE: f32 = 0.98;
++    let scale = resolved_scale(scale, crate::console::current(), upscaler, BUDGETED_OUTPUT.get().copied());
++    u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
++}
++
++fn native_fallback(taken: u64) -> bool {
++    crate::console::current() == Console::SeriesS
++        && upscaler_of(taken) != OWN
++        && f32::from_bits(ASKED_SCALE.load(Relaxed)) >= NATIVE
++        && f32::from_bits(taken as u32) == QUALITY
++}
+ 
+ /// Asks for an upscaler: [`OWN`], [`DLSS`] or [`FSR`]; `None` (or any other
+ /// number) for the default. From any thread, taken at the title's frame
+@@ -179,8 +206,8 @@
+     }
+ }
+ 
+-/// Asks for a render size of `scale` of the output size (to the title's
+-/// grid: [`render_size`]); from any thread, taken at the title's frame
++/// Asks for a render size of `scale` of the output size (see
++/// [`render_size`]); from any thread, taken at the title's frame
+ /// reset.
+ pub fn ask_scale(scale: f64) {
+     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+@@ -224,6 +251,9 @@
+     match TAKEN.load(Relaxed) {
+         taken if taken != NOT_TAKEN && taken != asked_for() => {
+             said.push(if live() { "Waits for the title's frame reset." } else { "Taken at the next start." }.to_owned());
++        }
++        taken if taken != NOT_TAKEN && native_fallback(taken) => {
++            said.push("Series S native mode unavailable. Using Quality.".to_owned());
+         }
+         taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
+             DLSS => said.push("DLSS answers.".to_owned()),
+@@ -304,6 +334,7 @@
+ 
+ pub fn resetting() {
+     TEMPORAL_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
++    SIZES.store(0, Relaxed);
+     crate::slotfree::frame_reset();
+     let asked = asked_for();
+     let active = wanted() && NOT_USED.get().is_none() && upscaler_of(asked) != OWN;
+@@ -325,20 +356,46 @@
+     upscaler_of(taken()) != OWN
+ }
+ 
+-/// The render size on the path DLSS or FSR answers for an output of `width` x
+-/// `height`: each side the scale taken of the output's, to the nearest
+-/// line of the title's grid ([`GRID`]) that is not past the output's.
++/// Ask the title for the active image size before it builds its render targets.
++/// NGX receives the actual dispatch rectangle, independent of context capacity.
+ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
+-    let scale = f64::from(f32::from_bits(taken() as u32));
++    let selected = taken();
++    let mut scale = f32::from_bits(selected as u32);
++    // Check the hook arguments too: a changed or substituted output must
++    // never inherit a different size's permission to render natively.
++    let mismatch = scale == 1.0
++        && crate::console::current() == Console::SeriesS
++        && BUDGETED_OUTPUT.get().copied() != Some((width as u32, height as u32));
++    if mismatch {
++        scale = QUALITY;
++    }
++    if mismatch || native_fallback(selected) {
++        static SAID: AtomicBool = AtomicBool::new(false);
++        if !SAID.swap(true, Relaxed) {
++            tracing::warn!(
++                width, height, upscaler = name(upscaler_of(selected)),
++                "Series S native mode unavailable. Using Quality. DLAA requires DLSS, scale 1.0 \
++                 and verified render pools at a supported output up to 2560x1440."
++            );
++        }
++    }
++    let render = scaled_size(width, height, scale, upscaler_of(selected));
++    if width > 0 {
++        RENDER_RATIO.store((render.0 as f32 / width as f32).to_bits(), Relaxed);
++    }
++    render
++}
++
++fn scaled_size(width: i32, height: i32, scale: f32, backend: u32) -> (i32, i32) {
++    // Scaled render targets must agree with the number of full 16x16 tiles.
++    // For example, 3440x1440 Balanced rounded to 1995x835 in 0.6.2 (#807).
++    // Native DLAA uses the output rectangle itself, including 1080-line modes.
++    let unit = if backend == DLSS && scale == 1.0 { 1 } else { GRID };
+     let side = |output: i32| {
+-        let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
+-        lines.min(output / GRID).max(1) * GRID
++        let lines = (f64::from(output) * f64::from(scale) / f64::from(unit)).round() as i32;
++        lines.min(output / unit).max(1) * unit
+     };
+-    let render_width = side(width);
+-    if width > 0 {
+-        RENDER_RATIO.store((render_width as f32 / width as f32).to_bits(), Relaxed);
+-    }
+-    (render_width, side(height))
++    (side(width), side(height))
+ }
+ 
+ // FidelityFX API constants (`ffx_api.h`, `ffx_upscale.h`).
+@@ -876,6 +933,7 @@
+     /// Render and output size it was made for.
+     render: [u32; 2],
+     output: [u32; 2],
++    quality: i32,
+     /// Made to find the exposure itself (the context's flag, or a dispatch
+     /// without an exposure texture).
+     auto_exposure: bool,
+@@ -930,8 +988,25 @@
+ static SKIPPED: AtomicU64 = AtomicU64::new(0);
+ static NO_EXPOSURE: AtomicU64 = AtomicU64::new(0);
+ static QUERIES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+-/// The last dispatch's render and output size.
+-static SIZES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
++/// One snapshot so the overlay never mixes two dispatches during a resize.
++static SIZES: AtomicU64 = AtomicU64::new(0);
++
++fn pack_sizes(sizes: [u32; 4]) -> u64 {
++    if sizes.iter().any(|&side| side == 0 || side > u16::MAX as u32) {
++        return 0;
++    }
++    sizes.into_iter().fold(0, |bits, side| (bits << 16) | u64::from(side))
++}
++
++fn unpack_sizes(bits: u64) -> [u32; 4] {
++    [48, 32, 16, 0].map(|shift| ((bits >> shift) & 0xffff) as u32)
++}
++
++pub(crate) fn dispatch_sizes() -> Option<[u32; 4]> {
++    let bits = SIZES.load(Relaxed);
++    (bits != 0).then(|| unpack_sizes(bits))
++}
++
+ /// The jitter passed since the last report: x and y, least and most.
+ static JITTER: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+ /// Diagnostics: the pre-exposure passed since the last report, least and
+@@ -1190,9 +1265,7 @@
+     }
+ }
+ 
+-/// The perf-quality value for a render-to-output ratio. A size on the
+-/// title's grid ([`GRID`]) lies a little to either side of its mode's
+-/// ratio. Ultra Quality (0.77) is told as MaxQuality: NGX has a value for
++/// The perf-quality value for a render-to-output ratio. Ultra Quality (0.77) is told as MaxQuality: NGX has a value for
+ /// UltraQuality (4) but refuses to make a feature with it (0xBAD00010,
+ /// for DLSS and Ray Reconstruction alike), and takes any render size up to
+ /// the output's under MaxQuality.
+@@ -1212,11 +1285,9 @@
+     ngx: &Ngx,
+     ctx: &Context,
+     list: *mut c_void,
+-    render: [u32; 2],
+-    output: [u32; 2],
+-    auto_exposure: bool,
+-    packed: Option<bool>,
++    request: FeatureRequest,
+ ) -> Option<Feature> {
++    let FeatureRequest { render, output, quality, auto_exposure, packed } = request;
+     let _zone = larp_tracy::zone!("upscaler: make the feature");
+     let mut params = std::ptr::null_mut();
+     // SAFETY: the export; it writes the map's pointer.
+@@ -1226,7 +1297,6 @@
+         return None;
+     }
+     let map = Map { params, layout: ngx.layout };
+-    let quality = perf_quality(render[0] as f32 / output[0].max(1) as f32);
+     let mut flags = 0;
+     if ctx.flags & FFX_HDR != 0 {
+         flags |= DLSS_IS_HDR;
+@@ -1328,6 +1398,7 @@
+         params: params as usize,
+         render,
+         output,
++        quality,
+         auto_exposure,
+         packed,
+         last_evaluated: AtomicU64::new(0),
+@@ -1338,8 +1409,36 @@
+ struct FeatureRequest {
+     render: [u32; 2],
+     output: [u32; 2],
++    quality: i32,
+     auto_exposure: bool,
+     packed: Option<bool>,
++}
++
++/// Choose the NGX mode from the active rectangle, never the allocation ceiling.
++/// A near-native or one-axis match is still super resolution.
++fn feature_request(
++    console: Console,
++    native_output: Option<(u32, u32)>,
++    maximum: [u32; 2],
++    render: [u32; 2],
++    output: [u32; 2],
++    auto_exposure: bool,
++) -> FeatureRequest {
++    let native = render == output
++        && !output.contains(&0)
++        && native_allowed(console, DLSS, native_output)
++        && (console == Console::SeriesX || native_output == Some((output[0], output[1])));
++    let quality = match perf_quality(render[0] as f32 / output[0].max(1) as f32) {
++        5 if !native => 2,
++        mode => mode,
++    };
++    FeatureRequest {
++        render: if native { render } else { std::array::from_fn(|i| maximum[i].min(output[i]).max(render[i])) },
++        output,
++        quality,
++        auto_exposure,
++        packed: None,
++    }
+ }
+ 
+ #[derive(Default)]
+@@ -1360,6 +1459,7 @@
+     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+     if slot.feature.as_ref().is_some_and(|f| {
+         f.output == request.output
++            && f.quality == request.quality
+             && render[0] <= f.render[0]
+             && render[1] <= f.render[1]
+             && (f.auto_exposure || !request.auto_exposure)
+@@ -1370,7 +1470,7 @@
+     let make = slot.refused != Some(request);
+     let feature = if make {
+         let _held = lock();
+-        make_feature(ngx, ctx, raw, request.render, request.output, request.auto_exposure, request.packed).map(Arc::new)
++        make_feature(ngx, ctx, raw, request).map(Arc::new)
+     } else {
+         None
+     };
+@@ -1556,9 +1656,7 @@
+             tracing::warn!(flags = format_args!("{dispatch_flags:#x}"), "DLSS: a dispatch has FidelityFX flags DLSS has no input for (said once)");
+         }
+     }
+-    for (i, v) in render.iter().chain(&upscale).enumerate() {
+-        SIZES[i].store(*v, Relaxed);
+-    }
++    SIZES.store(pack_sizes([render[0], render[1], upscale[0], upscale[1]]), Relaxed);
+     if upscale[0] > 0 && render[0] > 0 {
+         crate::mip_bias::set_scale(Some(render[0] as f32 / upscale[0] as f32));
+     }
+@@ -1707,9 +1805,9 @@
+             NO_EXPOSURE.fetch_add(1, Relaxed);
+         }
+         let raw = list.list.as_raw();
+-        let wanted_render = [ctx.max_render[0].max(render[0]), ctx.max_render[1].max(render[1])];
+         let auto_exposure = ctx.flags & FFX_AUTO_EXPOSURE != 0 || exposure.is_none();
+-        let request = FeatureRequest { render: wanted_render, output: upscale, auto_exposure, packed: None };
++        let native_output = BUDGETED_OUTPUT.get().copied().filter(|_| f32::from_bits(selection() as u32) == 1.0);
++        let request = feature_request(crate::console::current(), native_output, ctx.max_render, render, upscale, auto_exposure);
+         let hdr = ctx.flags & FFX_HDR != 0;
+         let planes = [read(desc, 0x19C), read(desc, 0x1A0)];
+         let fov = read(desc, 0x1A4);
+@@ -1822,6 +1920,14 @@
+         }
+ 
+         if code == FFX_OK {
++            if dispatch == 1 {
++                tracing::info!(
++                    input = format_args!("{}x{}", render[0], render[1]),
++                    output = format_args!("{}x{}", upscale[0], upscale[1]),
++                    perf_quality = request.quality,
++                    "DLSS: first frame evaluated"
++                );
++            }
+             if let Some((src, strength, mode)) = sharpen_src {
+                 crate::sharpen::record_from(list, state, &src, out, hdr, strength, mode);
+             }
+@@ -1872,19 +1978,20 @@
+ /// The report's line (diagnostics builds): what was counted since the last.
+ #[cfg(feature = "diagnostics")]
+ pub(crate) fn report(frames: f64) {
+-    if NGX.get().is_none() && !crate::fsr::ready() && !crate::fsr::ready_for(crate::ffx::Library::Ditto) {
++    if NGX.get().is_none() && !crate::fsr::ready() && !crate::fsr::ready_for(crate::ffx::Library::Ditto) && !crate::xess::ready() {
+         return;
+     }
+     let per = |v: &AtomicU64| v.swap(0, Relaxed) as f64 / frames;
+     let jitter = JITTER.lock().unwrap_or_else(|e| e.into_inner()).take();
+     let jitter = jitter.map_or("none".to_owned(), |j| format!("x {:.3}..{:.3}, y {:.3}..{:.3}", j[0], j[1], j[2], j[3]));
+-    let s: Vec<u32> = SIZES.iter().map(|v| v.load(Relaxed)).collect();
++    let s = unpack_sizes(SIZES.load(Relaxed));
+     let pre = PRE_EXPOSURE.lock().unwrap_or_else(|e| e.into_inner()).take();
+     let pre = pre.map_or("none".to_owned(), |(p, bad)| format!("{}..{}, {bad} not finite", p[0], p[1]));
+     let fsr = crate::fsr::report(frames);
++    let xess = crate::xess::report(frames);
+     tracing::debug!(
+         "  upscaler (LARP_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
+-         with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; queries {:.2} \
++         with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; {xess}; queries {:.2} \
+          phase counts, {:.2} jitters, {:.2} memory, {:.2} other; jitter passed {jitter}; pre-exposure passed {pre}; \
+          last render {}x{}, output {}x{}; since the start {} DLSS features made, {} released, {} mode picks answered \
+          with FidelityFX",
+@@ -1909,7 +2016,90 @@
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{perf_quality, sanitize_pre_exposure};
++    use super::{
++        Console, DLSS, FSR, OWN, QUALITY, XESS, feature_request, scaled_size, native_allowed, perf_quality,
++        resolved_scale, sanitize_pre_exposure,
++    };
++
++    #[test]
++    fn aligned_dlss_sizes_and_ngx_modes_do_not_depend_on_capacity() {
++        for (scale, expected, mode) in [
++            (1.0, (1920, 1080), 5), (0.77, (1472, 832), 2), (QUALITY, (1280, 720), 2),
++            (0.58, (1120, 624), 1), (0.5, (960, 544), 0), (1.0 / 3.0, (640, 368), 3),
++        ] {
++            let (w, h) = scaled_size(1920, 1080, scale, DLSS);
++            assert_eq!((w, h), expected);
++            for console in [Console::SeriesS, Console::SeriesX] {
++                let request = feature_request(console, Some((1920, 1080)), [1920, 1088], [w as u32, h as u32], [1920, 1080], true);
++                assert_eq!(request.quality, mode);
++                assert_eq!(request.render, [1920, 1080]);
++            }
++        }
++        for backend in [FSR, XESS] {
++            assert_eq!(scaled_size(1920, 1080, 0.5, backend), (960, 544));
++        }
++    }
++
++    #[test]
++    fn scaled_reflection_buffers_have_no_partial_tiles() {
++        assert_eq!(scaled_size(3440, 1440, 0.58, DLSS), (2000, 832));
++        assert_eq!(scaled_size(2560, 1440, 0.58, DLSS), (1488, 832));
++        assert_eq!(scaled_size(3440, 1440, 0.6003, DLSS), (2064, 864));
++        for (width, height) in [(1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)] {
++            for scale in [0.77, QUALITY, 0.58, 0.5, 1.0 / 3.0] {
++                let (w, h) = scaled_size(width, height, scale, DLSS);
++                assert_eq!((w % 16, h % 16), (0, 0));
++                assert!(w <= width && h <= height);
++            }
++            assert_eq!(scaled_size(width, height, 1.0, DLSS), (width, height));
++        }
++    }
++
++    #[test]
++    fn overlay_reads_one_complete_dispatch() {
++        let sizes = [1707, 960, 2560, 1440];
++        assert_eq!(super::unpack_sizes(super::pack_sizes(sizes)), sizes);
++        assert_eq!(super::pack_sizes([1920, 0, 1920, 1080]), 0);
++        assert_eq!(super::pack_sizes([65536, 720, 1920, 1080]), 0);
++    }
++
++    #[test]
++    fn series_s_native_requires_checked_pools_dlss_and_an_exact_supported_output() {
++        let s = Console::SeriesS;
++        for (w, h) in [(1280, 720), (1280, 800), (1664, 936), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440)] {
++            assert_eq!(resolved_scale(1.0, s, DLSS, Some((w, h))), 1.0);
++            assert_eq!(scaled_size(w as i32, h as i32, 1.0, DLSS), (w as i32, h as i32));
++        }
++        for output in [None, Some((0, 0)), Some((2560, 1600)), Some((3840, 2160))] {
++            assert!(!native_allowed(s, DLSS, output));
++            assert_eq!(resolved_scale(1.0, s, DLSS, output), QUALITY);
++        }
++        let ok = Some((1280, 720));
++        for backend in [OWN, FSR, XESS] {
++            assert_eq!(resolved_scale(1.0, s, backend, ok), QUALITY);
++        }
++        for scale in [0.98, 0.99] {
++            assert_eq!(resolved_scale(scale, s, DLSS, ok), QUALITY);
++        }
++        for scale in [0.77, QUALITY, 0.58, 0.5, 1.0 / 3.0] {
++            assert_eq!(resolved_scale(scale, s, DLSS, None), scale);
++        }
++        assert_eq!(resolved_scale(1.0, Console::SeriesX, DLSS, None), 1.0);
++        assert_eq!(resolved_scale(1.0, Console::SeriesX, FSR, None), 1.0);
++    }
++
++    #[test]
++    fn series_s_ngx_does_not_infer_dlaa_from_capacity_or_width_alone() {
++        let output = [1280, 720];
++        for render in [[1280, 704], [1264, 720], [848, 480]] {
++            let request = feature_request(Console::SeriesS, Some((1280, 720)), output, render, output, false);
++            assert_eq!(request.quality, 2);
++        }
++        for budget in [None, Some((1280, 800))] {
++            let request = feature_request(Console::SeriesS, budget, output, output, output, false);
++            assert_eq!(request.quality, 2);
++        }
++    }
+ 
+     #[test]
+     fn sr_prewarm_respects_budget_and_available_room() {
+diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
+--- a/crates/larp-gpu/src/dlssfg.rs
++++ b/crates/larp-gpu/src/dlssfg.rs
+@@ -2155,19 +2155,34 @@
+     *held(&SL_WARPED) = warped_for_present;
+     static REARM_GRACE: AtomicU32 = AtomicU32::new(0);
+     const POST_REARM_GRACE: u32 = 5;
++    let rearm = |requested, grace| {
++        let result = crate::streamline::dlssg_rearm(requested);
++        // Only allow estimated presentations after a successful off call.
++        REARM_GRACE.store(if result.is_some() { grace } else { 0 }, Relaxed);
++        result
++    };
+     let active_count = if focus_regained {
+-        REARM_GRACE.store(POST_REARM_GRACE, Relaxed);
+-        let res = crate::streamline::dlssg_rearm(count);
++        let Some(rearmed) = rearm(count, POST_REARM_GRACE) else {
++            // Focus recovery already cleared the previous view and tried Off.
++            // Do not send a second slDLSSGSetOptions on this frame (#227).
++            FAILED[Generator::Dlss.index()].fetch_add(1, Relaxed);
++            SL_WAS_ON.store(false, Relaxed);
++            tracing::warn!(
++                requested = count,
++                "DLSS frame generation: window focus regained; re-arm failed, will retry on the next eligible present"
++            );
++            return false;
++        };
+         tracing::info!(
+-            generated_each = res.unwrap_or(count),
+-            "DLSS frame generation: window focus regained; re-armed DLSS-G"
++            generated_each = rearmed,
++            "DLSS frame generation: window focus regained; DLSS-G re-enable scheduled"
+         );
+-        res
++        rearmed
+     } else {
+-        crate::streamline::dlssg(true, count)
+-    };
+-    let Some(active_count) = active_count else {
+-        return off(&mut earlier, &FAILED[Generator::Dlss.index()], "dlssg_on_failed");
++        let Some(active) = crate::streamline::dlssg(true, count) else {
++            return off(&mut earlier, &FAILED[Generator::Dlss.index()], "dlssg_on_failed");
++        };
++        active
+     };
+     SL_WAS_ON.store(true, Relaxed);
+     if active_count != count {
+@@ -2247,14 +2262,18 @@
+             STUCK.store(0, Relaxed);
+             let tries = TRIES.fetch_add(1, Relaxed) + 1;
+             *held(&LAST_RETRY) = Some(Instant::now());
+-            let _ = crate::streamline::dlssg(false, count);
++            // During stuck retries keep reporting only observed presentations.
++            let outcome = if rearm(active_count, 0).is_some() {
++                "DLSS-G re-enable scheduled"
++            } else {
++                "DLSS-G re-arm failed"
++            };
+             tracing::warn!(
+                 presents = SL_STUCK_AFTER,
+                 tries,
+                 state_ok = state.is_some(),
+                 status = format_args!("{status:#x}"),
+-                "DLSS frame generation: showed one frame a present that long; switched off to be \
+-                 switched on again"
++                "DLSS frame generation: showed one frame per present; {outcome}"
+             );
+         }
+     } else {
+@@ -2266,20 +2285,19 @@
+             STUCK.store(0, Relaxed);
+             TRIES.store(0, Relaxed);
+             *held(&LAST_RETRY) = Some(Instant::now());
+-            REARM_GRACE.store(POST_REARM_GRACE, Relaxed);
+             *earlier = None;
+-            match crate::streamline::dlssg_rearm(active_count) {
++            match rearm(active_count, POST_REARM_GRACE) {
+                 Some(rearmed) => tracing::info!(
+                     generated_each = rearmed,
+                     state_ok = state.is_some(),
+                     status = format_args!("{status:#x}"),
+-                    "DLSS frame generation: cooldown elapsed after stuck retries; re-armed DLSS-G"
++                    "DLSS frame generation: cooldown elapsed after stuck retries; DLSS-G re-enable scheduled"
+                 ),
+                 None => tracing::warn!(
+                     requested = active_count,
+                     state_ok = state.is_some(),
+                     status = format_args!("{status:#x}"),
+-                    "DLSS frame generation: cooldown re-arm failed; Streamline refused slDLSSGSetOptions"
++                    "DLSS frame generation: cooldown re-arm failed; Streamline unavailable or refused slDLSSGSetOptions"
+                 ),
+             }
+         }
+diff --git a/crates/larp-gpu/src/renderopt.rs b/crates/larp-gpu/src/renderopt.rs
+--- a/crates/larp-gpu/src/renderopt.rs
++++ b/crates/larp-gpu/src/renderopt.rs
+@@ -5,9 +5,7 @@
+ use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DIMENSION_BUFFER, ID3D12Resource};
+ 
+ fn enabled(var: &str) -> bool {
+-    // Opt-in (=1/on): A/B benchmark on Ryzen 5 7600 + RTX 3070 measured +4.1 FPS
+-    // median (+6.5 FPS on 500-2000 draws) with renderopt off alongside VODKA's
+-    // #1712 lock-free sampler fast path and pre-decoded descriptor records.
++    // The other render options remain opt-in. They are independent of slot locking.
+     std::env::var(var).is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+ }
+ 
+@@ -16,13 +14,15 @@
+     *ENABLED.get_or_init(|| enabled("LARP_OPT_RELEASE_HELD"))
+ }
+ 
+-const STRIPES: usize = 64;
++// Streaming bursts can touch several thousand descriptors in one drain.
++// Allocate the padded locks directly on the heap (256 KiB at most).
++const STRIPES: usize = 4096;
+ 
+ #[repr(align(64))]
+ struct Stripe(Mutex<()>);
+ 
+ pub(crate) struct Striped {
+-    locks: [Stripe; STRIPES],
++    locks: Box<[Stripe]>,
+     keys: Box<[AtomicU64]>,
+ }
+ 
+@@ -43,10 +43,20 @@
+ 
+ impl Made {
+     pub(crate) fn new(count: usize) -> Self {
+-        static ENABLED: OnceLock<bool> = OnceLock::new();
+-        if *ENABLED.get_or_init(|| enabled("LARP_VIEW_STRIPES")) {
++        // Zooming rewrites thousands of texture views while the submission
++        // thread drains earlier writes. Serialize by slot, so an unrelated
++        // view cannot block the whole heap. Keep the old path for A/B tests.
++        static STRIPED: OnceLock<bool> = OnceLock::new();
++        let striped = *STRIPED.get_or_init(|| {
++            !std::env::var("LARP_VIEW_STRIPES").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
++        });
++        Self::with_stripes(count, striped)
++    }
++
++    fn with_stripes(count: usize, striped: bool) -> Self {
++        if striped {
+             Self::Striped(Box::new(Striped {
+-                locks: std::array::from_fn(|_| Stripe(Mutex::new(()))),
++                locks: (0..count.min(STRIPES)).map(|_| Stripe(Mutex::new(()))).collect(),
+                 keys: (0..count).map(|_| AtomicU64::new(0)).collect(),
+             }))
+         } else {
+@@ -90,6 +100,43 @@
+             Self::Single(keys, index) => keys[*index] = value,
+             Self::Striped { key, .. } => key.store(value, Relaxed),
+         }
++    }
++}
++
++#[cfg(test)]
++mod made_tests {
++    use super::{Made, STRIPES};
++
++    #[test]
++    fn unrelated_slots_can_progress_without_exposing_a_write_in_flight() {
++        let made = Made::with_stripes(STRIPES + 1, true);
++        let mut first = made.lock(0);
++        first.set(0x1234_5678_9abc_def0);
++        std::thread::scope(|scope| {
++            scope.spawn(|| {
++                assert!(made.try_lock(0).is_none());
++                assert!(made.try_lock(STRIPES as u32).is_none());
++                made.try_lock(1).expect("independent slot").set(123);
++            });
++        });
++        drop(first);
++        made.lock(STRIPES as u32).set(456);
++        assert_eq!(made.lock(0).get(), 0x1234_5678_9abc_def0);
++        assert_eq!(made.lock(1).get(), 123);
++        assert_eq!(made.lock(STRIPES as u32).get(), 456);
++    }
++
++    #[test]
++    fn single_lock_still_serializes_slots_and_preserves_keys() {
++        let made = Made::with_stripes(2, false);
++        let mut first = made.lock(0);
++        first.set(42);
++        std::thread::scope(|scope| {
++            scope.spawn(|| assert!(made.try_lock(1).is_none()));
++        });
++        drop(first);
++        assert_eq!(made.lock(0).get(), 42);
++        assert_eq!(made.lock(1).get(), 0);
+     }
+ }
+ 
+diff --git a/crates/larp-gpu/src/streamline.rs b/crates/larp-gpu/src/streamline.rs
+--- a/crates/larp-gpu/src/streamline.rs
++++ b/crates/larp-gpu/src/streamline.rs
+@@ -1016,14 +1016,16 @@
+ ///
+ /// This frame calls `slDLSSGSetOptions(Off)` once and leaves `GIVEN` in the off
+ /// state; the next present's `dlssg(true, count)` call sees `GIVEN != on` and
+-/// re-enables DLSS-G cleanly on frame N+1.
++/// re-enables DLSS-G cleanly on frame N+1. Returns the count for that next
++/// request, or `None` if Streamline is unavailable or refused the off call.
+ pub(crate) fn dlssg_rearm(count: u32) -> Option<u32> {
++    // A failed off call must also invalidate the cached on state so the
++    // next present retries instead of reporting a cache hit.
++    GIVEN.store(0, Relaxed);
++    dlssg(false, 1)?;
+     let requested = count.clamp(1, 3);
+     let cap = STEPPED_DOWN_MAX.load(Relaxed);
+-    let effective = if cap > 0 { requested.min(cap) } else { requested };
+-    GIVEN.store(0, Relaxed);
+-    let _ = dlssg(false, 1);
+-    Some(effective)
++    Some(if cap > 0 { requested.min(cap) } else { requested })
+ }
+ 
+ /// Turns DLSS-G off cleanly before `IDXGISwapChain::ResizeBuffers` so
+@@ -1151,4 +1153,10 @@
+         assert!(!dlssg_result_ok(24)); // eErrorExceptionHandler
+         assert!(!dlssg_result_ok(1));
+     }
+-}
++
++    #[test]
++    fn dlssg_rearm_fails_without_streamline() {
++        assert!(super::api().is_none());
++        assert_eq!(super::dlssg_rearm(2), None);
++    }
++}

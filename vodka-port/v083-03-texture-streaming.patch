@@ -1,0 +1,2561 @@
+diff --git a/apps/larp/src/mips.rs b/apps/larp/src/mips.rs
+--- a/apps/larp/src/mips.rs
++++ b/apps/larp/src/mips.rs
+@@ -53,7 +53,8 @@
+ //! name texture memory call this module ([`ramp_address`], [`ramp_layout`]).
+ //! One reader takes no plain image: `tex_rows_u32_read_from_memory_q` reads
+ //! the texture's memory itself, linearly, and is given the memory's start
+-//! as it was placed, rebuilt by the layer ([`rows_from_memory`]). A view of
++//! as it was placed ([`rows_from_memory`]). If neither the saved bytes nor
++//! a reconstruction is available, the object keeps no rows. A view of
+ //! any texture whose address is a handle is the layer's view of the handle,
+ //! with a resource object or without one ([`placed_view`]).
+ //!
+@@ -1681,11 +1682,13 @@
+         } else {
+             let mut desc = Block::<56>::new();
+             t.d3d_desc(&mut desc, tex + 0x38, bind);
++            let (rows, words) = row_dimensions(get::<u16>(tex + 0x38));
+             Some(layer::hand_out_loaded(&layer::Loaded {
+                 texture: tex,
+                 desc: std::array::from_fn(|i| desc.get32(4 * i)),
+                 memory: memory as usize,
+                 size: u64::from(size),
++                row_prefix_len: (rows * words * 4) as usize,
+             }))
+         };
+         // placement {0, 0, memory, count * stride}, dword +32 and byte +36 0.
+@@ -1807,7 +1810,7 @@
+         if layer::is_loaded(memory) {
+             layer::field_names(memory, false);
+             RAMP_IMAGES.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
+-            ROWS_MEMORY.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
++            ROWS_MISSING.lock().unwrap_or_else(|e| e.into_inner()).remove(&memory);
+         }
+     }
+     0
+@@ -2238,14 +2241,14 @@
+     unsafe { plain_layout(block as usize) as u64 }
+ }
+ 
+-/// The start of a loaded texture's memory as the title placed it
+-/// (`layer::memory_start`), by handle, for [`rows_from_memory`]: from the
+-/// first object that reads the texture to the texture's release
+-/// ([`release`]). Shared, so a release leaves a reader its bytes.
+-static ROWS_MEMORY: LazyLock<std::sync::RwLock<HashMap<u64, std::sync::Arc<[u8]>>>> = LazyLock::new(Default::default);
+-
+ /// The value that ends a row before its length (0x14404D959).
+ const ROW_END: u32 = 0xFFFF_BBFF;
++
++/// The number of rows and words per row encoded in the title's width.
++fn row_dimensions(width: u16) -> (u32, u32) {
++    let shift = 8 - (width & 7);
++    (u32::from(width) >> shift, 1 << shift)
++}
+ 
+ /// In place of `tex_rows_u32_read_from_memory_q(object)` 0x14404D770: the
+ /// rows of dwords an archetype extension object keeps ({+0x20 capacity,
+@@ -2254,11 +2257,9 @@
+ /// memory and a view of its own. The title reads them at the address in
+ /// the texture's memory field (+0x18), linearly, with no layout object:
+ /// `width >> (8 - (width & 7))` rows of `0x100 >> (width & 7)` dwords, each
+-/// up to the first [`ROW_END`]. A loaded texture's field holds a handle, and
+-/// the bytes are the layer's rebuilding of the memory's start as it was
+-/// placed (`layer::memory_start`, kept by handle); any other texture is
+-/// read where its memory is, as the title does. (A tracked texture's field
+-/// is 0 on the console too, and the title passes over it.)
++/// up to the first [`ROW_END`]. For a loaded handle, [`rows_memory`] supplies
++/// the saved bytes or rebuilds them. Other textures are read in place. A
++/// tracked texture's field is 0 on the console too, and is passed over.
+ extern "system" fn rows_from_memory(object: u64) {
+     let t = at();
+     let c = &t.m.calls;
+@@ -2296,22 +2297,33 @@
+         // 0x14404D81C: the first texture with a view other than the default
+         // texture's, memory, and a width that gives a row.
+         let default = get::<u64>(t.g(t.m.globals.default_view));
+-        let (tex, width) = loop {
++        let (tex, rows, row_len) = loop {
+             let tex = get::<usize>(list);
+             if tex == 0 {
+                 return;
+             }
+             list += 8;
+             if get::<u64>(tex + 0x28) != default && get::<u64>(tex + 0x18) != 0 {
+-                let width = u32::from(get::<u16>(tex + 0x38));
+-                if width >> (8 - (width & 7)) != 0 {
+-                    break (tex, width);
++                let (rows, words) = row_dimensions(get::<u16>(tex + 0x38));
++                if rows != 0 {
++                    break (tex, rows, words);
+                 }
+             }
+         };
+-        // 0x14404D87B
+-        let rows = width >> (8 - (width & 7));
+-        let row_len = 0x100u32 >> (width & 7);
++        // 0x14404D87B: fetch the bytes before allocating or publishing rows.
++        // If unavailable, keep the count cleared at 0x14404D7BD, just as
++        // when no texture qualifies.
++        let memory = get::<u64>(tex + 0x18);
++        let placed = if layer::is_loaded(memory) {
++            let Some(bytes) = rows_memory(memory, (rows * row_len * 4) as usize) else {
++                return;
++            };
++            Some(bytes)
++        } else if layer::is_handle(memory) {
++            unreached(0x1_4404_D956, "the rows' texture is a mip texture, whose memory is a handle")
++        } else {
++            None
++        };
+         if get::<u32>(o + 0x20) < rows {
+             // 0x14404D89A: room for the rows.
+             let room = t.call2(c.alloc_aligned, 8, u64::from(rows << 4));
+@@ -2332,16 +2344,6 @@
+         }
+         std::ptr::write_bytes(rows_at as *mut u8, 0, 16 * rows as usize);
+         put::<u32>(o + 0x24, rows);
+-        // The bytes the rows are read from: a loaded texture's from the
+-        // layer, by its handle.
+-        let memory = get::<u64>(tex + 0x18);
+-        let placed = if layer::is_loaded(memory) {
+-            Some(rows_memory(memory, 4 * rows as usize * row_len as usize))
+-        } else if layer::is_handle(memory) {
+-            unreached(0x1_4404_D956, "the rows' texture is a mip texture, whose memory is a handle")
+-        } else {
+-            None
+-        };
+         let mut values = Vec::with_capacity(row_len as usize);
+         for row in 0..rows {
+             // 0x14404D934: the row's place, by the texture's fields again.
+@@ -2387,22 +2389,22 @@
+     }
+ }
+ 
+-/// The first `len` bytes of loaded handle `handle`'s memory as placed, kept
+-/// ([`ROWS_MEMORY`]). A texture the layer cannot give them for (one with a
+-/// resource object, whose content the title's lists may have changed) is
+-/// said by the layer and the title is stopped here.
+-fn rows_memory(handle: u64, len: usize) -> std::sync::Arc<[u8]> {
+-    if let Some(bytes) = ROWS_MEMORY.read().unwrap_or_else(|e| e.into_inner()).get(&handle)
+-        && bytes.len() >= len
+-    {
+-        return bytes.clone();
+-    }
+-    let Some(bytes) = layer::memory_start(handle, len) else {
+-        unreached(0x1_4404_D956, "the rows' loaded texture has no memory the layer can rebuild")
+-    };
+-    let bytes: std::sync::Arc<[u8]> = bytes.into();
+-    ROWS_MEMORY.write().unwrap_or_else(|e| e.into_inner()).insert(handle, bytes.clone());
+-    bytes
++/// Warn once per handle until [`release`], but retry on each object.
++static ROWS_MISSING: LazyLock<Mutex<HashSet<u64>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
++
++fn rows_memory(handle: u64, len: usize) -> Option<std::sync::Arc<[u8]>> {
++    match layer::memory_start(handle, len) {
++        Ok(bytes) => Some(bytes),
++        Err(why) => {
++            if ROWS_MISSING.lock().unwrap_or_else(|e| e.into_inner()).insert(handle) {
++                tracing::warn!(
++                    "mips: cannot read {len} bytes of loaded handle {handle:#x} at 0x14404d956 ({why}), \
++                     leaving the object with no rows (said once per handle)"
++                );
++            }
++            None
++        }
++    }
+ }
+ 
+ extern "system" fn fill0() -> u64 {
+@@ -2699,3 +2701,59 @@
+     }
+     Ok(())
+ }
++
++#[cfg(test)]
++mod row_tests {
++    use super::*;
++
++    fn loaded(bytes: &[u8], row_prefix_len: usize) -> u64 {
++        // This synthetic description deliberately has no host layout.
++        let handle = layer::hand_out_loaded(&layer::Loaded {
++            texture: 0,
++            desc: [0; 14],
++            memory: bytes.as_ptr() as usize,
++            size: bytes.len() as u64,
++            row_prefix_len,
++        });
++        layer::field_names(handle, true);
++        handle
++    }
++
++    #[test]
++    fn loaded_rows_survive_placement_without_a_gpu_image() {
++        let (rows, words) = row_dimensions(13);
++        assert_eq!((rows, words), (1, 8));
++        let len = (rows * words * 4) as usize;
++        let mut placement: Vec<u8> = [0x12345678, ROW_END, 2, 3, 4, 5, 6, 7, 8]
++            .into_iter()
++            .flat_map(u32::to_le_bytes)
++            .collect();
++        let expected = placement[..len].to_vec();
++        let handle = loaded(&placement, len);
++        placement.fill(0);
++        let recovered = rows_memory(handle, len).unwrap();
++        layer::field_names(handle, false);
++        assert!(layer::memory_start(handle, len).is_err());
++        assert_eq!(&*recovered, expected.as_slice());
++    }
++
++    #[test]
++    fn a_short_placement_supplies_only_its_original_words() {
++        // ROW_END can terminate the last row before its nominal end.
++        let bytes: Vec<u8> = [42, ROW_END].into_iter().flat_map(u32::to_le_bytes).collect();
++        let handle = loaded(&bytes, 32);
++        let recovered = rows_memory(handle, 32).unwrap();
++        layer::field_names(handle, false);
++        assert_eq!(&*recovered, bytes.as_slice());
++    }
++
++    #[test]
++    fn a_missing_readback_does_not_disable_later_row_reads() {
++        let handle = loaded(&[1; 36], 32);
++        // More than the saved prefix needs a host image, which is missing.
++        assert!(rows_memory(handle, 36).is_none());
++        assert_eq!(&*rows_memory(handle, 32).unwrap(), &[1; 32]);
++        assert!(ROWS_MISSING.lock().unwrap().remove(&handle));
++        layer::field_names(handle, false);
++    }
++}
+diff --git a/crates/larp-gpu/src/descriptor/host.rs b/crates/larp-gpu/src/descriptor/host.rs
+--- a/crates/larp-gpu/src/descriptor/host.rs
++++ b/crates/larp-gpu/src/descriptor/host.rs
+@@ -1347,6 +1347,42 @@
+         true
+     }
+ 
++    /// Only a published title slot made from an expired object view can
++    /// qualify. Dynamic slots, address-only records and registry holds have
++    /// independent lifetimes. The caller has drained the host queues.
++    pub(super) fn unmake_reset_views(&self, start: u64, step: u64, keys: &std::collections::HashSet<u64>) -> u32 {
++        let mut cleared = 0;
++        for (i, ready) in self.made_ready.iter().enumerate() {
++            let key = ready.load(std::sync::atomic::Ordering::Acquire);
++            if key == 0 || !keys.contains(&key) {
++                continue;
++            }
++            // A recording thread could have remade this slot after the
++            // fast check. The title handle here is only a registry key.
++            let index = i as u32;
++            let mut made = self.made.lock(index);
++            if made.get() == key
++                && view_at(key as u32, (key >> 32) as u32).is_none()
++                && crate::texevents::linger_over(start + step * u64::from(index))
++                && self.keeps(index)
++            {
++                self.clear_stale(&mut made, index);
++                cleared += 1;
++            }
++        }
++        cleared
++    }
++
++    /// Invalidate the draw fast path before replacing the descriptor.
++    /// make_null clears the shift and retires the old resource via keep.
++    /// note_buffer also invalidates the stride and the cached buffer picks.
++    fn clear_stale(&self, made: &mut crate::renderopt::MadeSlot<'_>, index: u32) {
++        made.set(0);
++        self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
++        self.make_null(index);
++        self.note_buffer(index, None);
++    }
++
+     /// Whether title slot `index` holds a host resource for what it shows.
+     pub(crate) fn keeps(&self, index: u32) -> bool {
+         self.kept.get(index as usize).is_some_and(|k| k.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+@@ -1608,20 +1644,35 @@
+ 
+     /// Slot `index` now views `resource` (or nothing of the host's).
+     fn keep(&self, index: u32, resource: Option<ID3D12Resource>) {
++        if let Some(old) = self.replace_kept(index, resource) {
++            crate::host::retire(old);
++        }
++    }
++
++    /// Install the new hold before publishing the slot. A running submission
++    /// may still read the displaced resource, so the caller must retire it.
++    fn replace_kept(&self, index: u32, resource: Option<ID3D12Resource>) -> Option<ID3D12Resource> {
+         #[cfg(feature = "diagnostics")]
+         if let Some(resource) = &resource {
+             crate::host::shown_after_let_go(resource, index, "kept by the slot");
+         }
+         if let Some(slot) = self.kept.get(index as usize) {
+             let has = resource.is_some();
+-            let old = std::mem::replace(&mut *slot.lock().unwrap_or_else(|e| e.into_inner()), resource);
++            let mut kept = slot.lock().unwrap_or_else(|e| e.into_inner());
++            // A mip range can change without replacing the resource. The
++            // existing reference already protects every reader of this slot.
++            if let (Some(old), Some(new)) = (&*kept, &resource)
++                && old == new
++            {
++                self.mark_kept_dynamic(index, true);
++                return None;
++            }
++            let old = std::mem::replace(&mut *kept, resource);
++            drop(kept);
+             self.mark_kept_dynamic(index, has);
+-            // A running submission may still read the old resource through
+-            // this slot.
+-            if let Some(old) = old {
+-                crate::host::retire(old);
+-            }
+-        }
++            return old;
++        }
++        None
+     }
+ 
+     /// Slot `index` now views `resource`. A slot that held it already is
+@@ -1948,10 +1999,7 @@
+                         });
+                     }
+                 }
+-                made.set(0);
+-                self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
+-                self.make_null(index);
+-                self.note_buffer(index, None);
++                self.clear_stale(&mut made, index);
+                 crate::texevents::not_shown(handle);
+             } else if for_draw {
+                 // Left for later and stale since: out of the sets and the stride table.
+@@ -2122,7 +2170,7 @@
+             // read it later; a texture not copied yet is copied by then.
+             #[cfg(feature = "diagnostics")]
+             self.set_null_why(index, Some(crate::nullviews::last()).filter(|&w| w != crate::nullviews::NOT_FILLED).unwrap_or(0));
+-            self.keep(index, kept.flatten().or(stand_in));
++            let displaced = self.replace_kept(index, kept.flatten().or(stand_in));
+             let published_key = made.get();
+             if published_key != 0 && published_key != REMADE_AWAY {
+                 self.made_ready[index as usize].store(published_key, std::sync::atomic::Ordering::Release);
+@@ -2131,6 +2179,13 @@
+                 && matches!(view, View::Sampler(_) | View::ConsoleSampler(_))
+             {
+                 slot.store(published_key, std::sync::atomic::Ordering::Release);
++            }
++            // The descriptor, its hold and both fast paths are now published.
++            // Keep the old reference locally until after unlocking, so neither
++            // the retirement queue nor a final COM release blocks this stripe.
++            drop(made);
++            if let Some(old) = displaced {
++                crate::host::retire(old);
+             }
+         }
+         Some(view)
+@@ -3138,6 +3193,10 @@
+ pub(crate) fn in_texture(texture: &ID3D12Resource, words: &[u32; 10], at: usize, unordered: bool) -> bool {
+     // SAFETY: a live resource.
+     let d = unsafe { texture.GetDesc() };
++    in_texture_desc(&d, words, at, unordered)
++}
++
++fn in_texture_desc(d: &D3D12_RESOURCE_DESC, words: &[u32; 10], at: usize, unordered: bool) -> bool {
+     let mips = u32::from(d.MipLevels).max(1);
+     let depth = u32::from(d.DepthOrArraySize).max(1);
+     let within = |first: u32, count: u32, of: u32| first < of && (count == u32::MAX || (count > 0 && count <= of - first));
+@@ -3199,10 +3258,8 @@
+ /// shortcut: such a view (sRGB of UNORM, say) reads without its
+ /// conversion; cast with castable formats if colors come out wrong
+ /// (counted by pair in the format views' line).
+-fn fits(texture: &ID3D12Resource, mut format: Option<&mut DXGI_FORMAT>, unordered: bool, casts: &[u32]) -> bool {
++fn fits(d: &D3D12_RESOURCE_DESC, mut format: Option<&mut DXGI_FORMAT>, unordered: bool, casts: &[u32]) -> bool {
+     use crate::resource::{DEPTH_FORMATS, family};
+-    // SAFETY: a live resource.
+-    let d = unsafe { texture.GetDesc() };
+     let allowed = if unordered {
+         d.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 != 0
+     } else {
+@@ -3455,6 +3512,9 @@
+             let resource = *resource as crate::object::This;
+             if let Some(copy) = crate::resource::host_copy(resource) {
+                 let texture = &copy.texture;
++                // SAFETY: a live resource. Its immutable description serves
++                // both the format and the subresource checks.
++                let shape = unsafe { texture.GetDesc() };
+                 // The title's views of textures with a stencil plane, as it
+                 // describes them (format, dimension, component mapping, a
+                 // pad, then first level, levels, plane): each distinct one
+@@ -3463,8 +3523,7 @@
+                 // "inside a room" bit from it).
+                 #[cfg(feature = "diagnostics")]
+                 {
+-                    // SAFETY: a live resource.
+-                    let own = unsafe { texture.GetDesc() }.Format.0;
++                    let own = shape.Format.0;
+                     if matches!(own, 19..=22 | 44..=47) {
+                         static SEEN: Mutex<Vec<(i32, Option<[u32; 10]>)>> = Mutex::new(Vec::new());
+                         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+@@ -3480,11 +3539,11 @@
+                     }
+                 }
+                 let mut desc = desc.as_ref().map(srv_desc);
+-                if !fits(texture, desc.as_mut().map(|d| &mut d.Format), false, copy.casts()) {
++                if !fits(&shape, desc.as_mut().map(|d| &mut d.Format), false, copy.casts()) {
+                     return None;
+                 }
+                 if let Some(d) = &desc
+-                    && !in_texture(texture, &view_words(d), 4, false)
++                    && !in_texture_desc(&shape, &view_words(d), 4, false)
+                 {
+                     return None;
+                 }
+@@ -3550,11 +3609,13 @@
+                 }
+                 None => texture,
+             };
+-            if !fits(texture, desc.as_mut().map(|d| &mut d.Format), true, &[]) {
++            // SAFETY: the selected texture or its twin is live.
++            let shape = unsafe { texture.GetDesc() };
++            if !fits(&shape, desc.as_mut().map(|d| &mut d.Format), true, &[]) {
+                 return None;
+             }
+             if let Some(d) = &desc
+-                && !in_texture(texture, &view_words(d), 2, true)
++                && !in_texture_desc(&shape, &view_words(d), 2, true)
+             {
+                 return None;
+             }
+@@ -3671,7 +3732,9 @@
+         return None;
+     };
+     let mut desc = srv_desc(&words);
+-    if !fits(texture, Some(&mut desc.Format), false, &[]) || !in_texture(texture, &view_words(&desc), 4, false) {
++    // SAFETY: the hosted texture stays live through descriptor construction.
++    let shape = unsafe { texture.GetDesc() };
++    if !fits(&shape, Some(&mut desc.Format), false, &[]) || !in_texture_desc(&shape, &view_words(&desc), 4, false) {
+         #[cfg(feature = "diagnostics")]
+         crate::nullviews::made(crate::nullviews::REFUSED);
+         return None;
+@@ -4179,6 +4242,37 @@
+     use super::*;
+ 
+     #[test]
++    fn one_texture_description_checks_format_mips_and_slices() {
++        let mut shape = D3D12_RESOURCE_DESC {
++            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
++            MipLevels: 4,
++            DepthOrArraySize: 3,
++            ..Default::default()
++        };
++        let mut format = shape.Format;
++        assert!(fits(&shape, Some(&mut format), false, &[]));
++        let mut srv = [0; 10];
++        srv[1] = D3D12_SRV_DIMENSION_TEXTURE2DARRAY.0 as u32;
++        srv[4..8].copy_from_slice(&[2, 2, 1, 2]);
++        assert!(in_texture_desc(&shape, &srv, 4, false));
++        srv[5] = 3;
++        assert!(!in_texture_desc(&shape, &srv, 4, false));
++        srv[5] = u32::MAX;
++        assert!(in_texture_desc(&shape, &srv, 4, false));
++        srv[7] = 3;
++        assert!(!in_texture_desc(&shape, &srv, 4, false));
++
++        let mut uav = [0; 10];
++        uav[1] = D3D12_UAV_DIMENSION_TEXTURE2DARRAY.0 as u32;
++        uav[2..5].copy_from_slice(&[3, 2, 1]);
++        assert!(in_texture_desc(&shape, &uav, 2, true));
++        uav[2] = 4;
++        assert!(!in_texture_desc(&shape, &uav, 2, true));
++        shape.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
++        assert!(!fits(&shape, Some(&mut format), false, &[]));
++    }
++
++    #[test]
+     fn recycling_only_takes_resources_from_allocated_slots() {
+         use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+ 
+diff --git a/crates/larp-gpu/src/descriptor/stage.rs b/crates/larp-gpu/src/descriptor/stage.rs
+--- a/crates/larp-gpu/src/descriptor/stage.rs
++++ b/crates/larp-gpu/src/descriptor/stage.rs
+@@ -24,7 +24,7 @@
+ //! - with `crate::texevents` or `crate::formatviews` on, the texture a
+ //!   placed texture's view shows changes: its entry is made, replaced or
+ //!   removed at the title's events, or a texture object comes to lie or
+-//!   lies no more at its address ([`changed`] of the address, by
++//!   lies no more at its address ([`mips_changed`] for mip handles, [`changed`] otherwise, by
+ //!   `crate::texevents` and `crate::resource`).
+ //!
+ //! Each is told at its event, and the views it meets answer no more from
+@@ -145,7 +145,9 @@
+ const FRAMED_MOST: usize = 1 << 15;
+ /// Changes of host copies kept for those that ask what was told since a
+ /// count ([`met_since`], [`changes_in`]).
+-const LOG: usize = 4096;
++const LOG: usize = super::STREAM_HISTORY;
++// A single stale view can be rebuilt instead of scanning a burst for it.
++const MET_LOOK: u64 = 4096;
+ const BUFFER: u32 = 1;
+ 
+ /// On lines of memory of its own (64 bytes each): what recording threads
+@@ -673,6 +675,68 @@
+ static SEQ: AtomicU64 = AtomicU64::new(0);
+ static CHANGES: Mutex<VecDeque<(u64, u64, u64)>> = Mutex::new(VecDeque::new());
+ 
++/// Mip handles are names with bit 62 set, never buffer addresses. Keep
++/// their exchanges out of the buffer history: a change of SEQ also drops
++/// draw's buffer memo and forces vertex and index buffers to be rebound.
++/// These stripes protect only views being made. A collision can cause a
++/// concurrent making to be retried, never clear a published unrelated view.
++static MIP_VERSIONS: [AtomicU64; 1 << 14] = [const { AtomicU64::new(0) }; 1 << 14];
++
++fn mip_version(handle: u64) -> &'static AtomicU64 {
++    &MIP_VERSIONS[handle as usize % MIP_VERSIONS.len()]
++}
++
++/// After a registry transaction, once per distinct changed handle. Publish
++/// all stamps first, then take each index once, never nested. A making
++/// either sees the exchange, fails its stamp check under the index lock,
++/// or has already published its key where we clear it. Every key change
++/// still advances MOVED immediately, including during a large drain.
++pub(crate) fn mips_changed(handles: &[u64]) {
++    if handles.is_empty() {
++        return;
++    }
++    count_n(N::MipChanges, handles.len() as u64);
++    count_n(N::PastFrames, handles.len() as u64);
++    for &handle in handles {
++        debug_assert!(crate::mips::is_handle(handle));
++        mip_version(handle).fetch_add(1, SeqCst);
++    }
++    for (index, table, counter) in [
++        (&RANGED, &TABLE, N::Looked),
++        (&RANGED_ENTRIES, &PLACED_TABLE, N::LookedPlaced),
++    ] {
++        if let Some(ranged) = index.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
++            let (looked, searched) = ranged.meeting_mips(handles, |i, &generation| {
++                clear_answer(table.made(i), generation);
++            });
++            count_n(counter, looked);
++            count_n(N::Searched, searched);
++        }
++    }
++    if let Some(ranged) = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
++        let (looked, searched) = ranged.meeting_mips(handles, |_, kept| mark_met(kept));
++        count_n(N::LookedPlaced, looked);
++        count_n(N::Searched, searched);
++    }
++}
++
++fn clear_answer(entry: Option<&Entry>, generation: u32) {
++    if let Some(e) = entry {
++        let key = e.key.load(Acquire);
++        if answers(key, generation) && e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_ok() {
++            moved_now();
++            count(N::Cleared);
++        }
++    }
++}
++
++fn mark_met(kept: &Kept) {
++    if !kept.met.swap(true, AcqRel) {
++        moved_now();
++        count(N::MetPlaced);
++    }
++}
++
+ /// The host copy that answers for addresses in `[start, end)` may be
+ /// another from now on (`crate::shadow`): the staged buffer views there
+ /// answer no more and are made again at their next use, and the answers
+@@ -698,13 +762,7 @@
+     // the log, [`take_kept`].)
+     if let Some(ranged) = RANGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+         let (looked, searched) = ranged.meeting(start, end, |i, &generation| {
+-            if let Some(e) = entry_made(i) {
+-                let key = e.key.load(Acquire);
+-                if answers(key, generation) && e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_ok() {
+-                    moved_now();
+-                    count(N::Cleared);
+-                }
+-            }
++            clear_answer(entry_made(i), generation);
+         });
+         count_n(N::Looked, looked);
+         count_n(N::Searched, searched);
+@@ -712,13 +770,7 @@
+     // The same for the entries of placed textures and mip handles.
+     if let Some(ranged) = RANGED_ENTRIES.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+         let (looked, searched) = ranged.meeting(start, end, |i, &generation| {
+-            if let Some(e) = PLACED_TABLE.made(i) {
+-                let key = e.key.load(Acquire);
+-                if answers(key, generation) && e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_ok() {
+-                    moved_now();
+-                    count(N::Cleared);
+-                }
+-            }
++            clear_answer(PLACED_TABLE.made(i), generation);
+         });
+         count_n(N::LookedPlaced, looked);
+         count_n(N::Searched, searched);
+@@ -731,12 +783,7 @@
+     // (After the count, as above. Nothing is dropped here: the index lets
+     // go of a view only where its map does.)
+     if let Some(ranged) = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+-        let (looked, searched) = ranged.meeting(start, end, |_, kept| {
+-            if !kept.met.swap(true, AcqRel) {
+-                moved_now();
+-                count(N::MetPlaced);
+-            }
+-        });
++        let (looked, searched) = ranged.meeting(start, end, |_, kept| mark_met(kept));
+         count_n(N::LookedPlaced, looked);
+         count_n(N::Searched, searched);
+     }
+@@ -822,10 +869,8 @@
+         return Some(Vec::new());
+     }
+     let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+-    if log.front().is_none_or(|c| c.0 > after + 1) {
+-        return None;
+-    }
+-    Some(log.iter().rev().skip_while(|c| c.0 > upto).take_while(|c| c.0 > after).map(|c| (c.1, c.2)).collect())
++    let range = super::history_window(log.front()?.0, log.len(), after, upto)?;
++    Some(log.range(range).rev().map(|c| (c.1, c.2)).collect())
+ }
+ 
+ /// A buffer view's host copy as `super::host::buffer_copy` resolved it: the
+@@ -842,7 +887,24 @@
+ /// log no longer has them all.
+ pub(crate) fn met_since(stamp: u64, (start, end): (u64, u64)) -> bool {
+     let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+-    log.front().is_some_and(|c| c.0 > stamp + 1) || log.iter().rev().take_while(|c| c.0 > stamp).any(|c| c.1 < end && start < c.2)
++    met_in(&log, stamp, (start, end))
++}
++
++fn met_in(log: &VecDeque<(u64, u64, u64)>, stamp: u64, (start, end): (u64, u64)) -> bool {
++    log.back().is_some_and(|c| c.0.saturating_sub(stamp) > MET_LOOK)
++        || log.front().is_some_and(|c| c.0 > stamp.saturating_add(1))
++        || log.iter().rev().take_while(|c| c.0 > stamp).any(|c| c.1 < end && start < c.2)
++}
++
++#[test]
++fn long_history_bounds_single_view_checks_without_missing_overlaps() {
++    let log = (10..=10 + MET_LOOK).map(|i| (i, 10, 20)).collect();
++    assert!(met_in(&log, 9, (20, 30)));
++    assert!(!met_in(&log, 10, (20, 30)));
++    assert!(met_in(&log, 10, (19, 21)));
++    assert!(!met_in(&log, 10 + MET_LOOK, (19, 21)));
++    let gap = VecDeque::from([(5, 10, 20)]);
++    assert!(met_in(&gap, 3, (20, 30)));
+ }
+ 
+ /// Hashes a record's two words; and the keys of the per-list maps
+@@ -1072,6 +1134,30 @@
+         Some(with)
+     }
+ 
++    /// A mip view has range [handle, handle + 1) (`range`), hence class 1.
++    /// No real memory, including a frame set, can overlap a handle. Use
++    /// the same near filter as meeting, then look up only this exact key.
++    fn meeting_mips(&self, handles: &[u64], mut f: impl FnMut(K, &T)) -> (u64, u64) {
++        let Some(starts) = self.by_start.get(1).filter(|s| !s.is_empty()) else { return (0, 0) };
++        let (mut looked, mut searched) = (0, 0);
++        for &handle in handles {
++            if !self.near.contains_key(&(1, handle >> 1)) {
++                continue;
++            }
++            searched += 1;
++            for &(start, id) in starts.range((handle, K::default())..) {
++                if start != handle {
++                    break;
++                }
++                looked += 1;
++                if let Some((with, _, _)) = self.by_id.get(&id) {
++                    f(id, with);
++                }
++            }
++        }
++        (looked, searched)
++    }
++
+     /// `f` for the ids whose range meets `[start, end)`, with what is kept
+     /// with them; the number of ids looked at, and of classes searched.
+     fn meeting(&self, start: u64, end: u64, mut f: impl FnMut(K, &T)) -> (u64, u64) {
+@@ -1657,7 +1743,7 @@
+     if is_other(&view) {
+         return Got::Other(view);
+     }
+-    let kept = match make_kept(view, u64::from(generation) << 32 | u64::from(i)) {
++    let (kept, mip_stamp) = match make_kept(view, u64::from(generation) << 32 | u64::from(i)) {
+         Ok(kept) => kept,
+         Err(got) => return got,
+     };
+@@ -1674,7 +1760,7 @@
+         // moved ([`MOVED`]: the list that takes its word is taken again at
+         // its next bind). (A change told after this look finds it in
+         // `ranged` and clears the key.)
+-        if kept.range.is_some_and(|range| SEQ.load(SeqCst) != kept.stamp && met_since(kept.stamp, range)) {
++        if kept.range.is_some_and(|range| met_while_made(range, kept.stamp, mip_stamp)) {
+             moved_now();
+             count(N::MetWhileMade);
+             retire(Ended::Kept(kept.clone()));
+@@ -1737,7 +1823,7 @@
+         count(N::Gone);
+         return Got::Gone;
+     };
+-    let kept = match make_kept(view, words) {
++    let (kept, mip_stamp) = match make_kept(view, words) {
+         Ok(kept) => kept,
+         Err(got) => return got,
+     };
+@@ -1754,7 +1840,7 @@
+         // moved ([`MOVED`]: the list that takes its word is taken again at
+         // its next bind). (A change told after this look finds it in
+         // `ranged` and clears the key.)
+-        if kept.range.is_some_and(|range| SEQ.load(SeqCst) != kept.stamp && met_since(kept.stamp, range)) {
++        if kept.range.is_some_and(|range| met_while_made(range, kept.stamp, mip_stamp)) {
+             moved_now();
+             count(N::MetWhileMade);
+             retire(Ended::Kept(kept.clone()));
+@@ -1862,7 +1948,7 @@
+         return Got::Gone;
+     };
+     match make_kept(view, key) {
+-        Ok(kept) => {
++        Ok((kept, mip_stamp)) => {
+             if let Some((start, end)) = kept.range {
+                 let mut ranged = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner());
+                 // A change told while it was made (after the stamp) that
+@@ -1870,7 +1956,7 @@
+                 // ends now, counted as moved ([`MOVED`]: the list that takes
+                 // its word is taken again at its next bind). (A change told
+                 // after this look finds it in `ranged` and says so on it.)
+-                if SEQ.load(SeqCst) != kept.stamp && met_since(kept.stamp, (start, end)) {
++                if met_while_made((start, end), kept.stamp, mip_stamp) {
+                     moved_now();
+                     count(N::MetWhileMade);
+                     retire(Ended::Kept(kept.clone()));
+@@ -1895,9 +1981,17 @@
+     }
+ }
+ 
++/// Checked under the relevant range index lock, before publishing a key.
++/// Preserve the ordinary change check as well for every kind of view.
++fn met_while_made(range: (u64, u64), stamp: u64, mip_stamp: u64) -> bool {
++    (crate::mips::is_handle(range.0) && mip_version(range.0).load(SeqCst) != mip_stamp)
++        || (SEQ.load(SeqCst) != stamp && met_since(stamp, range))
++}
++
+ /// Makes `view`'s host view in a staging slot, as a kept view of record
+-/// words `key`; what the list's entry is instead if it cannot.
+-fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
++/// words `key`; what the list's entry is instead if it cannot. The mip
++/// stamp is needed only until publication, so keep it out of Kept.
++fn make_kept(view: View, key: u64) -> Result<(Arc<Kept>, u64), Got> {
+     let Some(heap) = heap() else {
+         count(N::Direct);
+         return Err(Got::Direct(view));
+@@ -1916,6 +2010,10 @@
+         crate::nullviews::path(crate::nullviews::PATH_LIST);
+     }
+     let range = range(&view);
++    let mip_stamp = match range {
++        Some((handle, _)) if crate::mips::is_handle(handle) => mip_version(handle).load(SeqCst),
++        _ => 0,
++    };
+     let placed = matches!(view, View::Placed(..));
+     let buffer = range.is_some() && !matches!(&view, View::Placed(false, resource, _) if resource[0] != BUFFER);
+     // With the bytes its raw view begins early by, for the slot's entry in
+@@ -1982,7 +2080,7 @@
+         why: crate::nullviews::last(),
+     };
+     let is_texture = super::host::is_texture_view(&view);
+-    Ok(Arc::new(Kept {
++    let kept = Arc::new(Kept {
+         staged,
+         view,
+         is_texture,
+@@ -1993,7 +2091,8 @@
+         resolved,
+         texture,
+         used: AtomicU64::new(0),
+-    }))
++    });
++    Ok((kept, mip_stamp))
+ }
+ 
+ /// At the title's making of `view`, a placed view whose record words are
+@@ -2546,7 +2645,9 @@
+     /// Views kept by address a change met at its event ([`changed`]): each
+     /// moved [`MOVED`].
+     MetPlaced = 41,
+-    End = 42,
++    /// Changes of mip handles, tracked separately from SEQ.
++    MipChanges = 42,
++    End = 43,
+ }
+ 
+ #[cfg(feature = "diagnostics")]
+@@ -2585,7 +2686,7 @@
+     let per = |n: usize| c[n] as f64 / frames;
+     static SEEN: AtomicU64 = AtomicU64::new(0);
+     let changes = SEQ.load(Relaxed);
+-    let changes = changes - SEEN.swap(changes, Relaxed);
++    let changes = changes - SEEN.swap(changes, Relaxed) + c[N::MipChanges as usize];
+     let mut kept = 0;
+     for page in TABLE.0.iter().filter_map(OnceLock::get) {
+         kept += page.entries.iter().filter(|e| e.key.load(Relaxed) != 0).count();
+@@ -2738,6 +2839,44 @@
+     use super::*;
+ 
+     #[test]
++    fn batched_mip_index_matches_point_changes_for_sparse_and_reused_handles() {
++        let base = crate::mips::HANDLE | (1 << 24);
++        let next_generation = base + (1 << 24);
++        let mut index = Ranged::<u32, u32>::default();
++        index.insert(1, 1, 0x1000, 0x2000);
++        index.insert(2, 2, base, base + 1);
++        index.insert(3, 3, base, base + 1);
++        index.insert(4, 4, base + 1, base + 2);
++        index.insert(5, 5, next_generation, next_generation + 1);
++        index.insert(6, 6, base, base + 1);
++        index.insert(6, 7, base + 7, base + 8);
++        index.remove(2);
++        let handles = [next_generation, base + 6, base];
++        let mut expected = Vec::new();
++        for h in handles {
++            index.meeting(h, h + 1, |id, &generation| expected.push((id, generation)));
++        }
++        let mut actual = Vec::new();
++        index.meeting_mips(&handles, |id, &generation| actual.push((id, generation)));
++        assert_eq!(actual, expected);
++        assert_eq!(actual, [(5, 5), (3, 3)]);
++    }
++
++    #[test]
++    fn mip_exchange_catches_concurrent_making_without_flushing_buffer_history() {
++        let handle = crate::mips::HANDLE | (1 << 24) | 37;
++        let stamp = seq();
++        let before = mip_version(handle).load(SeqCst);
++        let neighbor = mip_version(handle + 1).load(SeqCst);
++        mips_changed(&[handle]);
++        assert_eq!(seq(), stamp);
++        assert!(met_while_made((handle, handle + 1), stamp, before));
++        assert!(!met_while_made((handle + 1, handle + 2), stamp, neighbor));
++        let after = mip_version(handle).load(SeqCst);
++        assert!(!met_while_made((handle, handle + 1), stamp, after));
++    }
++
++    #[test]
+     fn range_filter_never_has_false_negatives_across_edges_and_wide_ranges() {
+         let filter = RangeFilter::new();
+         assert!(!filter.may_meet(0, u64::MAX));
+diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
+--- a/crates/larp-gpu/src/descriptor.rs
++++ b/crates/larp-gpu/src/descriptor.rs
+@@ -6,6 +6,8 @@
+ //! moves whole ones. Render target and depth views are ours alone; 128 bytes
+ //! leaves room for whatever stride a title assumes.
+ #![allow(clippy::not_unsafe_ptr_arg_deref)]
++
++use std::sync::{Arc, Mutex, Weak};
+ 
+ use crate::object::{self, DESCRIPTOR_HEAP, E_INVALIDARG, HRESULT, Iid, Object, Table, This, guid};
+ use crate::resource::{Memory, PAGEABLE_IIDS};
+@@ -66,7 +68,7 @@
+     /// Shader-visible view and sampler heaps get a host heap with the same
+     /// descriptor order when a draw first uses them (decision 0007, step
+     /// 3); slots written before wait in `pending`.
+-    host: std::sync::OnceLock<Option<host::HostHeap>>,
++    host: std::sync::OnceLock<Option<Arc<host::HostHeap>>>,
+     pending: std::sync::Mutex<Vec<u32>>,
+ }
+ 
+@@ -86,7 +88,7 @@
+     /// costs over 100 MB of commit, which its boot needs for its page pool.
+     pub(crate) fn host(&self) -> Option<&host::HostHeap> {
+         if let Some(h) = self.host.get() {
+-            return h.as_ref();
++            return h.as_deref();
+         }
+         if self.desc.flags & SHADER_VISIBLE == 0 || !matches!(self.desc.kind, VIEWS_KIND | SAMPLERS)
+         {
+@@ -102,9 +104,15 @@
+                 for i in pending.drain(..) {
+                     h.mirror(i, self.start + u64::from(i) * step, false);
+                 }
++                let h = Arc::new(h);
++                if !self.samplers() {
++                    let mut heaps = VIEW_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
++                    heaps.retain(|(_, heap)| heap.strong_count() != 0);
++                    heaps.push((self.start, Arc::downgrade(&h)));
++                }
+                 Some(h)
+             })
+-            .as_ref()
++            .as_deref()
+     }
+ 
+     /// The handle of descriptor `index` of this heap.
+@@ -147,6 +155,22 @@
+ /// start, end, heap. Changed when a heap is made or dropped, and held by
+ /// [`release_dynamic`] over its use of one.
+ static SHADER_HEAPS: std::sync::RwLock<Vec<(u64, u64, usize)>> = std::sync::RwLock::new(Vec::new());
++
++/// A reset can run while the title destroys a descriptor heap. Pin just
++/// the host heap for the scan, without reading through a title pointer or
++/// holding a registry lock while waiting for individual slots.
++static VIEW_HEAPS: Mutex<Vec<(u64, Weak<host::HostHeap>)>> = Mutex::new(Vec::new());
++
++pub(crate) fn unmake_reset_views(keys: &std::collections::HashSet<u64>) -> u32 {
++    let heaps: Vec<_> = VIEW_HEAPS
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .iter()
++        .filter_map(|(start, heap)| Some((*start, heap.upgrade()?)))
++        .collect();
++    let step = u64::from(increment(VIEWS_KIND).expect("view descriptor size"));
++    heaps.into_iter().map(|(start, heap)| heap.unmake_reset_views(start, step, keys)).sum()
++}
+ 
+ /// [`SHADER_HEAPS`] as of its last change, for [`shader_slot`]: every
+ /// recording thread asks at every descriptor the title writes, and a lock's
+@@ -1219,6 +1243,12 @@
+ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) {
+     // A view made straight into a persistent table in a rewrite.
+     crate::tablefill::will_write(handle, 1);
++    write_words_in_table(handle, i, generation, carried);
++}
++
++/// The caller already took the persistent table's rewrite lock, before
++/// any host slot lock. Keep the stripe guard around the actual store.
++fn write_words_in_table(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) {
+     let _writing = writing(handle);
+     match carried {
+         Some([a, b, c, d, e]) => {
+@@ -1258,15 +1288,21 @@
+ /// stores it reads the record before or after, never a mix.
+ #[repr(align(128))]
+ struct Stripe(std::sync::atomic::AtomicU64);
+-const STRIPES: usize = 64;
++// A 64-slot stride made unrelated descriptors 2 KiB apart contend on
++// the same writer. Mix in the page of slots too, so equal offsets in
++// different heaps do not systematically collide.
++const STRIPES: usize = 4096;
+ static STRIPE: [Stripe; STRIPES] = [const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES];
+-/// A stripe's word: the writes under way below this, the writes done in
+-/// units of it.
+-const STRIPE_DONE: u64 = 1 << 16;
++// Low 16 bits count writers. Bit 16 asks the last writer to wake all
++// parked readers. Higher bits advance on each completed write.
++const STRIPE_PARKED: u64 = 1 << 16;
++const STRIPE_WRITERS: u64 = STRIPE_PARKED - 1;
++const STRIPE_DONE: u64 = STRIPE_PARKED << 1;
+ 
+ /// The stripe of the record at `handle`: by its 32-byte slot.
+ fn stripe(handle: u64) -> &'static std::sync::atomic::AtomicU64 {
+-    &STRIPE[(handle >> 5) as usize % STRIPES].0
++    let slot = (handle >> 5) as usize;
++    &STRIPE[(slot ^ (slot >> 12) ^ (slot >> 24)) % STRIPES].0
+ }
+ 
+ /// A write of the record at a handle under way ([`writing`]).
+@@ -1275,7 +1311,12 @@
+ impl Drop for Writing {
+     fn drop(&mut self) {
+         // The record's words are stored before the write counts done.
+-        self.0.fetch_add(STRIPE_DONE - 1, std::sync::atomic::Ordering::Release);
++        use std::sync::atomic::Ordering;
++        let old = self.0.fetch_add(STRIPE_DONE - 1, Ordering::Release);
++        if old & (STRIPE_PARKED | STRIPE_WRITERS) == (STRIPE_PARKED | 1) {
++            self.0.fetch_and(!STRIPE_PARKED, Ordering::Release);
++            crate::fence::wake_address(self.0.as_ptr().cast());
++        }
+     }
+ }
+ 
+@@ -1292,6 +1333,26 @@
+     Writing(stripe)
+ }
+ 
++// Usually the writer finishes in a handful of instructions. If it was
++// descheduled, boosted translation threads spinning on its stripe can
++// keep it off the CPU for an entire scheduling quantum. Register only
++// against the exact state observed. A change before parking makes the
++// address comparison fail. The outer loop validates the record again.
++#[cold]
++fn wait_for_writer(stripe: &std::sync::atomic::AtomicU64, observed: u64) {
++    use std::sync::atomic::Ordering;
++    let expected = observed | STRIPE_PARKED;
++    if expected != observed
++        && stripe.compare_exchange(observed, expected, Ordering::Relaxed, Ordering::Relaxed).is_err()
++    {
++        return;
++    }
++    // SAFETY: aligned live u64 values for the duration of the wait.
++    unsafe {
++        crate::fence::wait_on_address(stripe.as_ptr().cast(), std::ptr::from_ref(&expected).cast(), 8, 1);
++    }
++}
++
+ /// The first `N` words of the record at `handle` (3: tag, index,
+ /// generation; 8: a view's whole record), never parts of two writes
+ /// ([`Stripe`]).
+@@ -1301,9 +1362,10 @@
+     let stripe = stripe(handle);
+     #[cfg(feature = "diagnostics")]
+     let mut again = false;
++    let mut spins = 0;
+     loop {
+         let before = stripe.load(Ordering::Acquire);
+-        if before & (STRIPE_DONE - 1) == 0 {
++        if before & STRIPE_WRITERS == 0 {
+             let words = read_words::<N>(handle);
+             // The words are read before the stripe is read again. On x86-64 TSO
+             // loads are already ordered with respect to later loads, so a compiler
+@@ -1320,7 +1382,11 @@
+                 }
+                 return words;
+             }
+-        }
++        } else if spins >= 32 {
++            wait_for_writer(stripe, before);
++            spins = 0;
++        }
++        spins += 1;
+         #[cfg(feature = "diagnostics")]
+         {
+             again = true;
+@@ -1414,7 +1480,36 @@
+ static ENDED_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ /// Entries [`ENDED`] keeps: after more releases than this between two asks,
+ /// the asker is told that it does not have them all.
+-const ENDED_LOG: usize = 1 << 14;
++const ENDED_LOG: usize = STREAM_HISTORY;
++
++// A zoom can replace tens of thousands of views in one frame. If either
++// history overflows, the next draw has to revisit the entire heap. Grow
++// only as entries arrive, up to 10 MiB combined (larpcity/larp#4910).
++const STREAM_HISTORY: usize = 1 << 18;
++
++/// Both logs assign consecutive numbers under their write lock. Index
++/// the requested window directly, even when later changes have arrived.
++/// None preserves the full-scan fallback if any requested entry is lost.
++fn history_window(first: u64, len: usize, after: u64, upto: u64) -> Option<std::ops::Range<usize>> {
++    if upto <= after {
++        return Some(0..0);
++    }
++    let start = usize::try_from((after + 1).checked_sub(first)?).ok()?;
++    let end = usize::try_from(upto.checked_sub(first)?).ok()?.checked_add(1)?;
++    (end <= len).then_some(start..end)
++}
++
++#[test]
++fn streaming_history_retains_bursts_and_detects_gaps() {
++    let burst = 48_000;
++    assert_eq!(history_window(1, STREAM_HISTORY, 0, burst), Some(0..48_000));
++    assert_eq!(history_window(101, STREAM_HISTORY, 100, 104), Some(0..4));
++    assert_eq!(history_window(101, STREAM_HISTORY, 99, 104), None);
++    assert_eq!(history_window(101, 3, 100, 104), None);
++    assert_eq!(history_window(101, 3, 100, 103), Some(0..3));
++    assert_eq!(history_window(101, 3, 103, 103), Some(0..0));
++    assert_eq!(history_window(u64::MAX, 1, u64::MAX - 1, u64::MAX), Some(0..1));
++}
+ 
+ /// How many table entries releases have ended so far. A record read after
+ /// this count names a view a later release ends only with a later count.
+@@ -1429,10 +1524,8 @@
+         return Some(Vec::new());
+     }
+     let log = ENDED.lock().unwrap_or_else(|e| e.into_inner());
+-    if log.front().is_none_or(|e| e.0 > after + 1) {
+-        return None;
+-    }
+-    Some(log.iter().rev().skip_while(|e| e.0 > upto).take_while(|e| e.0 > after).map(|e| e.1).collect())
++    let range = history_window(log.front()?.0, log.len(), after, upto)?;
++    Some(log.range(range).rev().map(|e| e.1).collect())
+ }
+ 
+ /// The table entry the record at `handle` names, if it names one: a view of
+@@ -1444,6 +1537,28 @@
+     }
+     let [tag, i, generation] = read_record::<3>(handle);
+     (tag == VIEW_TAG && generation >> KIND_SHIFT == 0).then_some(i)
++}
++
++/// The exact object views about to expire in `forget`. A counter's index
++/// can outlive its view and already name an unrelated resource. Only the
++/// primary resource owns the copy shown by the descriptor.
++pub(crate) fn pool_view_keys(resource: usize) -> Vec<u64> {
++    VIEWS.lock().unwrap_or_else(|e| e.into_inner()).pool_view_keys(resource)
++}
++
++impl Views {
++    fn pool_view_keys(&self, resource: usize) -> Vec<u64> {
++        self.by_resource
++            .get(&resource)
++            .into_iter()
++            .flatten()
++            .filter_map(|&i| {
++                let (view, generation) = self.list.get(i)?;
++                (view.resources()[0] == resource && self.index.get(view) == Some(&i))
++                    .then_some(u64::from(generation) << 32 | u64::from(i))
++            })
++            .collect()
++    }
+ }
+ 
+ /// The title released `resource`: the views naming it go stale.
+@@ -1570,6 +1685,7 @@
+ /// The record at `handle` (a slot of a view heap), if it names a view that
+ /// is no constant buffer view (those name host memory of the draw's own):
+ /// what a staged view is found by (`stage`).
++#[cfg(feature = "diagnostics")]
+ pub(crate) fn staged_record(handle: u64) -> Option<Record> {
+     // (The handle is a view's descriptor slot the title passes back, 32
+     // bytes.)
+@@ -1716,7 +1832,7 @@
+     crate::tablefill::will_write(handle, 1);
+     apart_from_makings(handle, || {
+         crate::texevents::slot_writing(handle, u64::from(generation) << 32 | u64::from(i));
+-        write_words(handle, i, generation, Some(carried));
++        write_words_in_table(handle, i, generation, Some(carried));
+     });
+     crate::texevents::slot_written(handle);
+ }
+@@ -1978,6 +2094,61 @@
+     use super::*;
+ 
+     #[test]
++    fn heap_offsets_and_old_two_kib_aliases_use_independent_stripes() {
++        let base = 0x1234_0000;
++        for step in [32, 2048, 4096, 131072, 1048576] {
++            assert!(!std::ptr::eq(stripe(base), stripe(base + step)));
++        }
++        assert!(std::ptr::eq(stripe(base), stripe(base + 16)));
++    }
++
++    #[test]
++    fn descriptor_readers_wait_for_the_last_writer_and_resume_together() {
++        use std::sync::atomic::Ordering;
++        use std::time::{Duration, Instant};
++        let slot = [VIEW_TAG, 17, 23, 1, 2, 3, 4, 5];
++        let handle = slot.as_ptr() as u64;
++        let a = writing(handle);
++        let b = writing(handle);
++        std::thread::scope(|scope| {
++            let readers: Vec<_> = (0..6)
++                .map(|_| scope.spawn(move || read_record::<8>(handle)))
++                .collect();
++            let until = Instant::now() + Duration::from_secs(5);
++            let word = stripe(handle);
++            while word.load(Ordering::Acquire) & STRIPE_PARKED == 0 && Instant::now() < until {
++                std::thread::yield_now();
++            }
++            let parked = word.load(Ordering::Acquire) & STRIPE_PARKED != 0;
++            drop(a);
++            let still_blocked = readers.iter().all(|r| !r.is_finished());
++            drop(b);
++            assert!(parked && still_blocked);
++            for reader in readers {
++                assert_eq!(reader.join().unwrap(), slot);
++            }
++        });
++    }
++
++    #[test]
++    fn completion_before_registration_does_not_leave_a_waiter() {
++        use std::sync::atomic::{AtomicU64, Ordering};
++        let word = AtomicU64::new(STRIPE_DONE);
++        wait_for_writer(&word, 1);
++        assert_eq!(word.load(Ordering::Acquire), STRIPE_DONE);
++    }
++
++    #[test]
++    fn event_store_keeps_the_full_record_and_carried_entry() {
++        let mut slot = [0u32; 8];
++        let handle = slot.as_mut_ptr() as u64;
++        write_words_in_table(handle, 17, 23, Some([1, 2, 3, 4, 5]));
++        assert_eq!(read_record::<8>(handle), [VIEW_TAG, 17, 23, 1, 2, 3, 4, 5]);
++        write_words_in_table(handle, 31, 41, None);
++        assert_eq!(slot, [VIEW_TAG, 31, 41, 1, 2, 3, 4, 5]);
++    }
++
++    #[test]
+     fn normalization_keeps_address_and_buffer_fields() {
+         let mut desc = [u32::MAX; 16];
+         desc[1] = 1;
+@@ -1989,15 +2160,41 @@
+         assert_eq!(uav[9..], [0, u32::MAX, u32::MAX, 0, 0, 0, 0]);
+     }
+ 
+-    #[test]
+-    fn ownerless_entries_reuse_slots_with_a_new_generation() {
+-        let mut views = Views {
++    fn empty_views() -> Views {
++        Views {
+             list: entries::Entries::new(),
+             index: Default::default(),
+             by_resource: Default::default(),
+             shapes: 0,
+             ownerless: Default::default(),
+-        };
++        }
++    }
++
++    #[test]
++    fn pool_view_keys_exclude_counters_and_reused_table_entries() {
++        let mut views = empty_views();
++        let resource = 100;
++        let counter = 200;
++        let view = View::Unordered(resource, counter, None);
++        let [index, generation] = views.entry(view.clone());
++        let old = u64::from(generation) << 32 | u64::from(index);
++        assert_eq!(views.pool_view_keys(resource), [old]);
++        assert!(views.pool_view_keys(counter).is_empty());
++
++        // As in forget, an entry released through its counter remains in
++        // the primary object's reverse index after the entry is reused.
++        views.index.remove(&view);
++        assert!(views.list.release(index, generation));
++        let [reused, next] = views.entry(View::Shader(300, None));
++        assert_eq!(index, reused);
++        assert_ne!(generation, next);
++        assert!(views.pool_view_keys(resource).is_empty());
++        assert_eq!(views.pool_view_keys(300), [u64::from(next) << 32 | u64::from(index)]);
++    }
++
++    #[test]
++    fn ownerless_entries_reuse_slots_with_a_new_generation() {
++        let mut views = empty_views();
+         let a = View::Constant(16, 16);
+         let b = View::Constant(32, 16);
+         let c = View::Constant(48, 16);
+diff --git a/crates/larp-gpu/src/mips.rs b/crates/larp-gpu/src/mips.rs
+--- a/crates/larp-gpu/src/mips.rs
++++ b/crates/larp-gpu/src/mips.rs
+@@ -178,8 +178,8 @@
+ //! whole in the front end), from its place to its release. Its bytes come
+ //! with its resource's physical chunk, read into the arena before the place,
+ //! so the handle is handed out with them ([`hand_out_loaded`]): they are
+-//! detiled there, on the placing thread, by the full layout of the
+-//! description, its upload queued with the handle's exchange, and the handle
++//! detiled from a snapshot on a worker or inline on the placing thread,
++//! the upload queued with the handle's exchange, and the handle
+ //! is complete at once and never changes its level set (the mip handles'
+ //! calls refuse it, counted). Its views are the handle's as for the other
+ //! kinds. Its texture rests in the shader-read and copy-source states
+@@ -201,7 +201,10 @@
+ //! upload memory while the upload has not gone to the queue, else by a copy
+ //! on the card into a read-back buffer that the asking thread waits for. A
+ //! texture with an object is refused there (said): its state between lists
+-//! is the title's lists' to change.
++//! is the title's lists' to change. The linear CPU row reader instead
++//! needs the original placed bytes, including padding. [`memory_start`]
++//! uses a bounded prefix saved at placement until a resource object can
++//! change it, then falls back to rebuilding from the level images.
+ //!
+ //! The arena pages that hold nothing but loaded textures' bytes are given
+ //! up at the end of the place ([`placed_pages`], `crate::streamed::placed`):
+@@ -1269,6 +1272,70 @@
+     });
+ }
+ 
++/// Help the drain resolve large bursts without waiting for a single
++/// worker to create every texture. The drain visits ops front to back,
++/// so the helpers work from the back. Hosted::texture uses a OnceLock.
++/// The drain still resolves every reference and owns the command order.
++/// Adapted from larpcity/larp#5698, including VODKA's GPU detile ops.
++pub(crate) fn prepare_burst(ops: &[Op]) {
++    const MIN_BATCH: usize = 64;
++    if ops.len() < MIN_BATCH {
++        return;
++    }
++    let mut seen = crate::host::FastSet::default();
++    let mut pending = Vec::new();
++    let mut note = |h: &Arc<Hosted>| {
++        if h.made().is_none() && !h.unmade() && seen.insert(Arc::as_ptr(h) as usize) {
++            pending.push(h.clone());
++        }
++    };
++    for op in ops.iter().rev() {
++        match op {
++            Op::Copy { from, into, .. } => {
++                note(into);
++                note(from);
++            }
++            Op::GpuUpload { into, .. } | Op::Upload { into, .. } => note(into),
++            Op::Shows { hosted, .. } => note(hosted),
++        }
++    }
++    if pending.len() < MIN_BATCH {
++        return;
++    }
++
++    // One bounded queue per helper. On a small CPU, a full queue or a
++    // failed thread start, normal inline resolution covers the remainder.
++    static HELPERS: OnceLock<Vec<Ahead<Vec<Arc<Hosted>>>>> = OnceLock::new();
++    let helpers = HELPERS.get_or_init(|| {
++        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
++        (0..burst_workers(cpus))
++            .filter_map(|_| Ahead::start("larp-mips-burst", 1, |batch: Vec<Arc<Hosted>>| {
++                for h in batch {
++                    let _ = h.texture(crate::texevents::Maker::Drain);
++                }
++            }))
++            .collect()
++    });
++    let share = pending.len().div_ceil(helpers.len() + 1);
++    for (helper, chunk) in helpers.iter().zip(pending.chunks(share)) {
++        let _ = helper.give(chunk.to_vec());
++    }
++}
++
++fn burst_workers(cpus: usize) -> usize {
++    (cpus / 2).saturating_sub(1).min(3)
++}
++
++#[test]
++fn burst_workers_leave_capacity_for_gameplay_and_the_drain() {
++    assert_eq!(burst_workers(1), 0);
++    assert_eq!(burst_workers(2), 0);
++    assert_eq!(burst_workers(4), 1);
++    assert_eq!(burst_workers(6), 2);
++    assert_eq!(burst_workers(12), 3);
++    assert_eq!(burst_workers(64), 3);
++}
++
+ /// Has `hosted`'s host texture made ahead of the drain that records its
+ /// upload (`Host::mips_send`), on one dedicated thread (`Ahead`).
+ fn made_ahead(hosted: &Arc<Hosted>) {
+@@ -1794,7 +1861,7 @@
+ /// queue's lock, so a drain takes both or neither (its making of the
+ /// handle's slots finds the new entry). A texture no drain has sent waits
+ /// behind the handle's entry until the drain that takes these ops has
+-/// sent them (`crate::texevents::handle_shows`, `handle_sent`): that drain
++/// sent them (`crate::texevents::handle_shows`, `handles_sent`): that drain
+ /// finds it waiting, as the registry has it before the ops are queued.
+ fn exchange(handle: u64, r: &Record, first: u32, shape: Arc<Shape>, hosted: Arc<Hosted>, mut ops: Vec<Op>) {
+     ops.push(Op::Shows { handle, hosted: hosted.clone() });
+@@ -2348,6 +2415,8 @@
+     /// chunks are read before its place), and their size.
+     pub memory: usize,
+     pub size: u64,
++    /// Maximum prefix the title's CPU row reader can address for this width.
++    pub row_prefix_len: usize,
+ }
+ 
+ /// A loaded handle's own part of its record.
+@@ -2360,6 +2429,10 @@
+     /// The layer's resource objects at the handle that live
+     /// (`crate::resource` `at_handle`).
+     objects: u32,
++    /// Original placed bytes (including padding), or a later reconstruction.
++    row_prefix: Option<Arc<[u8]>>,
++    /// Detect an object published and released during a readback.
++    row_epoch: u64,
+     /// Its upload while the drain has not sent it ([`sent`]): where
+     /// [`level_image`] reads its levels; and whether the drain has sent its
+     /// upload and exchange (its texture is in its resting state from then).
+@@ -2367,6 +2440,13 @@
+     sent: bool,
+     /// A loaded level reader waits here until the worker publishes its upload.
+     landing: Option<Arc<Landing>>,
++}
++
++impl Loading {
++    fn invalidate_rows(&mut self) {
++        self.row_prefix = None;
++        self.row_epoch = self.row_epoch.wrapping_add(1);
++    }
+ }
+ 
+ /// Completion of a queued detile. Readers wait without the handles' lock.
+@@ -2421,6 +2501,14 @@
+         made_ahead(h);
+     }
+     let texture = l.texture;
++    let bytes: &[u8] = if l.memory == 0 || l.size == 0 {
++        &[]
++    } else {
++        // SAFETY: the title's storage read filled this range before placement.
++        unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) }
++    };
++    let prefix_len = l.row_prefix_len.min(bytes.len());
++    let row_prefix = (prefix_len != 0).then(|| Arc::from(&bytes[..prefix_len]));
+     let range = Range {
+         kind: Kind::Whole,
+         texinfo: l.texture,
+@@ -2448,6 +2536,8 @@
+             field: false,
+             told: false,
+             objects: 0,
++            row_prefix,
++            row_epoch: 0,
+             unsent: None,
+             sent: false,
+             landing: None,
+@@ -2455,13 +2545,10 @@
+     };
+     let mut job = None;
+     let mut upload = None;
+-    let has_bytes = l.memory != 0 && l.size != 0;
++    let has_bytes = !bytes.is_empty();
+     if let (Some(shape), Some(hosted)) = (&shape, &hosted)
+         && has_bytes
+     {
+-        // SAFETY: committed bytes given by the title's constructor, written
+-        // by the storage read before the place.
+-        let bytes = unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) };
+         let loading = record.loaded.as_mut().expect("new loaded record");
+         record.shown = Some((0, shape.clone(), hosted.clone()));
+         if let Some(snapshot) = Snapshot::reserve(bytes) {
+@@ -2751,6 +2838,15 @@
+     // so it lives meanwhile).
+     match hosted.texture(crate::texevents::Maker::Slot) {
+         Some(texture) => {
++            // The reference acquired above pins the record. Invalidate before
++            // publishing the object, even if it starts in a read-only layout.
++            with_mips(|m| {
++                if let Ok(r) = record(m, handle)
++                    && let Some(l) = r.loaded.as_mut()
++                {
++                    l.invalidate_rows();
++                }
++            });
+             add(OBJECTS_MADE, 1);
+             AtHandle::Loaded(texture.clone(), hosted.rest().0 as u32)
+         }
+@@ -2856,17 +2952,21 @@
+         const { std::cell::RefCell::new(VecDeque::new()) };
+ }
+ 
+-/// The drain sent the uploads queued ahead of `handle`'s exchange
+-/// (`Host::mips_send`, after its list is on the graphics queue): a loaded
+-/// handle's levels are read on the card from here on ([`level_image`]),
+-/// and its upload memory goes.
+-pub(crate) fn sent(handle: u64) {
++/// Uploaded levels can be read on the card after their command list
++/// is submitted. Apply the exchanges in order under one lock per batch
++/// (larpcity/larp#5698), without deferring a mark past a later upload.
++pub(crate) fn sent(handles: &[u64]) {
++    if handles.is_empty() {
++        return;
++    }
+     with_mips(|m| {
+-        if let Ok(r) = record(m, handle)
+-            && let Some(l) = r.loaded.as_mut()
+-        {
+-            l.unsent = None;
+-            l.sent = true;
++        for &handle in handles {
++            if let Ok(r) = record(m, handle)
++                && let Some(l) = r.loaded.as_mut()
++            {
++                l.unsent = None;
++                l.sent = true;
++            }
+         }
+     });
+ }
+@@ -2881,6 +2981,12 @@
+ /// None, with the premise said: not a live loaded handle, a texture with a
+ /// resource object (its state is the title's lists'), a level not held.
+ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
++    read_level(handle, level, false).ok()
++}
++
++/// Row reconstruction needs the failure reason for its per-handle warning.
++/// Other CPU readers only need the existing per-kind diagnostic.
++fn read_level(handle: u64, level: u32, detail: bool) -> Result<CpuImage, String> {
+     let _zone = larp_tracy::zone!("mips: a loaded level's image");
+     enum Got {
+         Image(CpuImage),
+@@ -2888,34 +2994,24 @@
+         Wait(Arc<Landing>),
+     }
+     let look = || with_mips(|m| {
+-        let r = match record(m, handle) {
+-            Ok(r) => r,
+-            Err(kind) => {
+-                premise(kind, || format!("level_image({handle:#x}, {level})"));
+-                return None;
+-            }
+-        };
++        let r = record(m, handle).map_err(|kind| unread(kind, detail, || format!("level_image({handle:#x}, {level})")))?;
+         let texinfo = r.range.texinfo;
+         let Some(l) = r.loaded.as_ref() else {
+-            premise(OTHER_KIND, || format!("level_image({handle:#x}, {level}) of a mip handle"));
+-            return None;
++            return Err(unread(OTHER_KIND, detail, || format!("level_image({handle:#x}, {level}) of a mip handle")));
+         };
+         if l.objects > 0 {
+-            premise(READ_OBJECT, || {
++            return Err(unread(READ_OBJECT, detail, || {
+                 format!("level {level} of loaded texture {texinfo:#x} (handle {handle:#x}) asked for: it has a resource object")
+-            });
+-            return None;
++            }));
+         }
+         let Some((_, shape, hosted)) = r.shown.clone() else {
+-            premise(NOT_READ, || format!("level {level} of loaded handle {handle:#x} asked for: it has no texture"));
+-            return None;
++            return Err(unread(NOT_READ, detail, || format!("level {level} of loaded handle {handle:#x} asked for: it has no texture")));
+         };
+         if let Some(landing) = &l.landing {
+-            return Some(Got::Wait(landing.clone()));
++            return Ok(Got::Wait(landing.clone()));
+         }
+         let Some(plan) = plan(&shape, &hosted, level) else {
+-            premise(NOT_READ, || format!("level {level} of loaded handle {handle:#x} asked for: it does not hold it"));
+-            return None;
++            return Err(unread(NOT_READ, detail, || format!("level {level} of loaded handle {handle:#x} asked for: it does not hold it")));
+         };
+         match &l.unsent {
+             Some(u) => {
+@@ -2923,10 +3019,9 @@
+                 let mut at = Vec::with_capacity(plan.parts.len());
+                 for &(sub, _) in &plan.parts {
+                     let Some(&(_, f)) = u.copies.iter().find(|c| c.0 == sub) else {
+-                        premise(NOT_READ, || {
++                        return Err(unread(NOT_READ, detail, || {
+                             format!("level {level} of loaded handle {handle:#x} asked for: subresource {sub} was not detiled")
+-                        });
+-                        return None;
++                        }));
+                     };
+                     at.push((sub, f));
+                 }
+@@ -2934,18 +3029,15 @@
+                 // (the buffer is kept under the lock held here).
+                 let bytes = unsafe { tight(u.base, &at, plan.rows, plan.row_bytes) };
+                 add(IMAGES_UPLOAD, 1);
+-                Some(Got::Image(plan.image(bytes)))
++                Ok(Got::Image(plan.image(bytes)))
+             }
+-            None if l.sent => Some(Got::Card(hosted, plan)),
+-            None => {
+-                premise(NOT_READ, || format!("level {level} of loaded handle {handle:#x} asked for: it had no upload memory"));
+-                None
+-            }
++            None if l.sent => Ok(Got::Card(hosted, plan)),
++            None => Err(unread(NOT_READ, detail, || format!("level {level} of loaded handle {handle:#x} asked for: it had no upload memory"))),
+         }
+     });
+     let (hosted, plan) = loop {
+         match look()? {
+-            Got::Image(image) => return Some(image),
++            Got::Image(image) => return Ok(image),
+             Got::Card(hosted, plan) => break (hosted, plan),
+             Got::Wait(landing) => {
+                 let began = std::time::Instant::now();
+@@ -2955,39 +3047,63 @@
+         }
+     };
+     let began = std::time::Instant::now();
+-    let read = crate::host::host()
+-        .zip(hosted.made())
+-        .and_then(|(host, texture)| host.read_now(texture, &plan.parts, plan.total));
++    let host = crate::host::host();
++    let texture = hosted.made();
++    let read = host.zip(texture).and_then(|(host, texture)| host.read_now(texture, &plan.parts, plan.total));
+     add(WAIT_US, began.elapsed().as_micros() as u64);
+     let Some(bytes) = read else {
+-        premise(NOT_READ, || format!("level {level} of loaded handle {handle:#x} could not be read back from the card"));
+-        return None;
++        let cause = if host.is_none() {
++            "there is no host"
++        } else if texture.is_none() && hosted.unmade() {
++            "host texture creation failed"
++        } else if texture.is_none() {
++            "its texture is not made"
++        } else {
++            "the copy or its wait failed"
++        };
++        return Err(unread(NOT_READ, detail, || {
++            format!("level {level} of loaded handle {handle:#x} could not be read back from the card ({cause})")
++        }));
+     };
+     add(IMAGES_CARD, 1);
+     // SAFETY: the read-back buffer's bytes hold each footprint.
+     let bytes = unsafe { tight(bytes.as_ptr(), &plan.parts, plan.rows, plan.row_bytes) };
+-    Some(plan.image(bytes))
+-}
+-
+-/// The first `len` bytes of loaded handle `handle`'s memory as the title
+-/// placed them (fewer where the texture is smaller), for title code that
+-/// reads a texture's memory itself, with no layout object (`apps/larp`
+-/// `mips.rs` `rows_from_memory`): the plain images ([`level_image`]) of the
+-/// levels that begin there, each put back by the layout the bytes came in
+-/// (`larp_formats::texture::Layout::tile`). What the layout leaves
+-/// between levels is zero. None, with the premise said: not a live loaded
+-/// handle, a level's image not to be had, a layout with no address for an
+-/// element.
+-pub fn memory_start(handle: u64, len: usize) -> Option<Vec<u8>> {
++    Ok(plan.image(bytes))
++}
++
++/// The start of a loaded texture's memory for the linear CPU row reader.
++/// A short placement can still contain a complete row terminated early.
++/// Otherwise, if the prefix is unavailable, rebuild the requested levels
++/// with their original layout. Only successful reads are cached.
++pub fn memory_start(handle: u64, len: usize) -> Result<Arc<[u8]>, String> {
++    enum Source {
++        Saved(Arc<[u8]>),
++        Rebuild(Arc<Shape>, u64),
++    }
++    let source = with_mips(|m| {
++        let r = record(m, handle).map_err(|kind| unread(kind, true, || format!("reading rows of handle {handle:#x}")))?;
++        let Some(l) = &r.loaded else {
++            return Err(unread(OTHER_KIND, true, || format!("reading rows of mip handle {handle:#x}")));
++        };
++        if let Some(bytes) = &l.row_prefix
++            && bytes.len() >= len.min(r.range.size as usize)
++        {
++            return Ok(Source::Saved(bytes.clone()));
++        }
++        if l.objects > 0 {
++            return Err(unread(READ_OBJECT, true, || format!("loaded handle {handle:#x} has a resource object")));
++        }
++        let Some((_, shape, _)) = &r.shown else {
++            return Err(unread(NOT_READ, true, || format!("loaded handle {handle:#x} has no texture")));
++        };
++        Ok(Source::Rebuild(shape.clone(), l.row_epoch))
++    })?;
++    let (shape, epoch) = match source {
++        Source::Saved(bytes) => return Ok(bytes),
++        Source::Rebuild(shape, epoch) => (shape, epoch),
++    };
+     let _zone = larp_tracy::zone!("mips: a loaded texture's memory rebuilt");
+-    let layout = with_mips(|m| match record(m, handle) {
+-        Ok(r) if r.loaded.is_some() => r.shown.as_ref().map(|(_, shape, _)| shape.layout().clone()),
+-        _ => None,
+-    });
+-    let Some(layout) = layout else {
+-        premise(NOT_READ, || format!("the memory of loaded handle {handle:#x} asked for: it has no texture"));
+-        return None;
+-    };
++    let layout = shape.layout();
+     let len = len.min(layout.size as usize);
+     let three_d = layout.desc.dimension == larp_formats::texture::Dimension::Tex3d;
+     let slices = if three_d { 1 } else { layout.slices };
+@@ -2995,26 +3111,39 @@
+     for level in 0..layout.desc.mips.min(layout.mips.len() as u32) {
+         let mut image = None;
+         for slice in 0..slices {
+-            if place(&layout, level, slice).0 >= len as u64 {
++            if place(layout, level, slice).0 >= len as u64 {
+                 continue;
+             }
+-            if image.is_none() {
+-                image = Some(level_image(handle, level)?);
+-            }
+-            let i = image.as_ref()?;
++            let i: &CpuImage = match image {
++                Some(ref i) => i,
++                None => image.insert(read_level(handle, level, true)?),
++            };
+             let slice_bytes = i.row_bytes as usize * i.rows as usize;
+             let rows = if three_d { i.bytes.get(..) } else { i.bytes.get(slice as usize * slice_bytes..) };
+             let put = rows.map(|rows| layout.tile(&mut tiled, level, slice, rows, i.row_bytes as usize, slice_bytes));
+             if !matches!(put, Some(Ok(()))) {
+-                premise(NOT_READ, || {
++                return Err(unread(NOT_READ, true, || {
+                     format!("the memory of loaded handle {handle:#x} asked for: level {level} of slice {slice} is not put back by its layout ({put:?})")
+-                });
+-                return None;
++                }));
+             }
+         }
+     }
+-    tiled.truncate(len);
+-    Some(tiled)
++    let bytes: Arc<[u8]> = Arc::from(&tiled[..len]);
++    // Readback ran without the handles' lock. Never repopulate the cache
++    // if an object could have changed the texture in the meantime.
++    with_mips(|m| {
++        let r = record(m, handle).map_err(|kind| unread(kind, true, || format!("finishing row read of handle {handle:#x}")))?;
++        let Some(l) = &mut r.loaded else {
++            return Err(unread(OTHER_KIND, true, || format!("finishing row read of mip handle {handle:#x}")));
++        };
++        if l.row_epoch != epoch {
++            return Err(unread(READ_OBJECT, true, || format!("loaded handle {handle:#x} changed during row readback")));
++        }
++        if l.row_prefix.as_ref().is_none_or(|old| old.len() < bytes.len()) {
++            l.row_prefix = Some(bytes.clone());
++        }
++        Ok(bytes)
++    })
+ }
+ 
+ /// A level's subresources, one per slice, and their footprints packed in a
+@@ -3236,6 +3365,19 @@
+             what()
+         );
+     }
++}
++
++/// Always count and report the premise. Format repeated failures only
++/// when the caller needs the reason for a specific handle.
++fn unread(kind: usize, detail: bool, what: impl FnOnce() -> String) -> String {
++    if !detail {
++        premise(kind, what);
++        return String::new();
++    }
++    let what = what();
++    let whole = format!("{}: {what}", PREMISE_NAMES[kind]);
++    premise(kind, || what);
++    whole
+ }
+ 
+ // Per-frame counts (diagnostics builds).
+@@ -3443,6 +3585,46 @@
+ }
+ 
+ #[cfg(test)]
++mod row_tests {
++    use super::*;
++
++    #[test]
++    fn an_object_invalidates_saved_bytes_even_after_release() {
++        let bytes = [42u8; 32];
++        let handle = hand_out_loaded(&Loaded {
++            texture: 0,
++            desc: [0; 14],
++            memory: bytes.as_ptr() as usize,
++            size: bytes.len() as u64,
++            row_prefix_len: bytes.len(),
++        });
++        field_names(handle, true);
++        let held = memory_start(handle, bytes.len()).unwrap();
++        // Simulate publication without requiring a D3D device.
++        with_mips(|m| {
++            let l = record(m, handle).unwrap().loaded.as_mut().unwrap();
++            l.objects += 1;
++            l.invalidate_rows();
++        });
++        let why = memory_start(handle, bytes.len()).unwrap_err();
++        assert!(why.starts_with(PREMISE_NAMES[READ_OBJECT]), "{why}");
++        object_gone(handle);
++        let why = memory_start(handle, bytes.len()).unwrap_err();
++        assert!(why.contains("no texture"), "{why}");
++        field_names(handle, false);
++        assert_eq!(&*held, &bytes);
++    }
++
++    #[test]
++    fn an_unknown_handle_reports_its_address_and_reason() {
++        let why = memory_start(0x1234, 64).expect_err("no handle");
++        assert!(why.starts_with(PREMISE_NAMES[UNKNOWN]), "{why}");
++        assert!(why.contains("0x1234"), "{why}");
++        assert!(level_image(0x1234, 0).is_none());
++    }
++}
++
++#[cfg(test)]
+ mod kept_limit_tests {
+     use super::{compaction_pressure, kept_limit};
+ 
+diff --git a/crates/larp-gpu/src/texevents.rs b/crates/larp-gpu/src/texevents.rs
+--- a/crates/larp-gpu/src/texevents.rs
++++ b/crates/larp-gpu/src/texevents.rs
+@@ -660,9 +660,13 @@
+     fn make(shape: &Shape, kind: usize) -> Option<Hosted> {
+         crate::host::host()?;
+         let desc = crate::resource::placed_host_desc(&shape.desc)?;
+-        Some(Hosted {
++        Some(Self::described(desc, shape.desc, kind))
++    }
++
++    fn described(desc: D3D12_RESOURCE_DESC, title: [u32; 14], kind: usize) -> Hosted {
++        Hosted {
+             desc,
+-            title: shape.desc,
++            title,
+             made: OnceLock::new(),
+             kind,
+             ready: AtomicBool::new(false),
+@@ -675,7 +679,7 @@
+             rest: SHADER_READ,
+             heap: AtomicU64::new(0),
+             present: std::sync::atomic::AtomicU32::new(NEVER_READ),
+-        })
++        }
+     }
+ 
+     /// For the levels of a mip handle's `shape` (`crate::mips`): described,
+@@ -997,8 +1001,8 @@
+     lingering: Slots<(Shown, Arc<Hosted>)>,
+     /// By mip handle, in the order exchanged: the entries that wait behind
+     /// the handle's entry until a drain has sent their texture's copies
+-    /// ([`handle_shows`], [`handle_sent`]).
+-    waiting: BTreeMap<u64, Vec<Entry>>,
++    /// ([`handle_shows`], [`handles_sent`]).
++    waiting: crate::host::FastMap<u64, Vec<Entry>>,
+     /// Where the check goes on.
+     #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+     cursor: u64,
+@@ -2030,7 +2034,11 @@
+ /// The entry at `address` is another's, or none, from now on: a staged view
+ /// of it (`crate::descriptor::stage`) is made again at its next use.
+ fn told(address: u64) {
+-    crate::descriptor::stage::changed(address, address + 1);
++    if crate::mips::is_handle(address) {
++        crate::descriptor::stage::mips_changed(&[address]);
++    } else {
++        crate::descriptor::stage::changed(address, address + 1);
++    }
+ }
+ 
+ /// Why [`lookup`] found no host texture for a record.
+@@ -2171,11 +2179,16 @@
+ fn find(r: &Registry, view: &View) -> Found {
+     let View::Placed(false, resource, desc) = view else { return Found::none(Miss::Other, None) };
+     let address = address(desc);
++    find_entry(r.entries.get(&address), address, crate::resource::placed_desc_key(resource), desc)
++}
++
++/// Resolve the view from the same entry that the hold decision examines.
++/// A matching entry can still yield a refused view, so preserve both.
++fn find_entry(entry: Option<&Entry>, address: u64, key: [u32; 14], desc: &[u32; 16]) -> Found {
+     if address == 0 {
+         return Found::none(Miss::NoMemory, None);
+     }
+-    let key = crate::resource::placed_desc_key(resource);
+-    let e = match r.entries.get(&address) {
++    let e = match entry {
+         Some(e) if e.key == key => e,
+         Some(_) => return Found::none(Miss::Other, Some(NO_TEXTURE_OTHER)),
+         None if crate::mips::is_handle(address) => return Found::none(Miss::Creation, Some(CREATION_NULL)),
+@@ -2511,7 +2524,7 @@
+ /// The slot is made of the texture judged here ([`Hold::Make`]'s
+ /// [`Found`]), read under the same lock: a mip handle's texture is
+ /// exchanged by a storage worker (`crate::mips` `complete`) or made the
+-/// entry by a drain ([`handle_sent`]), and a second reading after the
++/// entry by a drain ([`handles_sent`]), and a second reading after the
+ /// decision could find the next one with no hold. A mip handle's texture
+ /// that no drain has sent waits behind its entry and is not found here
+ /// ([`handle_shows`]).
+@@ -2521,7 +2534,7 @@
+ /// registry when there is none. So a change of the registry comes either
+ /// before the judgement, which sees it, or after the note, and finds the
+ /// slot: an exchange of a mip handle's texture ([`handle_shows`],
+-/// [`handle_sent`]) makes it again ([`slots_showing_batch`]), and a release lets
++/// [`handles_sent`]) makes it again ([`slots_showing_batch`]), and a release lets
+ /// it linger on the texture ([`release`]), both under the lock over the
+ /// made keys (`crate::descriptor::host` `HostHeap::remake`,
+ /// `HostHeap::unmake_shown`), which the making holds until the slot is
+@@ -2544,7 +2557,8 @@
+     let (texture, found) = with_registry(|r| {
+         // What the slot is made of if it is made: read under the lock the
+         // decision is taken under.
+-        let texture = find(r, view);
++        let entry = r.entries.get(&address);
++        let texture = find_entry(entry, address, new_key, desc);
+         // What the slot shows: a texture of the registry, or one whose
+         // memory the title released since (`released`), which the slot
+         // shows until it is made again or its lists have finished.
+@@ -2556,7 +2570,7 @@
+         // description: the trees are not walked twice for it.)
+         let new = match &texture.texture {
+             Ok((hosted, _)) => Some(hosted.clone()),
+-            Err(_) => r.entries.get(&address).filter(|e| e.key == new_key).map(|e| e.hosted.clone()),
++            Err(_) => entry.filter(|e| e.key == new_key).map(|e| e.hosted.clone()),
+         };
+         let Some(new) = new else {
+             let released = released && showing.is_some();
+@@ -3083,7 +3097,7 @@
+ /// the entry: it waits behind it ([`Registry`]'s `waiting`), and makings go
+ /// on showing the entry's texture, whose copies are ahead of every list
+ /// sent from here on, until the drain that sends the new texture's copies
+-/// makes it the entry ([`handle_sent`]) and then the slots that show the
++/// makes it the entry ([`handles_sent`]) and then the slots that show the
+ /// handle again ([`slots_showing_batch`]) under [`hold`], which keeps each on the
+ /// old texture until the new one's copy runs before every list that can
+ /// read it. A making on a bind or a copy shows the older texture too: the
+@@ -3134,38 +3148,60 @@
+     }
+ }
+ 
+-/// A drain sent `hosted`'s copies ahead of its submission's lists
+-/// (`Host::mips_send`, after [`Hosted::set_sent`] and before it makes the
+-/// slots showing `handle` again): if it waits behind the handle's entry
+-/// ([`handle_shows`]), it is the entry from now on, and those that waited
+-/// before it, exchanged earlier and never shown, are passed over. One
+-/// that waits behind it stays, for the drain that sends it.
+-pub(crate) fn handle_sent(handle: u64, hosted: &Arc<Hosted>) {
+-    let made = with_registry(|r| {
+-        let Some(waiting) = r.waiting.get_mut(&handle) else { return false };
+-        let Some(at) = waiting.iter().position(|e| Arc::ptr_eq(&e.hosted, hosted)) else { return false };
+-        let mut ahead: Vec<Entry> = waiting.drain(..=at).collect();
+-        if waiting.is_empty() {
+-            r.waiting.remove(&handle);
+-        }
+-        let Some(entry) = ahead.pop() else { return false };
++/// Publish a drain's completed exchanges in queue order. Each handle
++/// advances only through the matching texture. Notify watchers outside
++/// the registry lock (larpcity/larp#5698).
++pub(crate) fn handles_sent(sent: &[(u64, Arc<Hosted>)]) {
++    if sent.is_empty() {
++        return;
++    }
++    let mut changed = with_registry(|r| {
++        // First publications and already-sent textures have no waiting
++        // entry. Nothing can join the queue while this lock is held.
++        let mut changed = Vec::with_capacity(sent.len().min(r.waiting.len()));
++        for (handle, hosted) in sent {
++            if r.waiting.is_empty() {
++                break;
++            }
++            if handle_sent_in(r, *handle, hosted) {
++                changed.push(*handle);
++            }
++        }
++        changed
++    });
++    // All exchanges above run in queue order under one registry lock.
++    // Only the final entry can be observed, even if a handle advanced
++    // several times. Keep first-notification order outside that lock.
++    distinct_handles(&mut changed, None);
++    crate::descriptor::stage::mips_changed(&changed);
++}
++
++fn handle_sent_in(r: &mut Registry, handle: u64, hosted: &Arc<Hosted>) -> bool {
++    let Some(waiting) = r.waiting.get_mut(&handle) else { return false };
++    let Some(at) = waiting.iter().position(|e| Arc::ptr_eq(&e.hosted, hosted)) else { return false };
++    // Take the matching entry directly from the drain. Avoid allocating
++    // a temporary Vec for every exchange (usually just the one entry).
++    let entry = {
++        let mut ahead = waiting.drain(..=at);
++        let Some(entry) = ahead.next_back() else { return false };
+         add(HANDLE_PASSED, ahead.len() as u64);
+         for e in ahead {
+             e.hosted.leave();
+         }
+-        // (The handle's entry leaves only at its release, which takes
+-        // those waiting with it.)
+-        let Some(shown) = r.entries.get_mut(&handle) else {
+-            entry.hosted.leave();
+-            return false;
+-        };
+-        std::mem::replace(shown, entry).hosted.leave();
+-        add(HANDLE_SENT, 1);
+-        true
+-    });
+-    if made {
+-        told(handle);
+-    }
++        entry
++    };
++    if waiting.is_empty() {
++        r.waiting.remove(&handle);
++    }
++    // (The handle's entry leaves only at its release, which takes
++    // those waiting with it.)
++    let Some(shown) = r.entries.get_mut(&handle) else {
++        entry.hosted.leave();
++        return false;
++    };
++    std::mem::replace(shown, entry).hosted.leave();
++    add(HANDLE_SENT, 1);
++    true
+ }
+ 
+ /// Collects every distinct title slot showing a texture at any of `addresses`,
+@@ -4214,6 +4250,41 @@
+     }
+ }
+ 
++/// First occurrence in drain order. The small case needs no hash table.
++/// No slot or address is remembered across a drain or a publication.
++fn distinct_handles(first: &mut Vec<u64>, second: Option<&mut Vec<u64>>) {
++    let total = first.len() + second.as_ref().map_or(0, |v| v.len());
++    if total <= 1 {
++        return;
++    }
++    if second.as_ref().is_none_or(|v| v.is_empty()) && first.is_sorted() {
++        first.dedup();
++        return;
++    }
++    if total <= 8 {
++        let mut seen = [0; 8];
++        let mut n = 0;
++        let mut unique = |h: &u64| {
++            if seen[..n].contains(h) {
++                return false;
++            }
++            seen[n] = *h;
++            n += 1;
++            true
++        };
++        first.retain(&mut unique);
++        if let Some(second) = second {
++            second.retain(unique);
++        }
++        return;
++    }
++    let mut seen = crate::host::FastSet::with_capacity_and_hasher(total, Default::default());
++    first.retain(|&h| seen.insert(h));
++    if let Some(second) = second {
++        second.retain(|&h| seen.insert(h));
++    }
++}
++
+ /// What a submission puts ahead of its lists ([`take`]).
+ pub(crate) struct Drained {
+     /// Slots showing that texture, whose memory the title released: made
+@@ -4249,7 +4320,7 @@
+     if filled_on() {
+         filled_watch();
+     }
+-    let (pending, mirrors, unbind, remakes) = loop {
++    let (pending, mut mirrors, unbind, mut remakes) = loop {
+         let taken = with_queue(|q| {
+             let unread: Vec<_> = q.uploads.iter()
+                 .filter(|p| matches!(*p.late.state(), Bytes::Waiting | Bytes::Reading))
+@@ -4279,6 +4350,11 @@
+         }
+     };
+     add(DRAINS, 1);
++    // These are requests to remake the *current* record, not snapshots.
++    // Both lists are processed as By::Drain after all uploads, with no
++    // publication in between. Keep each slot's first request. Uploads,
++    // unbinds, mip exchanges and later due flips are independent events.
++    distinct_handles(&mut mirrors, Some(&mut remakes));
+     let mut uploads = Vec::with_capacity(pending.len());
+     #[cfg(feature = "diagnostics")]
+     let now = crate::frame::current();
+@@ -4643,7 +4719,7 @@
+     pub(super) const EVENT_LOST: usize = 91;
+     /// Mip handles' textures (`super::handle_shows`): exchanged while no
+     /// drain had sent them, so waiting behind the handle's entry; made the
+-    /// entry by the drain that sent them (`super::handle_sent`); passed
++    /// entry by the drain that sent them (`super::handles_sent`); passed
+     /// over, never the entry (a later one made it first); makings judged on
+     /// the entry's texture while one waited.
+     pub(super) const HANDLE_WAITED: usize = 92;
+@@ -5532,10 +5608,109 @@
+ }
+ 
+ #[cfg(test)]
++mod registry_tests {
++    use super::*;
++
++    #[test]
++    fn sent_advances_only_through_a_matching_texture_and_releases_each_predecessor() {
++        let mut registry = Registry::default();
++        let handle = crate::mips::HANDLE | (1 << 24) | 17;
++        // One linear RGBA8 level, no host resource or device required.
++        let key = [3, 0, 0, 0, 64, 0, 64, 0x10001, 28, 1, 0, 1, 0, 0];
++        let shape = Arc::new(make_shape(&key, 0, true).unwrap());
++        let make = || Arc::new(Hosted::described(Default::default(), key, MIP_HANDLE));
++        let entry = |hosted: &Arc<Hosted>, serial| {
++            hosted.enter();
++            Entry {
++                key, first: 0, serial, kind: LEVELS, shape: shape.clone(), hosted: hosted.clone(),
++                hash: None, frame: 0,
++                #[cfg(feature = "diagnostics")]
++                chain: Default::default(),
++            }
++        };
++        let (old, passed, shown, later) = (make(), make(), make(), make());
++        registry.entries.insert(handle, entry(&old, 1));
++        registry.waiting.insert(handle, vec![entry(&passed, 2), entry(&shown, 3), entry(&later, 4)]);
++        assert!(!handle_sent_in(&mut registry, handle, &make()));
++        assert_eq!(registry.entries[&handle].serial, 1);
++        assert_eq!(registry.waiting[&handle].len(), 3);
++        assert!(handle_sent_in(&mut registry, handle, &shown));
++        assert_eq!(registry.entries[&handle].serial, 3);
++        assert_eq!(registry.waiting[&handle].len(), 1);
++        assert!(old.left.load(Relaxed) && passed.left.load(Relaxed));
++        assert!(!shown.left.load(Relaxed) && !later.left.load(Relaxed));
++        assert!(!handle_sent_in(&mut registry, handle, &passed));
++        assert!(handle_sent_in(&mut registry, handle, &later));
++        assert_eq!(registry.entries[&handle].serial, 4);
++        assert!(registry.waiting.is_empty());
++        assert!(shown.left.load(Relaxed));
++        assert!(!later.left.load(Relaxed));
++        registry.remove_entry(handle);
++        assert!(later.left.load(Relaxed));
++    }
++
++    #[test]
++    fn rebind_updates_the_resource_and_view_without_losing_other_slots() {
++        let mut registry = Registry::default();
++        let make = || Arc::new(Hosted::described(Default::default(), [0; 14], MIP_HANDLE));
++        let (first, second) = (make(), make());
++        let show = |r: &mut Registry, slot, address, level, hosted: &Arc<Hosted>| {
++            let mut desc = [0; 16];
++            desc[10] = address;
++            desc[4] = level;
++            let view = View::Placed(false, [0; 14], desc);
++            let found = Found { texture: Ok((hosted.clone(), [0; 10])), miss: None, clamped: false };
++            r.show(slot, &view, &found);
++        };
++        show(&mut registry, 1, 4096, 0, &first);
++        show(&mut registry, 1, 4096, 1, &second);
++        assert_eq!(registry.by_handle[&1].view[4], 1);
++        assert_eq!(registry.by_address[&4096].len(), 1);
++        assert!(Arc::ptr_eq(&registry.by_address[&4096][0].1, &second));
++        assert_eq!(Arc::strong_count(&first), 1);
++        show(&mut registry, 2, 4096, 0, &first);
++        show(&mut registry, 1, 4096, 2, &first);
++        assert_eq!(registry.by_handle[&1].view[4], 2);
++        assert_eq!(collect_slots_showing(&[4096], &registry.by_address), [2, 1]);
++        assert!(Arc::ptr_eq(&registry.by_address[&4096][1].1, &first));
++        assert_eq!(Arc::strong_count(&second), 1);
++        show(&mut registry, 1, 8192, 0, &first);
++        assert_eq!(registry.by_address[&4096][0].0, 2);
++        assert_eq!(registry.by_address[&8192][0].0, 1);
++        registry.forget_slot(1);
++        assert!(!registry.by_address.contains_key(&8192));
++        assert_eq!(registry.by_handle.len(), 1);
++    }
++}
++
++#[cfg(test)]
+ mod slots_showing_batch_tests {
+     use std::collections::BTreeMap;
+ 
+-    use super::collect_slots_showing;
++    use super::{collect_slots_showing, distinct_handles};
++
++    #[test]
++    fn drain_requests_are_distinct_in_first_seen_order_only_within_one_drain() {
++        let mut mirrors = vec![5, 2, 5, 3];
++        let mut remakes = vec![2, 7, 3, 7];
++        distinct_handles(&mut mirrors, Some(&mut remakes));
++        assert_eq!(mirrors, [5, 2, 3]);
++        assert_eq!(remakes, [7]);
++
++        let mut ordered = vec![0, 0, 4, 6, 6, 8];
++        distinct_handles(&mut ordered, None);
++        assert_eq!(ordered, [0, 4, 6, 8]);
++
++        let mut next = vec![7, 5, 7];
++        distinct_handles(&mut next, None);
++        assert_eq!(next, [7, 5]);
++
++        let mut burst = (0..6904).map(|i| i % 2048).collect::<Vec<u64>>();
++        let mut more = vec![2047, 3072, 0, 4096, 3072];
++        distinct_handles(&mut burst, Some(&mut more));
++        assert!(burst.into_iter().eq(0..2048));
++        assert_eq!(more, [3072, 4096]);
++    }
+ 
+     #[test]
+     fn collects_distinct_slots_across_addresses_and_skips_duplicates() {
+diff --git a/crates/larp-hle/src/modules/dstorage/inflate_cache.rs b/crates/larp-hle/src/modules/dstorage/inflate_cache.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/larp-hle/src/modules/dstorage/inflate_cache.rs
+@@ -0,0 +1,291 @@
++//! Short-lived working set for ordinary zlib requests. Changing the camera can
++//! repeatedly request the same compressed blocks, even when the file data is
++//! already in the OS cache. BCPack uses the separate persistent store.
++use super::{HRESULT, MEMORY_SOURCE, Request, ZLIB};
++use std::collections::{HashMap, VecDeque};
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::sync::{Arc, Mutex, OnceLock};
++
++const SHARDS: usize = 16;
++const MIB: usize = 1 << 20;
++const MAX_ENTRIES: usize = 4096;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++enum Source {
++    File {
++        generation: u64,
++        offset: u64,
++        bytes: u32,
++    },
++    Memory([u8; 32]),
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++struct Key {
++    source: Source,
++    size: u32,
++}
++
++#[derive(Default)]
++struct Shard {
++    used: usize,
++    order: VecDeque<Key>,
++    data: HashMap<Key, (Arc<Vec<u8>>, bool)>,
++}
++
++impl Shard {
++    fn get(&mut self, key: &Key) -> Option<Arc<Vec<u8>>> {
++        let (value, used) = self.data.get_mut(key)?;
++        *used = true;
++        Some(value.clone())
++    }
++
++    // Second chance for frequently zoomed assets. A scan of unrelated world
++    // data should evict cold entries first. One order entry per live key.
++    fn insert(&mut self, key: Key, value: Arc<Vec<u8>>, budget: usize) {
++        let cost = value.capacity();
++        if cost > budget || self.data.contains_key(&key) {
++            return;
++        }
++        while self.used + cost > budget || self.order.len() >= MAX_ENTRIES {
++            let Some(old) = self.order.pop_front() else {
++                return;
++            };
++            if let Some((_, referenced)) = self.data.get_mut(&old)
++                && std::mem::take(referenced)
++            {
++                self.order.push_back(old);
++                continue;
++            }
++            if let Some((old, _)) = self.data.remove(&old) {
++                self.used -= old.capacity();
++            }
++        }
++        self.order.push_back(key);
++        self.used += cost;
++        self.data.insert(key, (value, false));
++    }
++}
++
++fn budget_mb(ram: Option<u64>) -> usize {
++    match ram {
++        Some(48..) => 768,
++        Some(24..) => 512,
++        Some(15..) => 192,
++        _ => 0,
++    }
++}
++
++fn budget() -> usize {
++    static BYTES: OnceLock<usize> = OnceLock::new();
++    *BYTES.get_or_init(|| {
++        let mb = std::env::var("LARP_INFLATE_CACHE_MB")
++            .ok()
++            .and_then(|s| s.parse::<usize>().ok())
++            .unwrap_or_else(|| budget_mb(super::total_ram_gib()))
++            .min(2048);
++        tracing::info!(mb, "dstorage: decoded zlib working set");
++        mb * MIB / SHARDS
++    })
++}
++
++fn shard(key: &Key) -> &'static Mutex<Shard> {
++    static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
++    let shards = CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default()));
++    let seed = match key.source {
++        Source::File {
++            generation, offset, ..
++        } => offset ^ generation.wrapping_mul(0x9e3779b97f4a7c15),
++        Source::Memory(bytes) => u64::from_le_bytes(bytes[..8].try_into().unwrap()),
++    };
++    &shards[(seed.wrapping_mul(0x9e3779b97f4a7c15) >> 60) as usize]
++}
++
++fn count(hit: bool, size: usize, memory: bool) {
++    static REPORT: OnceLock<bool> = OnceLock::new();
++    if !*REPORT.get_or_init(|| std::env::var("LARP_INFLATE_STATS").as_deref() == Ok("1")) {
++        return;
++    }
++    static REQUESTS: AtomicU64 = AtomicU64::new(0);
++    static MEMORY: AtomicU64 = AtomicU64::new(0);
++    static HITS: AtomicU64 = AtomicU64::new(0);
++    static BYTES: AtomicU64 = AtomicU64::new(0);
++    if hit {
++        HITS.fetch_add(1, Relaxed);
++        BYTES.fetch_add(size as u64, Relaxed);
++    }
++    if memory {
++        MEMORY.fetch_add(1, Relaxed);
++    }
++    let requests = REQUESTS.fetch_add(1, Relaxed) + 1;
++    if requests % 1024 == 0 {
++        tracing::info!(
++            requests,
++            memory = MEMORY.load(Relaxed),
++            hits = HITS.load(Relaxed),
++            reused_mb = BYTES.load(Relaxed) >> 20,
++            "dstorage: zlib reuse"
++        );
++    }
++}
++
++/// File reads are stable for the life of the open, read-only, FILE_SHARE_READ
++/// handle. A new open always receives a fresh generation, even at the same
++/// path and object address. Memory sources can be overwritten between reads.
++pub(super) fn serve(request: &Request) -> Option<Result<Arc<Vec<u8>>, HRESULT>> {
++    serve_with_limit(request, budget())
++}
++
++fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Arc<Vec<u8>>, HRESULT>> {
++    if request.options != ZLIB && request.options != (ZLIB | MEMORY_SOURCE) {
++        return None;
++    }
++    let size = request.destination_size;
++    if !(4096..=4 * 1024 * 1024).contains(&size)
++        || size as usize > limit
++        || request.source_size == 0
++        || request.source.is_null()
++    {
++        return None;
++    }
++    let memory = request.options & MEMORY_SOURCE != 0;
++    let source = if memory {
++        // SAFETY: request validation and lifetime are the same as read_source.
++        let bytes = unsafe {
++            std::slice::from_raw_parts(request.source.cast::<u8>(), request.source_size as usize)
++        };
++        Source::Memory(*blake3::hash(bytes).as_bytes())
++    } else {
++        // SAFETY: file reference is held by this worker until completion.
++        let file = unsafe { &*request.source.cast::<super::Instance<super::File>>() };
++        Source::File {
++            generation: file.state.generation,
++            offset: request.offset,
++            bytes: request.source_size,
++        }
++    };
++    let key = Key { source, size };
++    let bucket = shard(&key);
++    let hit = bucket.lock().unwrap_or_else(|e| e.into_inner()).get(&key);
++    count(hit.is_some(), size as usize, memory);
++    if let Some(data) = hit {
++        return Some(Ok(data));
++    }
++    // No lock held during I/O, decoding or copying to the title. Cache only
++    // successful results, and never remember uninitialised destination tails.
++    Some((|| {
++        let compressed = super::unpacked_source(request, 0)?;
++        let mut data = vec![0; size as usize];
++        let n = super::inflate(&compressed, &mut data)
++            .map_err(|hr| super::fail(request, hr, "zlib"))?;
++        data.truncate(n);
++
++        let decoded = Arc::new(data);
++        bucket
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .insert(key, decoded.clone(), limit);
++        Ok(decoded)
++    })())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn key(i: u64) -> Key {
++        Key {
++            source: Source::File {
++                generation: i,
++                offset: 0,
++                bytes: 4,
++            },
++            size: 8,
++        }
++    }
++    #[test]
++    fn clock_keeps_hot_entries_and_active_copies_survive_eviction() {
++        let mut cache = Shard::default();
++        for i in 0..2 {
++            cache.insert(key(i), Arc::new(vec![i as u8; 8]), 16);
++        }
++        let hold = cache.get(&key(0)).unwrap();
++        cache.insert(key(2), Arc::new(vec![2; 8]), 16);
++        assert!(cache.get(&key(1)).is_none());
++        assert!(cache.get(&key(0)).is_some());
++        for i in 3..9 {
++            cache.insert(key(i), Arc::new(vec![i as u8; 8]), 16);
++        }
++        assert_eq!(hold.as_slice(), &[0; 8]);
++        assert_eq!(cache.used, 16);
++    }
++    #[test]
++    fn concurrent_misses_cannot_double_charge_or_override_a_value() {
++        let mut cache = Shard::default();
++        for _ in 0..4 {
++            cache.insert(key(1), Arc::new(vec![3; 8]), 8);
++        }
++        assert_eq!((cache.used, cache.order.len()), (8, 1));
++        assert!(cache.get(&key(2)).is_none());
++        assert!(cache.get(&Key { size: 7, ..key(1) }).is_none());
++        cache.insert(key(3), Arc::new(vec![0; 9]), 8);
++        assert!(cache.get(&key(1)).is_some());
++        assert_eq!(budget_mb(Some(8)), 0);
++    }
++
++    #[test]
++    fn repeated_decode_matches_bytes_and_never_reuses_a_mutated_memory_source() {
++        // Two equal-size compressed streams at the same address, shorter than
++        // the destination. A cache hit must not change either written length.
++        let mut src: [u8; 28] = [
++            120, 156, 237, 193, 1, 13, 0, 0, 0, 194, 160, 108, 239, 95, 202, 30, 14, 40, 0, 0, 0,
++            160, 115, 3, 255, 173, 16, 61,
++        ];
++        let mut req = Request {
++            options: ZLIB | MEMORY_SOURCE,
++            source: src.as_ptr().cast(),
++            offset: 0,
++            source_size: src.len() as u32,
++            destination_size: 8192,
++            intermediate_size: 0,
++            destination: std::ptr::null_mut(),
++            _page_offset: 0,
++            tag: 0,
++            name: std::ptr::null(),
++        };
++        assert!(serve_with_limit(&req, 0).is_none());
++        let first = serve_with_limit(&req, MIB).unwrap().unwrap();
++        let again = serve_with_limit(&req, MIB).unwrap().unwrap();
++        assert!(Arc::ptr_eq(&first, &again));
++        assert_eq!(first.as_slice(), &[0x41; 4096]);
++        src.copy_from_slice(&[
++            120, 156, 237, 193, 1, 13, 0, 0, 0, 194, 160, 110, 239, 31, 202, 30, 14, 40, 0, 0, 0,
++            160, 115, 3, 15, 60, 32, 61,
++        ]);
++        req.source = src.as_ptr().cast();
++        let changed = serve_with_limit(&req, MIB).unwrap().unwrap();
++        assert_eq!(changed.as_slice(), &[0x42; 4096]);
++        req.options |= super::super::BCPACK;
++        assert!(serve_with_limit(&req, MIB).is_none());
++    }
++
++    #[test]
++    fn source_ranges_and_output_limits_distinguish_entries() {
++        let original = key(1);
++        let mut other = original;
++        if let Source::File { ref mut offset, .. } = other.source {
++            *offset = 65536;
++        }
++        assert_ne!(original, other);
++        if let Source::File {
++            ref mut offset,
++            ref mut bytes,
++            ..
++        } = other.source
++        {
++            *offset = 0;
++            *bytes += 1;
++        }
++        assert_ne!(original, other);
++        assert_ne!(original, key(2));
++    }
++}
+diff --git a/crates/larp-hle/src/modules/dstorage.rs b/crates/larp-hle/src/modules/dstorage.rs
+--- a/crates/larp-hle/src/modules/dstorage.rs
++++ b/crates/larp-hle/src/modules/dstorage.rs
+@@ -18,7 +18,7 @@
+ //!
+ //! A BCPack request from a file is served from the decoded-result store
+ //! when it holds the same request's bytes, and its decoded bytes are kept
+-//! there when not ([`store`]); every other request is decoded.
++//! there when not ([`store`]). Plain zlib reads may reuse decoded bytes in RAM.
+ //! Diagnostics builds count the requests and their time ([`stats`]).
+ #![allow(non_snake_case)]
+ #![allow(clippy::not_unsafe_ptr_arg_deref)]
+@@ -34,6 +34,7 @@
+ use larp_formats::bcpack::{self, Tables};
+ use larp_gpu::mips::Destination;
+ 
++mod inflate_cache;
+ mod stats;
+ mod store;
+ 
+@@ -270,6 +271,7 @@
+ // Files.
+ 
+ struct File {
++    generation: u64,
+     file: std::fs::File,
+     /// Per-worker reopened handles so concurrent `seek_read` calls don't
+     /// serialize on Windows' kernel `FILE_OBJECT` lock (#3951, ~4x faster).
+@@ -282,7 +284,9 @@
+ 
+ impl File {
+     fn new(file: std::fs::File, id: Option<store::FileId>) -> Self {
++        static NEXT_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+         Self {
++            generation: NEXT_OPEN.fetch_add(1, Ordering::Relaxed),
+             file,
+             readers: Mutex::new(Vec::new()),
+             no_readers: AtomicBool::new(false),
+@@ -474,17 +478,9 @@
+ 
+ /// Physical-RAM worker tiers matching `larp_gpu::pipeline::make::memory_cap`.
+ ///
+-/// Unset `LARP_DSTORAGE_WORKERS` shares system RAM with concurrent host
+-/// D3D12 pipeline compilation (~400–600 MiB working set per compile worker,
+-/// capped by the same tiers) and DirectStorage staging (`STAGING` = 32 MiB
+-/// default, plus per-worker decode allocations and thread stacks). Bounding
+-/// default decompression workers to `memory_cap(ram_gib)` (4 at <=16 GiB,
+-/// 6 at <=24 GiB, 12 at <=32 GiB, 16 at <=64 GiB, 24 above, 8 if unknown;
+-/// `GlobalMemoryStatusEx` rounds `ullTotalPhys >> 30` down, so 16/24/32/64 GiB
+-/// hosts typically report 15/23/31/63 GiB) prevents thread/allocator pressure
+-/// on high-core-count, 16–32 GiB PCs while workers run at
+-/// `THREAD_PRIORITY_BELOW_NORMAL`. Explicit `LARP_DSTORAGE_WORKERS` /
+-/// `DARNER_DSTORAGE_WORKERS` stays uncapped by RAM (`clamp(1, 64)`).
++/// RAM shared with pipeline compilation, staging and per-worker decode
++/// buffers limits the default worker pool. Explicit worker overrides
++/// still take precedence. Workers run at normal priority for streaming.
+ fn memory_cap(ram_gib: Option<u64>) -> usize {
+     match ram_gib {
+         Some(gb) if gb <= 16 => 4,
+@@ -498,6 +494,21 @@
+ 
+ fn dstorage_workers_for(ram_gib: Option<u64>, parallelism: usize) -> usize {
+     parallelism.max(1).min(memory_cap(ram_gib))
++}
++
++// On smaller CPUs a burst of ordinary reads can occupy every logical
++// processor alongside title recording and list translation. Keep normal
++// priority for audio and streaming progress, and leave dedicated E-core
++// placement and explicit worker overrides alone. Two workers on a 6C/12T
++// host kept the camera transition smooth even on the initial cache miss.
++fn streaming_workers(base: usize, parallelism: usize, ecores: usize) -> usize {
++    if ecores >= 4 {
++        base.min(ecores)
++    } else if parallelism <= 12 {
++        base.min(2)
++    } else {
++        base
++    }
+ }
+ 
+ /// The scheduler, with its workers started on first use; `None` if not
+@@ -535,7 +546,7 @@
+             .map_or_else(
+                 || {
+                     let base = dstorage_workers_for(total_ram_gib(), parallelism);
+-                    if ecores >= 4 { base.min(ecores) } else { base }
++                    streaming_workers(base, parallelism, ecores)
+                 },
+                 |n| n.clamp(1, 64),
+             );
+@@ -1215,6 +1226,16 @@
+         .map(|()| Served::Plain)
+         .map_err(|hr| fail(hr, "copying"));
+     }
++    if let Some(result) = inflate_cache::serve(request) {
++        let data = result?;
++        stats::timed(Phase::Write, || {
++            into_destination(request, into, size, |out| {
++                out[..data.len()].copy_from_slice(&data);
++                Ok(data.len())
++            })
++        })?;
++        return Ok(Served::Decoded);
++    }
+     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
+     // The store: a BCPack request from a file it holds is written from
+     // there, through the same destination path as a decode.
+@@ -1592,6 +1613,12 @@
+ 
+     #[test]
+     fn dstorage_workers_are_capped_by_installed_memory() {
++        assert_eq!(streaming_workers(12, 12, 0), 2);
++        assert_eq!(streaming_workers(4, 8, 0), 2);
++        assert_eq!(streaming_workers(1, 1, 0), 1);
++        assert_eq!(streaming_workers(2, 2, 0), 2);
++        assert_eq!(streaming_workers(12, 12, 6), 6);
++        assert_eq!(streaming_workers(12, 16, 0), 12);
+         assert_eq!(dstorage_workers_for(Some(15), 16), 4);
+         assert_eq!(dstorage_workers_for(Some(16), 16), 4);
+         assert_eq!(dstorage_workers_for(Some(17), 16), 6);
