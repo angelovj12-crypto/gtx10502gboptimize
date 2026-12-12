@@ -1,0 +1,191 @@
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 9ef4194..6a9ab95 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -1921,6 +1921,16 @@ fn create() -> windows::core::Result<Host> {
+                 tracing::info!("Wave64-only adapter: partition physical waves into logical 32-lane waves for console Wave32 shaders");
+             }
+         }
++        let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
++            .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
++            .ok();
++        // NVIDIA's graphics stages read user data at rows the driver cannot know
++        // (`larp_shader::emit::USER_ZERO`), whichever way the device was chosen.
++        let adapter_desc = adapter.as_ref().and_then(|a| a.GetDesc1().ok());
++        let vendor_id = adapter_desc.as_ref().map(|d| d.VendorId);
++        if vendor_id == Some(0x1002) && mesh_shaders_supported(&device) == Some(false) {
++            crate::queues::prefer_direct_compute();
++        }
+         let messages = debug
+             .then(|| device.cast::<ID3D12InfoQueue>().ok())
+             .flatten();
+@@ -1943,13 +1953,6 @@ fn create() -> windows::core::Result<Host> {
+         let event = CreateEventW(None, false, false, None)?;
+         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+         let dsv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+-        let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
+-            .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
+-            .ok();
+-        // NVIDIA's graphics stages read user data at rows the driver cannot know
+-        // (`larp_shader::emit::USER_ZERO`), whichever way the device was chosen.
+-        let adapter_desc = adapter.as_ref().and_then(|a| a.GetDesc1().ok());
+-        let vendor_id = adapter_desc.as_ref().map(|d| d.VendorId);
+         let nvidia = vendor_id == Some(0x10de);
+         larp_shader::emit::set_host_nvidia(nvidia);
+         if larp_shader::emit::host_float_bits() != 0 {
+@@ -1960,6 +1963,7 @@ fn create() -> windows::core::Result<Host> {
+         }
+         let is_amd = vendor_id == Some(0x1002);
+         larp_shader::emit::set_host_amd(is_amd);
++        larp_shader::emit::set_amd_no_mesh(is_amd && mesh_shaders_supported(&device) == Some(false));
+         let emulate_barycentrics = barycentrics_supported(&device) == Some(false)
+             && mesh_shaders_supported(&device) == Some(false)
+             && std::env::var("LARP_EMULATE_BARYCENTRICS").ok().as_deref() == Some("1");
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+index d3899bf..093f1ca 100644
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -1847,7 +1847,13 @@ fn start(p: &Arc<Pending>, priority: u8) {
+ 
+ fn in_world_caps(logical: usize, asked: Option<usize>) -> (usize, usize) {
+     let background = asked.unwrap_or((logical / 6).clamp(1, 3)).clamp(1, 32);
+-    let requested = (logical / 3).clamp(2, 3).max(background);
++    // Leave one worker available for blocking draws even on large CPUs.
++    // Explicit worker counts keep their existing limits.
++    let requested = if asked.is_none() {
++        background + 1
++    } else {
++        (logical / 3).clamp(2, 3).max(background)
++    };
+     (background, requested)
+ }
+ 
+@@ -1873,7 +1879,8 @@ fn worker_lanes(worker: usize, bulk: bool, memory_ok: bool, caps: (usize, usize)
+ fn in_world_pipeline_lanes_preserve_requested_jobs_under_pressure() {
+     assert_eq!(in_world_caps(8, None), (1, 2));
+     assert_eq!(in_world_caps(12, None), (2, 3));
+-    assert_eq!(in_world_caps(32, None), (3, 3));
++    assert_eq!(in_world_caps(32, None), (3, 4));
++    assert_eq!(worker_lanes(3, false, true, in_world_caps(20, None)), (false, true));
+     assert_eq!(in_world_caps(8, Some(4)), (4, 4));
+     assert_eq!(in_world_caps(8, Some(0)), (1, 2));
+     let caps = in_world_caps(8, None);
+diff --git a/crates/larp-gpu/src/poolheap.rs b/crates/larp-gpu/src/poolheap.rs
+index fcebb02..ff38b23 100644
+--- a/crates/larp-gpu/src/poolheap.rs
++++ b/crates/larp-gpu/src/poolheap.rs
+@@ -94,7 +94,6 @@ const PAGE: usize = 64 << 10;
+ 
+ /// A title object at an address of the pool.
+ struct Member {
+-    placement: u64,
+     /// The object (several may be made at one address; the last is the
+     /// member).
+     object: usize,
+diff --git a/crates/larp-gpu/src/queues.rs b/crates/larp-gpu/src/queues.rs
+index aa14342..7264bfd 100644
+--- a/crates/larp-gpu/src/queues.rs
++++ b/crates/larp-gpu/src/queues.rs
+@@ -86,20 +86,26 @@ pub(crate) const COMPUTE: usize = 1;
+ /// and sanitized compute barriers) so compute work can overlap graphics on GPU.
+ /// Disabled when `LARP_ONE_QUEUE=1`.
+ pub(crate) fn async_compute() -> bool {
+-    if crate::barriers::legacy::enabled() { return false; }
+-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    *ON.get_or_init(|| {
+-        // Default ON in VODKA (benchmarked +14.2% city 1% lows, faster load); opt out via `LARP_ASYNC_COMPUTE=0`/`off`.
+-        let on = !one()
+-            && match std::env::var("LARP_ASYNC_COMPUTE").ok().as_deref().map(str::trim) {
+-                Some("0" | "off" | "false" | "no" | "OFF" | "FALSE" | "NO") => false,
+-                _ => true,
+-            };
+-        if on {
+-            tracing::info!("host queues: true async compute queue enabled (LARP_ASYNC_COMPUTE=1)");
+-        }
+-        on
+-    })
++    if crate::barriers::legacy::enabled() || one() { return false; }
++    *ASYNC.get_or_init(|| select_async(true))
++}
++
++static ASYNC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++
++pub(crate) fn prefer_direct_compute() {
++    if !crate::barriers::legacy::enabled() && !one() {
++        ASYNC.get_or_init(|| select_async(false));
++    }
++}
++
++fn select_async(default: bool) -> bool {
++    let on = match std::env::var("LARP_ASYNC_COMPUTE").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
++        "0" | "off" | "false" | "no" => false,
++        "1" | "on" | "true" | "yes" => true,
++        _ => default,
++    };
++    tracing::info!(enabled = on, default, "host queues: async compute");
++    on
+ }
+ 
+ /// The D3D12 command queue type for host queue [`COMPUTE`].
+diff --git a/crates/larp-gpu/src/shader_cache.rs b/crates/larp-gpu/src/shader_cache.rs
+index 19a8122..e17f827 100644
+--- a/crates/larp-gpu/src/shader_cache.rs
++++ b/crates/larp-gpu/src/shader_cache.rs
+@@ -436,7 +436,7 @@ fn strips_of(depth_of_field: bool, vignette: bool, dark_edges: bool, heat_haze:
+ /// `darner-gpu` `shader_cache` (GPL-3.0-or-later, release v2026.12.04.01). The translator reads
+ /// none of them, so they are not in `larp_shader::SWITCHES`: only the programs they change get
+ /// keys of their own ([`postfx_key`]).
+-fn postfx_asked() -> Strips {
++pub(crate) fn postfx_asked() -> Strips {
+     *ASKED.get_or_init(|| {
+         let asked = strips_of(
+             KEEP_DEPTH_OF_FIELD.load(Ordering::Relaxed),
+diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
+index 0911420..8b603e6 100644
+--- a/crates/larp-shader/src/emit/mod.rs
++++ b/crates/larp-shader/src/emit/mod.rs
+@@ -799,8 +799,25 @@ fn no_live_quads_read() -> &'static (NoLiveQuads, Vec<String>) {
+     ASKED.get_or_init(|| read_no_live_quads(std::env::var("LARP_NO_LIVE_QUADS").ok().as_deref()))
+ }
+ 
++static AMD_NO_MESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Set before deriving either shader cache keys or shader variants.
++pub fn set_amd_no_mesh(enabled: bool) {
++    AMD_NO_MESH.store(enabled, std::sync::atomic::Ordering::Relaxed);
++}
++
++// Vodka #527: on affected drivers several unrelated programs can each hang the device.
++fn effective_quads(policy: &NoLiveQuads, native_amd_no_mesh: bool) -> &NoLiveQuads {
++    if native_amd_no_mesh && matches!(policy, NoLiveQuads::ByHost) {
++        &NoLiveQuads::All
++    } else {
++        policy
++    }
++}
++
+ fn no_live_quads() -> &'static NoLiveQuads {
+-    &no_live_quads_read().0
++    effective_quads(&no_live_quads_read().0, cfg!(windows)
++        && AMD_NO_MESH.load(std::sync::atomic::Ordering::Relaxed) && live_quads_host())
+ }
+ 
+ /// The entries of `LARP_NO_LIVE_QUADS` that were not read (no program hash, no word for every
+@@ -1878,6 +1895,17 @@ mod no_live_quads_tests {
+     const A: u64 = 0xc10e_7d95_d826_6d2a;
+     const B: u64 = 0x43fc_2af1_f709_20f1;
+ 
++    #[test]
++    fn rdna1_policy_and_cache_key_agree() {
++        let policy = super::effective_quads(&NoLiveQuads::ByHost, true);
++        assert!(policy.takes(true, A + 1));
++        assert_eq!(policy.key(true).as_deref(), Some("all"));
++        for explicit in [NoLiveQuads::None, NoLiveQuads::All, NoLiveQuads::Named(vec![A])] {
++            assert_eq!(super::effective_quads(&explicit, true), &explicit);
++        }
++        assert_eq!(super::effective_quads(&NoLiveQuads::ByHost, false), &NoLiveQuads::ByHost);
++    }
++
+     #[test]
+     fn unset_takes_known_programs_on_an_amd_host_and_none_on_another() {
+         for unset in [None, Some(""), Some("  ")] {

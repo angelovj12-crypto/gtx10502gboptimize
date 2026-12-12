@@ -1,4 +1,4 @@
-# Vodka 0.8.x source-only development integration
+# Vodka 0.8.3 development integration
 
 Base: 0.8.2 (Vodka 0.6.1 + AMD compilation fixes). Selective upstream rendering and scheduling integration from [Vodka 0.6.3](https://github.com/skuza-oss/vodka/commit/b41937665944205050d39aca516887a53b2796c9), including 0.6.2 changes.
 
@@ -8,4 +8,7 @@ Base: 0.8.2 (Vodka 0.6.1 + AMD compilation fixes). Selective upstream rendering 
 - Keep actual Legacy Barrier protections: coalescing lists can change legacy state decay boundaries; compute queues cannot accept graphics-resource states; shared heap feed cannot represent overlapping legacy resource states. Do not force upgraded features on unsupported hardware. Enhanced mode already enables these paths; log the fallback reason explicitly.
 - Select independently verified wide-heap no-ray variants without requiring a narrow variant to load first. Do not restore retired unsafe graphics replacements or bypass actual RT requirements.
 - This is a selection of upstream graphics/runtime changes, not a wholesale launcher/localization rebase.
-- Source-only status: patch application and reverse checks passed locally; actual Windows compilation, GPU/game verification, performance and publication intentionally not performed. Indoor darkness and truck flicker still warrant real hardware validation.
+- Patch 07 fixes the duplicate pool field and post-FX visibility errors. A worker remains available for blocking draws even when the default background cap reaches three.
+- For #61 and #65, AMD adapters without mesh shaders default to a direct compute queue. On native Windows they also use the pixel kill policy from [Vodka PR 527](https://github.com/skuza-oss/vodka/pull/527) for all affected programs. The effective policy enters the shader cache key. The package includes matched wide heap variants.
+- On RX 5700 XT, precompile shaders and check for `programs="all"` and `host queues: async compute enabled=false` with enhanced barriers. Verify the Vice City transition and world entry. The launcher can override environment settings.
+- Windows Release build and 13 focused tests passed. The V100 smoke test uses XeSS 2x at 1664x936 with an existing cache. Cold pipeline creation can stall. RDNA 1 stability, indoor face shading, the map overlay and long-session GTX 1070 stability still need validation.
