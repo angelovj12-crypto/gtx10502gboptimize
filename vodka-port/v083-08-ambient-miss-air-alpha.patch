@@ -1,0 +1,215 @@
+diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
+index 44a07bf..4f64799 100644
+--- a/crates/larp-gpu/src/descriptor.rs
++++ b/crates/larp-gpu/src/descriptor.rs
+@@ -204,6 +204,14 @@ fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
+     Some((heap, heap.index(handle)?))
+ }
+ 
++pub(crate) fn host_gpu_handle(
++    handle: u64,
++) -> Option<windows::Win32::Graphics::Direct3D12::D3D12_GPU_DESCRIPTOR_HANDLE> {
++    let (heap, index) = shader_slot(handle)?;
++    let host = heap.host.get()?.as_ref()?;
++    Some(host.gpu_handle(index))
++}
++
+ /// Runs `f` on `handle`'s host heap slot once materialized, or queues `index`
+ /// in `pending` for replay on first bind when `heap.host` is not yet created.
+ fn with_host_or_pending(handle: u64, f: impl FnOnce(&host::HostHeap, u32)) {
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index 9b4cad7..78fcedd 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -5280,7 +5280,7 @@ impl State {
+ 
+     fn ambient_after_dispatch(&mut self, list: &HostList, p: &HostPipeline) {
+         let Some(role) = p.stages.first().and_then(|s| s.shader.ambient_role()) else { return; };
+-        if !matches!(role, crate::ambient::Role::Resolve | crate::ambient::Role::Radiance) || !crate::ambient::on(role) {
++        if !crate::ambient::on(role) {
+             return;
+         }
+         if self.ambient(list, p, role) {
+@@ -5298,13 +5298,13 @@ impl State {
+     }
+ 
+     fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
+-        use crate::ambient::{DEPTH, LIGHT, RADIANCE, Role, Views};
++        use crate::ambient::{AIR, ALPHA, DEPTH, LIGHT, MISS_DEPTH, MISS_LIGHT, RADIANCE, Role, Views};
+         use windows::Win32::Graphics::Dxgi::Common::{
+             DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+             DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
+             DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R11G11B10_FLOAT,
+         };
+-        if !matches!(role, Role::Resolve | Role::Radiance) {
++        if role == Role::Miss && !crate::ambient::specular_on() {
+             return false;
+         }
+         let Some(t) = p.stages.first().map(|s| s.translated()) else {
+@@ -5351,21 +5351,26 @@ impl State {
+                 .get(usize::from(slot))
+                 .filter(|s| s.table == table)
+                 .map_or(Described::None, |s| s.described);
+-            let index = match described {
++            let handle = match described {
+                 Described::Transient(_) => {
+                     let built = self.built_ref(true, At::Slot(slot));
+-                    *built.words.get(slot_idx)?
++                    let index = *built.words.get(slot_idx)?;
++                    if index == host_heap.title_null() || index & 0x8000_0000 != 0 {
++                        return None;
++                    }
++                    host_heap.gpu_handle(index)
+                 }
+                 Described::Persistent(i) => {
+                     let built = self.built_ref(true, At::Persistent(i));
+-                    *built.words.get(slot_idx)?
++                    let index = *built.words.get(slot_idx)?;
++                    if index == host_heap.title_null() || index & 0x8000_0000 != 0 {
++                        return None;
++                    }
++                    host_heap.gpu_handle(index)
+                 }
+-                Described::None => return None,
++                Described::None => crate::descriptor::host_gpu_handle(title_handle)?,
+             };
+-            if index == host_heap.title_null() || index & 0x8000_0000 != 0 {
+-                return None;
+-            }
+-            Some((desc, host_heap.gpu_handle(index)))
++            Some((desc, handle))
+         };
+         let stencil_view = |view: Option<View>| -> bool {
+             let view = view.map(|v| crate::descriptor::host::placed_texture(&v).unwrap_or(v));
+@@ -5394,37 +5399,107 @@ impl State {
+                         | DXGI_FORMAT_D24_UNORM_S8_UINT
+                 )
+         };
+-        let at = if role == Role::Resolve { LIGHT } else { RADIANCE };
++        let at = match role {
++            Role::Resolve => LIGHT,
++            Role::Radiance => RADIANCE,
++            Role::Air => AIR,
++            Role::Alpha => ALPHA,
++            Role::Miss => MISS_LIGHT,
++        };
+         let Some((of, image)) = entry(ResourceType::Uav, at) else {
++            if role == Role::Miss {
++                static SAID: std::sync::Once = std::sync::Once::new();
++                SAID.call_once(|| tracing::warn!(pipeline = %p.name, "ambient reflection miss output UAV was not found; original sky may remain"));
++            }
+             return false;
+         };
+-        let format = if role == Role::Resolve { DXGI_FORMAT_R32_UINT } else { DXGI_FORMAT_R11G11B10_FLOAT };
+-        if of.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+-            || of.Format != format || of.Width == 0 || of.Width > u64::from(u32::MAX)
+-            || of.Height == 0 || of.DepthOrArraySize != 1 || of.SampleDesc.Count != 1
++        if role == Role::Resolve && (of.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
++            || of.Format != DXGI_FORMAT_R32_UINT || of.Width == 0 || of.Width > u64::from(u32::MAX)
++            || of.Height == 0 || of.DepthOrArraySize != 1 || of.SampleDesc.Count != 1)
+         {
+             return false;
+         }
+-        let (seen, depth) = if role == Role::Resolve {
+-            let appropriate = |d: &D3D12_RESOURCE_DESC| (depth_like(d) || d.Format == DXGI_FORMAT_R32_FLOAT)
+-                && (d.Width, d.Height) == (of.Width, of.Height)
+-                && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+-                && d.SampleDesc.Count == 1 && d.DepthOrArraySize == 1;
+-            let usual = (!stencil_at(DEPTH)).then(|| entry(ResourceType::Srv, DEPTH)).flatten()
+-                .filter(|(d, _)| appropriate(d));
+-            let found = usual.or_else(|| {
+-                let mut candidates = t.used.iter()
+-                    .filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table)
+-                    .filter(|u| !stencil_at((u.slot, u.table_offset_dwords)))
+-                    .filter_map(|u| entry(ResourceType::Srv, (u.slot, u.table_offset_dwords)))
+-                    .filter(|(d, _)| appropriate(d));
+-                let first = candidates.next()?;
+-                candidates.next().is_none().then_some(first)
++        if role == Role::Radiance && (of.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
++            || of.Format != DXGI_FORMAT_R11G11B10_FLOAT || of.Width == 0 || of.Width > u64::from(u32::MAX)
++            || of.Height == 0 || of.DepthOrArraySize != 1 || of.SampleDesc.Count != 1)
++        {
++            return false;
++        }
++        if role == Role::Miss && crate::ambient::fill_asked() && !crate::ambient::world_cache_asked() {
++            return crate::ambient::without_depth(list, &Views {
++                image,
++                depth: image,
++                size: [of.Width as u32, of.Height],
++                slices: 1,
++                depth_size: [of.Width as u32, of.Height],
++                history_depth: false,
+             });
+-            let Some(found) = found else { return false; };
+-            found
+-        } else {
+-            (of, image)
++        }
++        let depth = match role {
++            Role::Resolve => {
++                let appropriate = |d: &D3D12_RESOURCE_DESC| (depth_like(d) || d.Format == DXGI_FORMAT_R32_FLOAT)
++                    && (d.Width, d.Height) == (of.Width, of.Height)
++                    && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
++                    && d.SampleDesc.Count == 1 && d.DepthOrArraySize == 1;
++                let usual = (!stencil_at(DEPTH)).then(|| entry(ResourceType::Srv, DEPTH)).flatten()
++                    .filter(|(d, _)| appropriate(d));
++                usual.or_else(|| {
++                    let mut candidates = t.used.iter()
++                        .filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table)
++                        .filter(|u| !stencil_at((u.slot, u.table_offset_dwords)))
++                        .filter_map(|u| entry(ResourceType::Srv, (u.slot, u.table_offset_dwords)))
++                        .filter(|(d, _)| appropriate(d));
++                    let first = candidates.next()?;
++                    candidates.next().is_none().then_some(first)
++                })
++            }
++            Role::Miss => {
++                let appropriate = |d: &D3D12_RESOURCE_DESC| (depth_like(d) || d.Format == DXGI_FORMAT_R32_FLOAT)
++                    && (d.Width, d.Height) == (of.Width.saturating_mul(2), of.Height.saturating_mul(2))
++                    && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.SampleDesc.Count == 1
++                    && d.DepthOrArraySize == 1;
++                let usual = (!stencil_at(MISS_DEPTH)).then(|| entry(ResourceType::Srv, MISS_DEPTH)).flatten()
++                    .filter(|(d, _)| appropriate(d));
++                if crate::ambient::fill_asked() {
++                    let opaque = self.roots_ref(true).iter().filter_map(|root| match root {
++                        Root::Constants(values) => values.first().copied(),
++                        _ => None,
++                    }).collect::<Vec<_>>();
++                    if let Some((desc, handle)) = usual.filter(|_| opaque.as_slice() == [crate::ambient::MISS_OPAQUE]) {
++                        return crate::ambient::reflection_fill(list, &Views {
++                            image, depth: handle, size: [of.Width as u32, of.Height], slices: 1,
++                            depth_size: [desc.Width as u32, desc.Height], history_depth: false,
++                        }, true);
++                    }
++                    return crate::ambient::without_depth(list, &Views {
++                        image, depth: image, size: [of.Width as u32, of.Height], slices: 1,
++                        depth_size: [of.Width as u32, of.Height], history_depth: false,
++                    });
++                }
++                let found = usual.or_else(|| {
++                    t.used
++                        .iter()
++                        .filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table)
++                        .filter(|u| !stencil_at((u.slot, u.table_offset_dwords)))
++                        .filter_map(|u| entry(ResourceType::Srv, (u.slot, u.table_offset_dwords)))
++                        .find(|(d, _)| appropriate(d))
++                });
++                if found.is_none() {
++                    return crate::ambient::without_depth(list, &Views {
++                        image,
++                        depth: image,
++                        size: [of.Width as u32, of.Height],
++                        slices: 1,
++                        depth_size: [of.Width as u32, of.Height],
++                        history_depth: false,
++                    });
++                }
++                found
++            }
++            Role::Radiance | Role::Air | Role::Alpha => Some((of, image)),
++        };
++        let Some((seen, depth)) = depth else {
++            return false;
+         };
+         crate::ambient::after(list, role, &Views {
+             image,
