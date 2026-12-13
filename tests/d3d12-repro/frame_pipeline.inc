@@ -34,6 +34,12 @@ static int frame_pipeline_test(ID3D12Device* dev, ID3D12InfoQueue* info, const c
     std::string raise_def="RAISE\n#define AO_TAPS "+std::to_string(taps);
     if(fast)raise_def+="\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE";
     if(complex_scene)fixture="#define COMPLEX_SCENE\n"+fixture;
+    char visual_scene[32]{};
+    GetEnvironmentVariableA("LARP_FIXTURE_VISUAL_SCENE",visual_scene,sizeof(visual_scene));
+    if(std::strcmp(visual_scene,"outdoor-day")==0)fixture="#define VISUAL_OUTDOOR_DAY\n"+fixture;
+    else if(std::strcmp(visual_scene,"outdoor-night")==0)fixture="#define VISUAL_OUTDOOR_NIGHT\n"+fixture;
+    else if(std::strcmp(visual_scene,"indoor")==0)fixture="#define COMPLEX_SCENE\n"+fixture;
+    else if(visual_scene[0])throw std::runtime_error("unknown visual fixture scene");
     std::string gather_def="GATHER";
     if(coherent)gather_def+="\n#define COHERENT_GATHER";
     if(probes!=80)gather_def+="\n#define PERF_PROBES "+std::to_string(probes);
