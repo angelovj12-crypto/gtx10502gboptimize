@@ -2850,3 +2850,15 @@ index 56fcec4..4b9dc30 100644
 +    assert!(guard.contains("RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES"));
 +    assert!(guard.contains("RayDesc ray = { origin, t0, direction, tmax };"));
 +}
+diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
+--- a/crates/larp-gpu/src/pipeline/host.rs
++++ b/crates/larp-gpu/src/pipeline/host.rs
+@@ -1039,7 +1039,7 @@
+         D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut device).expect("WARP device");
+         device.expect("WARP device")
+     };
+-    let old = larp_shader::emit::host::Host { device: device.clone() };
++    let old = unsafe { larp_shader::emit::host::Host::with_creator(device.clone(), larp_shader::emit::host::create_pipeline) };
+     let fixture = std::path::PathBuf::from(std::env::var_os("LARP_MESH_PREPARE_FIXTURE").expect("fixture path"));
+     for reads_group_id in [false, true] {
+         let path = fixture.join(if reads_group_id { "mesh-group.dxil" } else { "mesh-basic.dxil" });
