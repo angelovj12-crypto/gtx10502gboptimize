@@ -33,7 +33,7 @@ def main():
         raise SystemExit("check out the pinned replay scaffold before running")
     if git(vodka, "merge-base", SCAFFOLD, TARGET, capture=True).stdout.strip() != SCAFFOLD:
         raise SystemExit("fetch full 0.7.0 history; shallow or incorrect history")
-    with tempfile.TemporaryDirectory(prefix="vodka070-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vodka070-", ignore_cleanup_errors=True) as temporary:
         work = Path(temporary)
         replay = work / "replay"
         base_ledger = work / "baseline.json"
@@ -41,11 +41,10 @@ def main():
         git(replay, "init", "-q")
         for name in ["v083-14-vodka070-shader-policy.patch", "v083-13-vodka070-shader-sync.patch"]:
             git(replay, "apply", "--reverse", str(REPO / "vodka-port" / name))
-        shutil.rmtree(replay / ".git")
         merge = work / "merge070"
         git(work, "clone", "--no-checkout", "--no-hardlinks", "--quiet", str(vodka), str(merge))
         git(merge, "checkout", "--detach", SCAFFOLD)
-        shutil.copytree(replay, merge, dirs_exist_ok=True)
+        shutil.copytree(replay, merge, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
         git(merge, "add", "-A")
         tree = git(merge, "write-tree", capture=True).stdout.strip()
         if tree != BASE_TREE:
@@ -78,8 +77,7 @@ def main():
         prepare(merge, REPO / "larp" / "shaders" / "replace")
         git(merge, "add", "-A")
         source_tree = git(merge, "write-tree", capture=True).stdout.strip()
-        shutil.rmtree(merge / ".git")
-        shutil.copytree(merge, out)
+        shutil.copytree(merge, out, ignore=shutil.ignore_patterns(".git"))
         ledger.parent.mkdir(parents=True, exist_ok=True)
         ledger.write_text(json.dumps(dict(vodka_commit=TARGET, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), production_ready=False), indent=2)+"\n", encoding="utf-8")
         print(f"Vodka 0.7.0 development tree: {source_tree}")

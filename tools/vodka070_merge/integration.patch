@@ -1,22 +1,30 @@
 diff --git a/apps/larp/build.rs b/apps/larp/build.rs
-index 5019c92..305e2d7 100644
+index 5019c92..b84dade 100644
 --- a/apps/larp/build.rs
 +++ b/apps/larp/build.rs
-@@ -164,6 +164,13 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
+@@ -164,9 +164,19 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
          true
      };
      if stage(&dir, built) {
-+        for label in ["heap-2097152", "no-ray", "no-ray/heap-2097152", "nvidia-od/heap-2097152"] {
++        let variants = |label: &str| {
 +            let source = out.join(label);
-+            if let Ok(entries) = std::fs::read_dir(&source) {
-+                let files: Vec<_> = entries.flatten().map(|entry| entry.path()).filter(|p| p.is_file()).collect();
-+                stage(&dir.join(label), &files);
-+            }
++            let Ok(entries) = std::fs::read_dir(&source) else { return false };
++            let files: Vec<_> = entries.flatten().map(|entry| entry.path()).filter(|p| p.is_file()).collect();
++            stage(&dir.join(label), &files)
++        };
++        variants("heap-2097152");
++        if variants("no-ray") {
++            variants("no-ray/heap-2097152");
 +        }
          let sidecar = out.join("nvidia-od").join("191ecaed66eea3b1.compute.dxil");
-         if sidecar.is_file() {
-             stage(&dir.join("nvidia-od"), &[sidecar]);
-@@ -188,7 +195,7 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
+-        if sidecar.is_file() {
+-            stage(&dir.join("nvidia-od"), &[sidecar]);
++        if sidecar.is_file() && stage(&dir.join("nvidia-od"), &[sidecar]) {
++            variants("nvidia-od/heap-2097152");
+         }
+     }
+ }
+@@ -188,7 +198,7 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
      let queue = std::sync::Mutex::new(jobs.into_iter());
      let worker = || {
          std::iter::from_fn(|| queue.lock().unwrap().next())
@@ -25,7 +33,7 @@ index 5019c92..305e2d7 100644
              .collect::<Vec<_>>()
      };
      std::thread::scope(|scope| {
-@@ -256,10 +263,9 @@ fn replacements() {
+@@ -256,10 +266,9 @@ fn replacements() {
          if !fresh(&to) {
              jobs.push((path.as_path(), to, profile, "-O3"));
          }
@@ -1506,10 +1514,24 @@ index a403a0a..ba5789d 100644
      use super::{allowed_overlap, incompatible_float_alias, incompatible_tiled_2d_pair, tile_layout, PAGE};
  
 diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
-index 4349559..6dbfe6a 100644
+index 4349559..f575abc 100644
 --- a/crates/larp-gpu/src/shader_replace.rs
 +++ b/crates/larp-gpu/src/shader_replace.rs
-@@ -1186,6 +1186,7 @@ mod tests {
+@@ -317,6 +317,13 @@ impl Replacements {
+                         od.views.clone_from(&base.views);
+                         od.interface.clone_from(&base.interface);
+                         od.heap = base.heap;
++                        let mut refused = 0;
++                        if let Some(wide) = base.wide.as_deref() {
++                            let variant = path.parent()?.join("heap-2097152").join(path.file_name()?);
++                            od.wide = load_variant(&variant, &od, false, &mut refused)
++                                .filter(|variant| variant.bytes != wide.bytes).map(Box::new);
++                        }
++                        REFUSED.fetch_add(refused, Relaxed);
+                         tracing::info!(file = %path.display(), "Blackwell 616-620: using -Od shadow replacement");
+                         Some(od)
+                     }
+@@ -1186,6 +1193,7 @@ mod tests {
                  .join(format!("missing-shadow-{}", std::process::id()))
                  .join("191ecaed66eea3b1.compute.dxil"),
              bytes: vec![byte],

@@ -1,6 +1,6 @@
 # Vodka 0.7.0 staged backport (development only)
 
-Upstream comparison: [0.6.3 to 0.7.0](https://github.com/skuza-oss/vodka/compare/b41937665944205050d39aca516887a53b2796c9...ad61e45734ef790fe2de3f16e425eb566e48fc2d). The replay scaffold stays at its existing 0.5.5 revision; changing the pin directly would invalidate the NoMesh patch series. This is not a complete 0.7.0 port.
+Upstream comparison: [0.6.3 to 0.7.0](https://github.com/skuza-oss/vodka/compare/b41937665944205050d39aca516887a53b2796c9...ad61e45734ef790fe2de3f16e425eb566e48fc2d). The replay scaffold stays at its existing 0.5.5 revision; changing the pin directly would invalidate the NoMesh patch series. The initial staged backports are superseded by the full development candidate described below.
 
 ## First batch
 
@@ -23,7 +23,7 @@ The development branch now carries a reproducible full-source migration path: `t
 
 The full candidate includes upstream queue/list scheduling, PSO prebinding and memory pressure recovery, descriptor-page allocation, HDR tiled-alias isolation, storage retries, asynchronous saves, updated input handling, shadow replacement changes, and launcher/localization improvements. The existing mesh compute emulation, legacy barriers, automatic device capability selection, no-ray policy, AMD compiler guard, Ditto/FSR/XeSS integration and low-memory compatibility paths are retained. Native shader preparation uses the emulated compute PSO for legacy mesh programs; the launcher defaults to Fast as before and exposes Balanced/Full preparation explicitly. Upstream automatic updates are disabled for this fork.
 
-Local verification: full source reconstruction with no remaining merge markers; shader library 233 passed, 7 ignored; launcher frontend builds and all 52 Node tests pass. Windows GNU target Rust type-check of the runtime and test code passed with local check-only C/SDK build-script stubs, not a linked executable. Native MSVC/DXC, SDK, C/C++ and launcher Rust verification is delegated to the new development-only workflow. No release, GPU gameplay tests, or measured performance gain is claimed.
+Local verification: full source reconstruction with no remaining merge markers; shader library 233 passed, 7 ignored; launcher frontend builds and all 52 Node tests pass. Windows GNU target Rust type-check of the runtime and test code passed with local check-only C/SDK build-script stubs, not a linked executable. The standalone Linux DXC build compiled all 234 replacement shader variants, including wide heaps and no-ray replacements. Native MSVC/DXC, SDK, C/C++ and launcher Rust verification is delegated to the new development-only workflow. No release, GPU gameplay tests, or measured performance gain is claimed.
 
 To reproduce, fetch the full upstream history including both the replay scaffold and the 0.7.0 target (not two disjoint shallow commits), check out the scaffold, and run:
 
