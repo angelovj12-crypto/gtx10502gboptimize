@@ -43,10 +43,10 @@ This repository (`cgz12345/larp-nomesh-patch`) is **100% AI-built** and designed
    (Log is saved automatically under `logs\dred-<timestamp>.log`.)
 2. Check startup lines:
    - Confirm `LARP_MESH_EMULATION` active, and on Windows AMD confirm `heap_first_lane=true` and `LARP_NO_LIVE_QUADS` active.
-3. Isolate with single-variable toggles (change only ONE variable per run!):
+3. For developers on their own controlled hardware only, isolate with single-variable toggles (change only ONE variable per run!). Do not ask ordinary players to repeat tests or compile; keep the default AMD shader workaround:
    - `LARP_ONE_QUEUE=1` (rules out cross-queue sync)
    - `LARP_WINE_NO_SPARSE=1` (rules out sparse tile mappings)
    - `LARP_MESH_EMU_BATCH=0` (rules out 3-phase batching)
-   - `LARP_HEAP_FIRST_LANE=0` / `LARP_NO_LIVE_QUADS=0` (Windows AMD A/B)
+   - Do not relax `LARP_HEAP_FIRST_LANE` or `LARP_NO_LIVE_QUADS` on players' AMD systems. The five-hash `LARP_NO_LIVE_QUADS` test in [#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73#issuecomment-7666544782) caused a device hang on RX 5700 and was withdrawn. See the [developer investigation](https://github.com/cgz12345/larp-nomesh-patch/blob/vodka-performance-dev/docs/rdna1-lighting-followup.md).
    - `LARP_SKIP_PIPELINES=<hash>` (bisect a single crashing shader hash)
 4. When your fix works locally, export `patches/larp-nomesh-compat.patch`, verify `git apply --check`, and open a Pull Request!
