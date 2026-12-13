@@ -78,3 +78,5 @@ The supplied list contained names that resolved to the same repository. 51 label
 - Compare fixed settings, save, location, driver and camera path on V100, RX 580, Radeon VII and RX 5700 XT. Log base FPS, frame-time percentiles, local/non-local budget, wait time and texture-detail pressure during at least 20 minutes of play.
 - Series S FSR 720p and 1080p native, unsupported resolutions, UI/phone, FSR frame generation on/off; confirm actual render size and native pool capacity.
 - Vega 20: retest the original Vice City crash and DRED marker. RDNA1: bathroom mirror, traffic lights, first mission trailer. No visual or game stability claim until real GPU runs succeed.
+
+Later cross-check: [GTX1660 fork's upstream sampler fix](https://github.com/firmware33/larp-gtx1660/commit/c5afd02d) independently identifies the same stale sampler-record hazard on RX 9070 XT. The Vodka guard also handles the reverse mismatch and type-correct sampler null writes.

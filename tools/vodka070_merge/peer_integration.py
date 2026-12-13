@@ -24,7 +24,7 @@ def history(s):
         ('put_back(Vec::new(), Vec::new(), new_quads, new_drawn);','put_back(Vec::new(), Vec::new(), new_quads, new_drawn, new_dispatched);'),
         ('put_back(Vec::new(), Vec::new(), Vec::new(), new_drawn);','put_back(Vec::new(), Vec::new(), Vec::new(), new_drawn, new_dispatched);'),
         ('    Some(Ok((count, disk.keys.len())))','    if !new_dispatched.is_empty() {\n        match append_keys(&dir.join(DISPATCHED_FILE), &new_dispatched) {\n            Ok(()) => disk.dispatched.extend(new_dispatched),\n            Err(e) => {\n                put_back(Vec::new(), Vec::new(), Vec::new(), Vec::new(), new_dispatched);\n                return Some(Err(e));\n            }\n        }\n    }\n    Some(Ok((count, disk.keys.len())))'),
-        ('type Shaders = Vec<(&\'static str, String)>;', 'pub(crate) fn dispatched() -> HashSet<String> {\n    let Some(dir) = super::blobs::dir() else { return HashSet::new() };\n    read_keys(&dir.join(DISPATCHED_FILE))\n}\n\ntype Shaders = Vec<(&\'static str, String)>;')
+        ('type Shaders = Vec<(&\'static str, String)>;', 'pub(crate) fn dispatched() -> HashSet<String> {\n    let Some(dir) = super::blobs::dir() else { return HashSet::new() };\n    read_keys(&dir.join(DISPATCHED_FILE)).into_iter()\n        .filter(|key| key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()))\n        .collect()\n}\n\ntype Shaders = Vec<(&\'static str, String)>;')
     ]:
         s=edit(s,a,b)
     return s
@@ -221,12 +221,37 @@ fn null_sampler(at: D3D12_CPU_DESCRIPTOR_HANDLE) {''')
             self.make_null(index);
             return None;
         }''')
+    s=edit(s,'        let stand_in = if kept.is_none() { neutral_for(view, self.cpu(index)) } else { None };','''        let stand_in = if kept.is_some() {
+            None
+        } else if self.sampler {
+            self.null_sampler(index);
+            None
+        } else {
+            neutral_for(view, self.cpu(index))
+        };''')
     s=edit(s,'    pub(crate) fn make_null_for(&self, index: u32, view: &View) {','''    pub(crate) fn make_null_for(&self, index: u32, view: &View) {
         if !peer_heap_matches(self.sampler, view) {
             peer_wrong_heap(self.sampler);
             self.make_null(index);
             return;
+        }
+        if self.sampler {
+            self.null_sampler(index);
+            self.set_shift(index, 0);
+            return;
         }''')
+    s=edit(s,'''            let stand_in = if kept.is_none() && !self.sampler {
+                neutral_for(&view, self.cpu(index))
+            } else {
+                None
+            };''','''            let stand_in = if kept.is_some() {
+                None
+            } else if self.sampler {
+                self.null_sampler(index);
+                None
+            } else {
+                neutral_for(&view, self.cpu(index))
+            };''')
     s=edit(s,'                    && let Some(view) = view_at(i, generation)\n','                    && let Some(view) = view_at(i, generation)\n                    && peer_heap_matches(self.sampler, &view)\n')
     s=edit(s,'        let view = (tag == VIEW_TAG).then(|| view_at(i, generation)).flatten();','''        let view = (tag == VIEW_TAG).then(|| view_at(i, generation)).flatten();
         if view.as_ref().is_some_and(|v| !peer_heap_matches(self.sampler, v)) {
