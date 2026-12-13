@@ -732,3 +732,163 @@ diff --git a/crates/larp-gpu/src/poolheap.rs b/crates/larp-gpu/src/poolheap.rs
  
      #[test]
      fn shoreline_float_views_cannot_share_a_partial_allocation() {
+diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
+--- a/crates/larp-hle/src/settings/menu.rs
++++ b/crates/larp-hle/src/settings/menu.rs
+@@ -1,9 +1,7 @@
+ //! The settings menu over the game: toggled with F10, driven by a pad's
+ //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
+ //! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
+-//! gives the buttons held at each of its polls). While it is open, and
+-//! until everything is let go after it closes, the title is given no pad
+-//! or keyboard input. Drawn by `larp_gpu::overlay`.
++//! gives the buttons held at each of its polls). Drawn by `larp_gpu::overlay`.
+ 
+ mod fov;
+ 
+@@ -126,8 +124,7 @@
+     held: u32,
+     /// The direction repeating and when it repeats next.
+     repeat: Option<(u32, Instant)>,
+-    /// Closed, and the title gets nothing until all is let go.
+-    swallow: bool,
++    swallow: Option<Instant>,
+     /// A line for the next panel (status / feedback note).
+     note: Option<String>,
+ }
+@@ -182,6 +179,14 @@
+     let Some(s) = guard.as_mut() else {
+         return false;
+     };
++
++    if s.menu.open && (s.menu.rebind.is_some() || s.menu.rebind_swallow)
++        && held & TOGGLE != 0 && s.menu.held & TOGGLE == 0
++    {
++        close(s);
++        s.menu.held = held;
++        return true;
++    }
+ 
+     // While listening for a rebind, capture the next keyboard key or Mouse1..Mouse5 click.
+     if s.menu.open
+@@ -264,17 +269,13 @@
+             close(s);
+         } else {
+             s.menu.open = true;
+-            s.menu.swallow = false;
++            s.menu.swallow = None;
+             show(s);
+         }
+         return true;
+     }
+     if !s.menu.open {
+-        if s.menu.swallow && anything {
+-            return true;
+-        }
+-        s.menu.swallow = false;
+-        return false;
++        return release_pending(&mut s.menu.swallow, anything, Instant::now());
+     }
+     let now = Instant::now();
+     let mut act = pressed;
+@@ -299,6 +300,14 @@
+         show(s);
+     }
+     true
++}
++
++fn release_pending(deadline: &mut Option<Instant>, anything: bool, now: Instant) -> bool {
++    if anything && deadline.is_some_and(|until| now < until) {
++        return true;
++    }
++    *deadline = None;
++    false
+ }
+ 
+ fn close(s: &mut State) {
+@@ -311,7 +320,7 @@
+     s.menu.rebind_swallow = false;
+     s.menu.repeat = None;
+     s.menu.note = None;
+-    s.menu.swallow = true;
++    s.menu.swallow = Some(Instant::now() + Duration::from_millis(350));
+     overlay::hide();
+ }
+ 
+@@ -1011,6 +1020,20 @@
+     use super::*;
+ 
+     #[test]
++    fn menu_release_cannot_lock_game_input_indefinitely() {
++        let now = Instant::now();
++        let mut deadline = Some(now + Duration::from_millis(350));
++        assert!(release_pending(&mut deadline, true, now));
++        assert!(release_pending(&mut deadline, true, now + Duration::from_millis(349)));
++        assert!(!release_pending(&mut deadline, true, now + Duration::from_millis(350)));
++        assert!(!release_pending(&mut deadline, true, now + Duration::from_secs(1)));
++        let mut early = Some(now + Duration::from_millis(350));
++        assert!(!release_pending(&mut early, false, now));
++        assert!(early.is_none());
++        assert!(!release_pending(&mut early, true, now));
++    }
++
++    #[test]
+     fn reflection_quality_waits_for_restart_in_both_directions() {
+         use crate::settings::{BLOCK_SIZE, applying, load};
+         use std::sync::atomic::Ordering;
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -792,12 +792,22 @@
+     p.made.get().and_then(Option::as_ref)
+ }
+ 
++fn note_use(p: &Pending, frame: u64) {
++    if p.last_used.load(Ordering::Relaxed) != frame {
++        p.last_used.fetch_max(frame, Ordering::Relaxed);
++    }
++}
++
+ /// The host pipeline if it is made (or is made within the frame's budget);
+ /// queues it on first use.
+ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
++    ready_at(p, crate::frame::current())
++}
++
++fn ready_at(p: &Arc<Pending>, frame: u64) -> Option<&HostPipeline> {
++    note_use(p, frame);
+     if let Some(made) = p.made.get() {
+         if p.asked.load(Ordering::Relaxed) == u64::MAX {
+-            let frame = crate::frame::current();
+             if p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                 if !p.computes() {
+                     super::created::note_drawn(&p.key);
+@@ -809,10 +819,6 @@
+             }
+         }
+         return made.as_ref();
+-    }
+-    let frame = crate::frame::current();
+-    if p.last_used.load(Ordering::Relaxed) != frame {
+-        p.last_used.fetch_max(frame, Ordering::Relaxed);
+     }
+     if p.asked.load(Ordering::Relaxed) == u64::MAX
+         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+@@ -2696,6 +2702,17 @@
+     use super::*;
+ 
+     #[test]
++    fn compiled_pipeline_recency_advances_and_does_not_regress() {
++        let p = Arc::new(Pending::new(Vec::new(), None));
++        assert!(p.made.set(None).is_ok());
++        p.asked.store(1, Ordering::Relaxed);
++        assert!(ready_at(&p, 42).is_none());
++        assert!(ready_at(&p, 100).is_none());
++        assert!(ready_at(&p, 90).is_none());
++        assert_eq!(p.last_used.load(Ordering::Relaxed), 100);
++    }
++
++    #[test]
+     fn amd_pipeline_exceptions_are_narrow_and_overridable() {
+         assert_eq!(worker_limits(32, Some(128), None, true), (8, 8));
+         assert_eq!(worker_limits(32, Some(128), None, false), (24, 24));
