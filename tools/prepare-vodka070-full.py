@@ -82,6 +82,7 @@ def main():
         subprocess.run([sys.executable, str(RULES / "peer_integration.py"), str(merge)], check=True)
         subprocess.run([sys.executable, str(RULES / "peer_wave_policy.py"), str(merge)], check=True)
         subprocess.run([sys.executable, str(RULES / "peer_native_policy.py"), str(merge)], check=True)
+        subprocess.run([sys.executable, str(RULES / "peer_upload_pool.py"), str(merge)], check=True)
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
