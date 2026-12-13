@@ -64,7 +64,10 @@ def materialize(vodka, destination, ledger, omit_manual=False):
         for path in paths:
             p = source / path
             if p.is_file():
-                put(base / path, content(p) if p.suffix in {".ps1", ".cmd"} else p.read_bytes())
+                # The reverse patches use LF even in a Windows autocrlf checkout.
+                # Normalize only the temporary text inputs, never the working tree.
+                data = p.read_bytes()
+                put(base / path, data if p.suffix == ".patch" or b"\0" in data else data.replace(b"\r\n", b"\n"))
         for patch in reversed(patches):
             git(base, "apply", "--reverse", "--whitespace=nowarn", str(patch))
         for path in paths:

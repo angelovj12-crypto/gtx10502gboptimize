@@ -1,6 +1,5 @@
 from pathlib import Path
 import re
-import shutil
 
 NO_RAY = {
     "07c93bfb77fecebb", "002e93a6cc2aa355", "0e64f14fae060d04",
@@ -49,7 +48,9 @@ def prepare(destination, reference):
                 text = clean_trace(text)
             (out / name).write_text(wide(text) if is_wide else text, encoding="utf-8", newline="\n")
         if is_no_ray:
-            shutil.copy2(reference / "no_ray_query.hlsli", out / "no_ray_query.hlsli")
+            # Match the LF shader sources even when the reference checkout uses CRLF.
+            header = (reference / "no_ray_query.hlsli").read_bytes()
+            (out / "no_ray_query.hlsli").write_bytes(header.replace(b"\r\n", b"\n"))
         for name, text in shader.items():
             if is_no_ray and name.split(".")[0] not in NO_RAY:
                 continue
