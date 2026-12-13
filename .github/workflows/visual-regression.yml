@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/visual-regression.yml'
       - 'tools/visual-regression.py'
+      - 'tools/native-postprocess-regression.py'
+      - 'tests/d3d12-repro/postprocess_*'
+      - 'tests/d3d12-repro/render_compare.cpp'
       - 'tools/replay-visual-shader.py'
       - 'tools/test-replay-visual-shader.py'
       - 'tests/d3d12-repro/frame_scene.hlsl'
@@ -23,6 +26,7 @@ jobs:
       - run: python -m pip install numpy pillow
       - run: python tools/visual-regression.py selftest --out visual-selftest
       - run: python tools/test-replay-visual-shader.py
+      - run: python tools/native-postprocess-regression.py --selftest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -72,6 +76,13 @@ jobs:
         run: |
           python tools/visual-regression.py gpu --exe frame_pipeline.exe --baseline baseline084/crates/larp-gpu/src/ambient.rs --candidate vodka-integration/crates/larp-gpu/src/ambient.rs --out visual-gpu --adapter warp --width 256 --height 144
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run native final postprocess and exposure shader
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\dxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $dxc) { throw 'DXC unavailable' }
+          python tools/native-postprocess-regression.py --exe frame_pipeline.exe --dxc $dxc.FullName --vs tests/d3d12-repro/postprocess_vs.hlsl --baseline baseline084/shaders/replace/7c649c422f6208e4.pixel.hlsl --candidate vodka-integration/shaders/replace/7c649c422f6208e4.pixel.hlsl --ambient visual-gpu --out visual-postprocess
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -81,6 +92,9 @@ jobs:
             visual-gpu/*.csv
             visual-gpu/*.log
             visual-gpu/report.json
+            visual-postprocess/*.png
+            visual-postprocess/*.log
+            visual-postprocess/report.json
             full070.json
             baseline084.json
           if-no-files-found: warn
