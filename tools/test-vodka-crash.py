@@ -38,8 +38,13 @@ def extract(file, name, kind="fn"):
 
 
 parts = ["#![allow(dead_code)]", "use std::sync::Mutex;"]
-parts.extend(extract("pipeline/make.rs", name) for name in ["in_world_caps", "worker_lanes", "in_world_pipeline_lanes_preserve_requested_jobs_under_pressure"])
+if "fn worker_lanes(" in source("pipeline/make.rs"):
+    parts.extend(extract("pipeline/make.rs", name) for name in ["in_world_caps", "worker_lanes", "in_world_pipeline_lanes_preserve_requested_jobs_under_pressure"])
+else:
+    parts.extend(["use std::sync::Condvar;", *(extract("pipeline/make.rs", n, "const") for n in ["QUEUED", "REQUESTED"]), extract("pipeline/make.rs", "Work", "enum"), extract("pipeline/make.rs", "Work", "impl"), extract("pipeline/make.rs", "in_world_caps"), extract("pipeline/make.rs", "wake_targets_match_worker_eligibility"), "#[test] fn in_world_caps_keep_a_requested_lane() { assert_eq!(in_world_caps(24, None), (3,4)); assert_eq!(in_world_caps(8, None), (1,2)); assert_eq!(in_world_caps(24, Some(6)), (6,6)); }"])
 parts.extend([extract("pager.rs", "auto_category_target"), extract("pager.rs", "auto_category_target_only_lowers_small_cards_without_an_asked_budget")])
+if "const NVIDIA_WINE_MOST" in source("pager.rs"):
+    parts.extend([extract("pager.rs", "NVIDIA_WINE_MOST", "const"), extract("pager.rs", "auto_category_target_on_nvidia_under_wine_is_a_third_at_most_3000_mb")])
 barrier_names = ("ACCESS_COPY_SOURCE", "ACCESS_COPY_DEST", "ACCESS_SHADER_RESOURCE", "LAYOUT_COMMON", "LAYOUT_COPY_SOURCE", "LAYOUT_COPY_DEST", "LAYOUT_UNORDERED_ACCESS", "ALL_SUBRESOURCES", "WHOLE")
 parts.extend(["mod barriers {", *(extract("barriers.rs", name, "const") for name in barrier_names), *(extract("barriers.rs", name) for name in ["holds", "subresource_in_range", "resolve_subresource_layout"]), "}"])
 parts.extend([extract("resource.rs", "Layouts", "struct"), extract("resource.rs", "Layouts", "impl"), extract("resource.rs", "layout_tests", "mod")])

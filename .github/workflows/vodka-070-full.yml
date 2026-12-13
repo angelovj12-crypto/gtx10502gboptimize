@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/prepare-vodka070-full.py'
       - 'tools/prepare_vodka_shaders.py'
+      - 'tools/test-vodka-crash.py'
+      - 'tools/test-dsp-portable.py'
       - 'tools/vodka070_merge/**'
       - '.github/workflows/vodka-070-full.yml'
   workflow_dispatch:
@@ -43,6 +45,8 @@ jobs:
         run: cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests
       - name: GPU regression tests
         working-directory: vodka-integration
+        env:
+          LARP_D3D12_DEBUG: 1
         run: |
           cargo test --locked -p larp-gpu --lib texheap::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -55,6 +59,16 @@ jobs:
           cargo test --locked -p larp-gpu --lib mip_bias::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib shadow_slab_defaults_follow_adapter_capacity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib auto_category_target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib wake_targets_match_worker_eligibility
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib ambient::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib sparse_tile_mappings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib v100_mesh_emu_full_e2e_test -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   launcher:
     runs-on: windows-2025

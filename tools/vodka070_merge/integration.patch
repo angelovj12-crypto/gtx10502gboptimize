@@ -728,6 +728,35 @@ index f640a46..b34fdad 100644
  
      /// The host adapter's dedicated video memory in bytes (its physical
      /// size), or 0 where it cannot be asked. Unlike [`Self::video_memory`]'s
+diff --git a/crates/larp-gpu/src/pager.rs b/crates/larp-gpu/src/pager.rs
+index 76df3aa..3f175d1 100644
+--- a/crates/larp-gpu/src/pager.rs
++++ b/crates/larp-gpu/src/pager.rs
+@@ -309,6 +309,12 @@ fn auto_category_target(asked: u64, process_budget: u64, physical: u64, nvidia_w
+     if physical == 0 {
+         return 0;
+     }
++    if nvidia_wine {
++        return ((process_budget.min(physical) / 3) & !0xFFFF).min(NVIDIA_WINE_MOST);
++    }
++    if physical >= (10 << 30) {
++        return 0;
++    }
+     let available = if process_budget == 0 { physical } else { process_budget.min(physical) };
+     let base = available / 3;
+     let budget = if ((5500 << 20)..(8 << 30)).contains(&physical) && process_budget >= (4 << 30) {
+@@ -2313,6 +2319,11 @@ mod tests {
+         assert_eq!(auto_category_target(2000 * MIB, 16 << 30, 16 << 30, false), 2000 * MIB);
+         assert_eq!(auto_category_target(0, 8 << 30, 8 << 30, false), ((8 << 30) / 3) & !0xFFFF);
+         assert_eq!(auto_category_target(0, 6 << 30, 8 << 30, false), 2 << 30);
++        assert_eq!(auto_category_target(0, 5335 * MIB, 6103 * MIB, false), 2400 * MIB);
++        assert_eq!(auto_category_target(0, 4500 * MIB, 5980 * MIB, false), 2400 * MIB);
++        assert_eq!(auto_category_target(0, 4500 * MIB, 5120 * MIB, false), 1500 * MIB);
++        assert_eq!(auto_category_target(0, 3 << 30, 6103 * MIB, false), 1 << 30);
++        assert_eq!(auto_category_target(1778 * MIB, 5335 * MIB, 6103 * MIB, false), 1778 * MIB);
+         assert_eq!(auto_category_target(0, 8 << 30, 16 << 30, false), 0);
+         assert_eq!(auto_category_target(0, 4 << 30, 16 << 30, false), 0);
+         assert_eq!(auto_category_target(0, 10 << 30, 10 << 30, false), 0);
 diff --git a/crates/larp-gpu/src/pipeline.rs b/crates/larp-gpu/src/pipeline.rs
 index ad192e3..847c34e 100644
 --- a/crates/larp-gpu/src/pipeline.rs
