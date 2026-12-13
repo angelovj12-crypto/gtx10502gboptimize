@@ -38,7 +38,7 @@ These are the outstanding reports for the public v0.8.3/v0.8.4 series, not claim
 
 ### Urgent call for RDNA1 contributors
 
-If you have experience with AMD RDNA1, DXIL, pixel-shader control flow, quad derivatives/helper lanes or Direct3D 12 drivers, we especially need your help with [#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73). Our current compatibility path improves stability but may affect rendering; please investigate a correct lowering rather than disabling the workaround globally. A focused fix, regression test, shader analysis or reproducible GPU comparison is welcome even if it only addresses part of the problem.
+If you have experience with AMD RDNA1, DXIL, pixel-shader control flow, quad derivatives/helper lanes or Direct3D 12 drivers, we especially need your help with [#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73). Our current compatibility path improves stability but may affect rendering; please investigate a correct lowering rather than disabling the workaround globally. A focused fix, regression test, shader analysis or reproducible GPU comparison is welcome even if it only addresses part of the problem. See the [technical investigation and code pointers](https://github.com/cgz12345/larp-nomesh-patch/blob/vodka-performance-dev/docs/rdna1-lighting-followup.md).
 
 The ongoing full Vodka 0.7.0 migration is on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). Please target that branch for fixes to the new integration, and `vodka-patch` for fixes to the public replay path. We welcome source PRs from both experienced developers and AI-assisted first-time contributors. Players are not expected to build the project.
 
