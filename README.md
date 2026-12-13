@@ -32,17 +32,17 @@ These are the outstanding reports for the public v0.8.3/v0.8.4 series, not claim
 
 ## ❤️ Contributors wanted — PRs are welcome!
 
-**Help make older GPUs playable.** This is a community-driven, AI-assisted project, and I would love to see more people contribute code, not just report bugs. My only current gameplay test GPU is a Tesla V100, so a fix tested on your own AMD or GTX card can make a real difference.
+**Let's make older GPUs playable together!** I'm building this with AI and currently only have a Tesla V100 for testing. Anyone is welcome to send a PR, whether you write the code yourself or use AI. Every little improvement counts.
 
 [**Find an issue to work on**](https://github.com/cgz12345/larp-nomesh-patch/issues) · [**Fork this project**](https://github.com/cgz12345/larp-nomesh-patch/fork) · [**Open a pull request**](https://github.com/cgz12345/larp-nomesh-patch/compare) · [Build from source](#build-from-source)
 
-### Urgent call for RDNA1 contributors
+### Can you help with AMD lighting?
 
-If you have experience with AMD RDNA1, DXIL, pixel-shader control flow, quad derivatives/helper lanes or Direct3D 12 drivers, we especially need your help with [#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73). Our current compatibility path improves stability but may affect rendering; please investigate a correct lowering rather than disabling the workaround globally. A focused fix, regression test, shader analysis or reproducible GPU comparison is welcome even if it only addresses part of the problem. See the [technical investigation and code pointers](https://github.com/cgz12345/larp-nomesh-patch/blob/vodka-performance-dev/docs/rdna1-lighting-followup.md).
+I don't have an AMD card myself, so any help with the [RDNA1 lighting issue](https://github.com/cgz12345/larp-nomesh-patch/issues/73) would be really appreciated! Feel free to try fixing it yourself or with your AI assistant and send a PR. Even a small fix or a useful idea helps.
 
-The ongoing full Vodka 0.7.0 migration is on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). Please target that branch for fixes to the new integration, and `vodka-patch` for fixes to the public replay path. We welcome source PRs from both experienced developers and AI-assisted first-time contributors. Players are not expected to build the project.
+The next version is being developed on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). You can find the [investigation notes](https://github.com/cgz12345/larp-nomesh-patch/blob/vodka-performance-dev/docs/rdna1-lighting-followup.md) here. No coding experience? That's fine too — just playing and sharing feedback helps a lot.
 
-### Where your help matters most
+### Things we could use help with
 
 | Area | Contributions we especially need |
 | --- | --- |
@@ -59,7 +59,7 @@ The ongoing full Vodka 0.7.0 migration is on [`vodka-performance-dev`](https://g
 2. Pick an open issue, investigate it, and make a focused change. For Vodka, keep the reproducible changes in `vodka-port/` and the integration tooling rather than committing the generated source tree.
 3. Open a PR, link the issue, explain the suspected cause and what you changed. Include your GPU, driver, before/after results and what you have or have not tested.
 
-**Small PRs and draft PRs are welcome.** You do not need to solve the entire problem before sharing useful work. AI-assisted contributions are welcome too (Codex, Claude Code, Cursor, etc.); please review the changes and be transparent about unverified behavior. If you cannot code, a reliable reproduction or hardware A/B test is also valuable.
+**Small PRs are welcome!** You don't need to fix everything. Feel free to use Codex, Claude Code, Cursor or any other AI tool. Just tell us what you changed and whether you were able to test it. Thanks for helping!
 
 For a starting point, see [AGENTS.md](AGENTS.md) and the [build instructions](#build-from-source). Submit source changes only, not game binaries, assets or compiled shader caches. Contributions will be reviewed, and accepted work will be credited to its authors.
 
