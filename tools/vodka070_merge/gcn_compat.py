@@ -59,16 +59,29 @@ def update_pipeline(text):
 
 def update_mesh_pipeline(text):
     text = replace_once(text, "super::quad_mask_stage(first)?", "super::quad_mask_stage(first, fallback)?")
-    old = """            let ps_translated = stages.get(1).and_then(|&(s, _, sq)| translation(s, sq, fallback));
-            let ps_dxil = ps_translated.map(|t| t.host.dxil.as_slice());"""
-    new = """            let ms_dxil = ms_shader.dxil_bytes(false, fallback)?;
-            let ps_bytes = match stages.get(1) {
+    start = text.index("if let Some(ms_shader) = mesh")
+    end = text.index("let create_cs =", start)
+    region = text[start:end]
+    if "let ps_translated =" in region and "t.host.dxil.as_slice()" in region:
+        import re
+        pattern = r"(?m)^([ \t]*)let ps_translated = [^\n]+;\n[ \t]*let ps_dxil = ps_translated\.map\(\|t\| t\.host\.dxil\.as_slice\(\)\);"
+        region2, count = re.subn(pattern, """            let ps_bytes = match stages.get(1) {
                 Some(&(s, _, sq)) => Some(s.dxil_bytes(sq, fallback)?),
                 None => None,
             };
-            let ps_dxil = ps_bytes.as_deref();"""
-    text = replace_once(text, old, new)
-    return replace_once(text, "create_cs(&ms_translated.host.dxil)", "create_cs(&ms_dxil)")
+            let ps_dxil = ps_bytes.as_deref();""", region)
+        if count != 1:
+            raise RuntimeError("unrecognized mesh pixel shader setup: " + region[-1400:])
+        text = text[:start] + region2 + text[end:]
+    elif "dxil_bytes(" not in region or "let ps_dxil" not in region:
+        raise RuntimeError("unrecognized mesh pixel shader setup: " + region[-1400:])
+    else:
+        print("GCN: preserving existing mesh DXIL lookup")
+        print(region[-850:])
+    if "create_cs(&ms_translated.host.dxil)" in text:
+        text = replace_once(text, "let create_cs = |dxil: &[u8]|", "let gcn_ms_dxil = ms_shader.dxil_bytes(false, fallback)?;\n            let create_cs = |dxil: &[u8]|")
+        text = replace_once(text, "create_cs(&ms_translated.host.dxil)", "create_cs(&gcn_ms_dxil)")
+    return text
 
 
 def update_mesh_tests(text):
