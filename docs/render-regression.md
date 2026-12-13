@@ -72,3 +72,15 @@ python tools/replay-visual-shader.py private-indoor.rdc --event 1234 --output-ev
 Event numbers and rectangle are examples. Select the output of the same draw or a downstream composite draw. Pick the correct output slot and mip/slice, and use a display-ready SDR target: PNG readback is not an HDR radiance comparison. Replacement affects all uses of the captured shader resource in the replay, not just the selected event. The driver verifies the captured shader digest, checks bytecode replacement via reflected DXIL, exports A/B images/diffs, and restores the original with a deterministic repeat check. If the replacement cannot be verified through the replay API, the result is REVIEW, not PASS. It cannot reproduce a changed pipeline layout, a different captured frame history, or cross-frame resource lifetimes; use real hardware and multiple captures for those cases.
 
 The test `python tools/test-replay-visual-shader.py` runs four mocked control-flow cases (identical, changed, unverified, non-deterministic restore). It does not execute RenderDoc or validate a real capture. Keep all captures and locally emitted DXIL outside the repository, and submit only permitted source changes and redacted numerical results.
+
+## First measured run (2026-12-13)
+
+[Workflow 49074454663](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49074454663) completed both detector and Windows D3D12 jobs successfully. The official v0.8.4 and current full Vodka 0.7.0 integration yielded the identical extracted ambient source SHA-256 `7e6707acb9a3ca0cc80ef008507ac24845a344f8bf8e28243d7d52aa9933ba92`. On WARP at 256x144, each scene ran 32 frames per revision; every compared frame had RGB RMSE 0 and no changed-frame flag.
+
+| Scene | Compared frames | Maximum RGB RMSE | Reflection retention (both versions) | Reflection RMSE (both) |
+| --- | ---: | ---: | ---: | ---: |
+| Indoor | 32 | 0 | 0.70785 | 0.22024 |
+| Outdoor daylight | 32 | 0 | 0.70785 | 0.22024 |
+| Outdoor night | 32 | 0 | 0.70785 | 0.22024 |
+
+The measured red-contrast ratio is relative to the synthetic analytic reflection target and shares the same light geometry, so it is not a measurement of all game reflections. The fixture still loses about 29% of target contrast in aggregate in both versions; the identical ambient source explains why a migration alone does not change this result. No new regression was observed in this isolated pass, but neither the no-Mesh render pipeline nor the five pixel shaders or phone was exercised by this GPU fixture. Game-level conclusions remain open.
