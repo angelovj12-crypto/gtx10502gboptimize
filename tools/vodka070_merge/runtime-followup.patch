@@ -355,6 +355,17 @@ diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
          };
          crate::ambient::after(list, role, &Views {
              image,
+@@ -6665,8 +6662,8 @@
+         if stage.heap_structures && !crate::rt::heap_structures(list, &stage.shader.hash) {
+             return None;
+         }
+-        if plan.memory && !plan.structures {
+-            crate::rt::walks_unbuilt(&stage.shader.hash);
++        if plan.memory && !plan.structures && !crate::rt::walks_unbuilt(&stage.shader.hash) {
++            return None;
+         }
+         STORES.set(false);
+         let mut made = std::mem::take(&mut self.scratch.made);
 diff --git a/crates/larp-hle/src/modules/xgamesave.rs b/crates/larp-hle/src/modules/xgamesave.rs
 --- a/crates/larp-hle/src/modules/xgamesave.rs
 +++ b/crates/larp-hle/src/modules/xgamesave.rs
@@ -1100,3 +1111,73 @@ diff --git a/apps/larp/src/subrender.rs b/apps/larp/src/subrender.rs
          }
      }
  }
+diff --git a/crates/larp-shader/src/emit/sites.rs b/crates/larp-shader/src/emit/sites.rs
+--- a/crates/larp-shader/src/emit/sites.rs
++++ b/crates/larp-shader/src/emit/sites.rs
+@@ -73,6 +73,10 @@
+     HOST_NO_RT.store(no_rt, std::sync::atomic::Ordering::Relaxed);
+ }
+ 
++pub fn host_no_rt() -> bool {
++    HOST_NO_RT.load(std::sync::atomic::Ordering::Relaxed)
++}
++
+ /// Whether the sites with a candidate body count their lanes, candidates, commits and hits
+ /// and keep samples of the hits ([`SLOT_RT_COUNTS`]; diagnostics builds).
+ pub fn counted() -> bool {
+@@ -102,7 +106,7 @@
+ /// One of [`crate::SWITCHES`].
+ pub fn missed() -> bool {
+     let env = std::env::var("LARP_RT_MISS").ok();
+-    missed_for(HOST_NO_RT.load(std::sync::atomic::Ordering::Relaxed), env.as_deref())
++    missed_for(host_no_rt(), env.as_deref())
+ }
+ 
+ /// D3D12 ray flags.
+diff --git a/crates/larp-gpu/src/rt.rs b/crates/larp-gpu/src/rt.rs
+--- a/crates/larp-gpu/src/rt.rs
++++ b/crates/larp-gpu/src/rt.rs
+@@ -1454,30 +1454,35 @@
+ 
+ /// Radeon can hang while tracing a top level that is still waiting
+ /// for its first build (vodka-rdna 48c2cb4, SousaTrashBin 747eec1).
++/// Cards without inline ray queries also cannot safely walk console structures.
+ /// Other adapters retain the existing empty-TLAS fallback by default.
+ fn drop_unbuilt() -> bool {
+     static ON: OnceLock<bool> = OnceLock::new();
+     *ON.get_or_init(|| drop_unbuilt_for(
+         larp_shader::emit::host_is_amd(),
++        larp_shader::emit::sites::host_no_rt(),
+         std::env::var("LARP_DROP_UNBUILT_RT").ok().as_deref(),
+     ))
+ }
+ 
+-fn drop_unbuilt_for(amd: bool, asked: Option<&str>) -> bool {
++fn drop_unbuilt_for(amd: bool, no_rt: bool, asked: Option<&str>) -> bool {
+     match asked.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+         Some("1" | "on" | "true") => true,
+         Some("0" | "off" | "false") => false,
+-        _ => amd,
++        _ => amd || no_rt,
+     }
+ }
+ 
+ #[test]
+-fn unbuilt_rt_guard_defaults_to_radeon_only() {
+-    assert!(drop_unbuilt_for(true, None));
+-    assert!(!drop_unbuilt_for(false, None));
+-    assert!(!drop_unbuilt_for(true, Some(" OFF ")));
+-    assert!(drop_unbuilt_for(false, Some("1")));
+-    assert!(!drop_unbuilt_for(false, Some("invalid")));
++fn unbuilt_rt_guard_defaults_to_radeon_and_no_inline_rt() {
++    assert!(drop_unbuilt_for(true, false, None));
++    assert!(drop_unbuilt_for(false, true, None));
++    assert!(drop_unbuilt_for(true, true, None));
++    assert!(!drop_unbuilt_for(false, false, None));
++    assert!(!drop_unbuilt_for(true, true, Some(" OFF ")));
++    assert!(drop_unbuilt_for(false, false, Some("1")));
++    assert!(drop_unbuilt_for(false, true, Some("invalid")));
++    assert!(!drop_unbuilt_for(false, false, Some("invalid")));
+ }
+ 
+ /// A dispatch of the program `hash` dropped by [`drop_unbuilt`]'s rule: said once per program.
