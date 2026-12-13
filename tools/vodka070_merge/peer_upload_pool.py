@@ -28,7 +28,7 @@ EDITS = [
   ],
   [
     "        ALIVE[6].fetch_sub(self.uploads.len() as u64, Ordering::Relaxed);\n        ALIVE[7].fetch_sub(self.upload_bytes, Ordering::Relaxed);",
-    "        ALIVE[6].fetch_sub((self.uploads.len() + self.peer_uploads.len()) as u64, Ordering::Relaxed);\n        ALIVE[7].fetch_sub(self.upload_bytes, Ordering::Relaxed);\n        give_peer_uploads(&mut self.peer_uploads);"
+    "        ALIVE[6].fetch_sub((self.uploads.len() + self.peer_uploads.len()) as u64, Ordering::Relaxed);\n        ALIVE[7].fetch_sub(self.upload_bytes, Ordering::Relaxed);"
   ],
   [
     "    pub(crate) fn upload(&self, host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {\n        let (buffer, data) = host.upload_buffer(Pool::Upload, size)?;",

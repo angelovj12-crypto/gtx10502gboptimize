@@ -14,6 +14,7 @@ from prepare_vodka_shaders import prepare
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 TARGET = "ad61e45734ef790fe2de3f16e425eb566e48fc2d"
+UPSTREAM_HEAD = "18918459d5c196a6a7704b281de2ac7b06334567"
 SCAFFOLD = "8c65543e1b02bdb7c3c84e28a6f285f5685c7121"
 BASE_TREE = "71c8984e9eb91b4a2623b7efcdac05ad23925c31"
 RULES = HERE / "vodka070_merge"
@@ -34,6 +35,12 @@ def main():
         raise SystemExit("check out the pinned replay scaffold before running")
     if git(vodka, "merge-base", SCAFFOLD, TARGET, capture=True).stdout.strip() != SCAFFOLD:
         raise SystemExit("fetch full 0.7.0 history; shallow or incorrect history")
+    if git(vodka, "merge-base", TARGET, UPSTREAM_HEAD, capture=True).stdout.strip() != TARGET:
+        raise SystemExit("fetch pinned post-release Vodka history")
+    delta = set(git(vodka, "diff", "--name-only", TARGET, UPSTREAM_HEAD, capture=True).stdout.splitlines())
+    if delta != {"crates/larp-gpu/src/ownedslab.rs", "crates/larp-gpu/src/pipeline/make.rs",
+                 "crates/larp-shader/src/emit/bitcode/opt.rs", "crates/larp-shader/src/emit/by_hash.rs"}:
+        raise RuntimeError(f"unexpected upstream delta: {sorted(delta)}")
     with tempfile.TemporaryDirectory(prefix="vodka070-", ignore_cleanup_errors=True) as temporary:
         work = Path(temporary)
         replay = work / "replay"
@@ -83,6 +90,9 @@ def main():
         subprocess.run([sys.executable, str(RULES / "peer_wave_policy.py"), str(merge)], check=True)
         subprocess.run([sys.executable, str(RULES / "peer_native_policy.py"), str(merge)], check=True)
         subprocess.run([sys.executable, str(RULES / "peer_upload_pool.py"), str(merge)], check=True)
+        git(merge, "apply", "--check", str(RULES / "upstream-head.patch"))
+        git(merge, "apply", str(RULES / "upstream-head.patch"))
+        subprocess.run([sys.executable, str(RULES / "review_followup.py"), str(merge)], check=True)
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
@@ -102,8 +112,8 @@ def main():
         source_tree = git(merge, "write-tree", capture=True).stdout.strip()
         shutil.copytree(merge, out, ignore=shutil.ignore_patterns(".git"))
         ledger.parent.mkdir(parents=True, exist_ok=True)
-        ledger.write_text(json.dumps(dict(vodka_commit=TARGET, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), production_ready=False), indent=2)+"\n", encoding="utf-8")
-        print(f"Vodka 0.7.0 development tree: {source_tree}")
+        ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM_HEAD, vodka_release_commit=TARGET, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), production_ready=False), indent=2)+"\n", encoding="utf-8")
+        print(f"Vodka 0.7.0 + {UPSTREAM_HEAD[:8]} development tree: {source_tree}")
 
 if __name__ == "__main__":
     main()
