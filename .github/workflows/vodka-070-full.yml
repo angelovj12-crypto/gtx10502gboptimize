@@ -61,6 +61,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib poolheap::reset_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib nomesh_profile_readback_preserves_existing_bits
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib glass_prepass_defaults_to_known_rdna3_devices_only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib ownedslab::tests

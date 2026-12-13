@@ -220,6 +220,10 @@ EDITS = {
     [
       "    void checkForUpdates(false)",
       "    if (!NOMESH_DIRECT_RELEASES) void checkForUpdates(false)"
+    ],
+    [
+      "      railBtn.innerHTML = `<span class=\"rail-update-ver\">v${esc(version)}</span><span class=\"rail-update-label\">${tx('Check updates')}</span>`\n      railBtn.title = t('VODKA v{0} — check for updates (GitHub, mirror git.gtahub.st)', version)",
+      "      railBtn.innerHTML = `<span class=\"rail-update-ver\">v${esc(version)}</span><span class=\"rail-update-label\">${tx('NoMesh releases')}</span>`\n      railBtn.title = t('NoMesh releases')"
     ]
   ],
   "launcher/src-tauri/src/main.rs": [
@@ -270,6 +274,22 @@ EDITS = {
     [
       "/// A fresh range for an owned copy, or None to commit on its own.\npub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {\n    if size == 0 || size > LARGEST || !shadow_slabs_enabled() {",
       "fn copy_slab_enabled() -> bool {\n    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();\n    crate::perf_flags::env_bool(&ON, \"LARP_COPY_SLAB\", \"owned-copy slab heaps\")\n}\n\n/// A fresh range for an owned copy, or None to commit on its own.\npub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {\n    if size == 0 || size > LARGEST || !shadow_slabs_enabled() || !copy_slab_enabled() {"
+    ]
+  ],
+  "crates/larp-gpu/src/nvprofile.rs": [
+    [
+      "const BIT: u32 = 0x4000_0000;",
+      "const BIT: u32 = 0x4000_0000;\n\nfn profile_readback_ok(expected: u32, observed: u32) -> bool {\n    observed & expected == expected\n}\n\n#[test]\nfn nomesh_profile_readback_preserves_existing_bits() {\n    assert!(profile_readback_ok(0x4000_0000, 0x4000_0000));\n    assert!(profile_readback_ok(0xc000_0000, 0xc000_0000));\n    assert!(!profile_readback_ok(0xc000_0000, 0x4000_0000));\n    assert!(!profile_readback_ok(0x4000_0000, 0));\n}"
+    ],
+    [
+      "    Ok(Done { added, before, now })",
+      "    let now = if added || now != before {\n        let mut observed = zeroed::<Setting>();\n        observed.version = crate::reflex::version::<Setting>();\n        ok(unsafe { (api.get_setting)(session.handle, profile, SETTING, &mut *observed) }, \"NvAPI_DRS_GetSetting (readback)\")?;\n        if observed.kind != 0 || !profile_readback_ok(now, observed.current.dword) {\n            return Err(format!(\"NVIDIA profile readback did not preserve the requested bits ({now:#010x})\").into());\n        }\n        observed.current.dword\n    } else {\n        now\n    };\n    Ok(Done { added, before, now })"
+    ]
+  ],
+  "crates/larp-gpu/src/pipeline/manifest.rs": [
+    [
+      "    \"LARP_LAZY_COMPUTE\",",
+      "    \"LARP_LAZY_COMPUTE\",\n    \"LARP_COPY_SLAB\",\n    \"LARP_LIST_UPLOAD_POOL\","
     ]
   ]
 }
