@@ -140,4 +140,13 @@ vodka.exe exited with code -2005270523
 ```
 
 文件清单：`environment.txt`、`full070.json`、`performance.csv`、`screenshots/`（7 张，已裁剪为仅游戏窗口）、
-`logs/`（run2 DRED、run3、run4、两份遥测 CSV）。未包含游戏本体、存档、exe/DLL、着色器缓存。
+`logs/`：
+
+- `run1-larp.log`（34 分钟运行至崩溃的完整日志，1.75 MB）
+- `run2-dred.log`（开启 `-DebugDred` 的完整日志，3.35 MB）
+- `run3-larp.log`（1280×720 崩溃日志）
+- `run4-larp.log`（1664×936 + XeSS，仍在运行中的实时日志副本）
+- `crash-excerpts.txt`（三次崩溃的关键行 + 各自日志尾部，便于快速定位）
+- `telemetry-1280x720.csv`、`telemetry-1664x936-xess.csv`（窗口标题 FPS/帧时间 + nvidia-smi 采样）
+
+未包含游戏本体、存档、exe/DLL、着色器缓存。
