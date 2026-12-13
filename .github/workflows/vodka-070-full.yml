@@ -83,6 +83,7 @@ jobs:
           cargo test --locked -p larp-gpu --lib compiled_pipeline_recency_advances_and_does_not_regress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib ambient::tests -- --nocapture
+          cargo test --locked -p larp --bin vodka explicit_async_keeps_title_context_count_with_no_worker_override
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib sparse::tests -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
