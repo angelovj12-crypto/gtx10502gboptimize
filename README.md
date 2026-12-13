@@ -1,6 +1,6 @@
 # Vodka NoMesh
 
-> **Development branch:** full Vodka 0.7.0 migration, not a released build. Native Windows validation and hardware testing are in progress. Players should use the public release below.
+> **Development branch:** full Vodka 0.7.0 migration, not a released build. Native Windows code validation has passed; gameplay testing is pending. Players should use the public release below.
 
 [**Download v0.8.4 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.4) · [Release notes](docs/releases/v0.8.4.md)
 
@@ -23,12 +23,39 @@ These are the outstanding reports for the public v0.8.3/v0.8.4 series, not claim
 | --- | --- | --- |
 | **Highest** | AMD RDNA1 (RX 5600 XT / 5700 / 5700 XT): missing lighting and shadows, black or flat grey surfaces | Under investigation. [#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73), [#91](https://github.com/cgz12345/larp-nomesh-patch/issues/91). Some players report improved stability over LARP but worse lighting. The root cause has not been confirmed. |
 | High | GPU hangs or crashes on older cards | Keep AMD shader compatibility defaults. A test narrowing the `LARP_NO_LIVE_QUADS` workaround caused device removal on an RX 5700; that test has been withdrawn. [Test report](https://github.com/cgz12345/larp-nomesh-patch/issues/73#issuecomment-7666544782). |
-| High | Indoor reflections, overexposed specular surfaces and phone-screen rendering artifacts | Reported on RDNA1 and GTX Pascal. [#78](https://github.com/cgz12345/larp-nomesh-patch/issues/78). Help isolating the shader/dispatch regression from the upstream migration is welcome. |
+| High | Indoor reflections, overexposed specular surfaces and phone-screen rendering artifacts | GTX 1060 workaround verified by [#78](https://github.com/cgz12345/larp-nomesh-patch/issues/78#issuecomment-7666647988); AMD remains unresolved. See the GTX-only instructions below. |
 | Medium | Slow texture/object streaming, VRAM pressure and stutter on older GPUs | [#79](https://github.com/cgz12345/larp-nomesh-patch/issues/79), [#85](https://github.com/cgz12345/larp-nomesh-patch/issues/85). v0.8.4 includes a low-VRAM shadow allocation fix; further improvements are needed. |
 
 **Already addressed:** the purple map triangle/topology regression was fixed in v0.8.4 by [#77](https://github.com/cgz12345/larp-nomesh-patch/pull/77). Please report a recurrence only with the exact version and scene.
 
-**Players:** please keep default shader compatibility settings. Do not repeat the withdrawn PowerShell test. If you encounter a problem during ordinary gameplay, a screenshot, GPU/driver, version and launcher log are enough; there is no need to compile or perform repeated tests.
+**AMD players:** please keep default shader compatibility settings. Do not repeat the withdrawn PowerShell test. If you encounter a problem during ordinary gameplay, a screenshot, GPU/driver, version and launcher log are enough; there is no need to compile or perform repeated tests.
+
+### GTX 1060: indoor lighting and phone-screen workaround (v0.8.4)
+
+Thanks to [@realmalikov](https://github.com/realmalikov), who confirmed that this setting fixed the overblown reflections, indoor glare and pixelated phone screen on a **GTX 1060 6 GB** in [#78](https://github.com/cgz12345/larp-nomesh-patch/issues/78#issuecomment-7666647988).
+
+**NVIDIA Pascal only; confirmed on GTX 1060. Do NOT use this on AMD.** An RX 5700 crashed with device removal when using the same setting ([#73 test result](https://github.com/cgz12345/larp-nomesh-patch/issues/73#issuecomment-7666544782)). Other NVIDIA models are not yet verified.
+
+If you have a GTX 1060 and encounter these specific visual issues, close the game and launcher, open PowerShell in the extracted v0.8.4 folder, and run:
+
+```powershell
+$env:LARP_NO_LIVE_QUADS='35dff73759428365,43fc2af1f70920f1,59b1ba494f18c894,b37565055f2f7d3b,c10e7d95d8266d2a'
+.\vodka-launcher.exe
+```
+
+This is a temporary, session-only workaround, not a new release. To undo it, close the game, launcher and PowerShell, then launch normally. AMD users should keep the original compatibility defaults.
+
+## Development update — December 13
+
+The next version is moving to the full upstream **Vodka 0.7.0** on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). We have completed the source integration and the [native Windows validation workflow](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49068348813) passed. Actual in-game testing of the new integration is still pending; no new package has been released.
+
+Our current priorities:
+
+- Bring the GTX lighting/phone workaround into the appropriate NVIDIA path and keep AMD's stability safeguards. Investigate the new upstream shader lowering for AMD lighting.
+- Reduce VRAM pressure. [@1titcharito-ops's RX 5600 XT comparison](https://github.com/cgz12345/larp-nomesh-patch/issues/6#issuecomment-7666682420) found a 14–24% base FPS regression and AliasPool growth from 604 MB to 1,217–1,360 MB in v0.8.4. We are looking at memory allocation and streaming to recover performance without reintroducing rendering bugs.
+- Review which Vodka scheduling and memory optimizations can safely be used on older GPUs. We will not blindly disable compatibility fixes or enable unsupported paths.
+
+Thanks to everyone testing and sending feedback or PRs!
 
 ## ❤️ Contributors wanted — PRs are welcome!
 
@@ -174,6 +201,8 @@ GPL-3.0-or-later (matching upstream LARP / Darner).
 - **[@LRigsLana](https://github.com/LRigsLana)**: verified map topology and indoor ambient fixes ([#77](https://github.com/cgz12345/larp-nomesh-patch/pull/77), [#74](https://github.com/cgz12345/larp-nomesh-patch/pull/74)).
 - **[@joacoaurinegro17-lgtm](https://github.com/joacoaurinegro17-lgtm)**: controlled low-VRAM measurements ([#85](https://github.com/cgz12345/larp-nomesh-patch/issues/85)).
 - **[@KotTyzik](https://github.com/KotTyzik)**: RX 5700 compatibility testing and device-removal log ([#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73#issuecomment-7666544782)).
+- **[@realmalikov](https://github.com/realmalikov)**: GTX 1060 lighting and phone-screen workaround verification ([#78](https://github.com/cgz12345/larp-nomesh-patch/issues/78#issuecomment-7666647988)).
+- **[@1titcharito-ops](https://github.com/1titcharito-ops)**: controlled RX 5600 XT performance/VRAM comparison and v0.8.4 fix verification ([#6](https://github.com/cgz12345/larp-nomesh-patch/issues/6#issuecomment-7666682420)).
 - **Upstream**: [LARP](https://git.gtahub.st/gamingwithhomie69/larp) / Darner contributors.
 - **Windows AMD pixel-shader fixes (`LARP_HEAP_FIRST_LANE`, `LARP_NO_LIVE_QUADS`)**: ported from upstream `v1.3.0-amd-rc.2` (with RX 5600 XT root-cause isolation by `@1titcharito-ops` in [#6](https://github.com/cgz12345/larp-nomesh-patch/issues/6)).
 - **Non-DXR-1.1 clean ray-query miss lowering (`LARP_RT_MISS`) & unbuilt-BVH indoor skip list**: credited to [`cicicitroen/pascal-gtx10`](https://github.com/cicicitroen/pascal-gtx10) (GPL-3.0-or-later).
