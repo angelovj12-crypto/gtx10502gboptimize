@@ -1,0 +1,85 @@
+﻿===== run1 : device removed / 崩溃行 =====
+2026-12-13T05:33:44.813697Z ERROR larp_gpu::host: host GPU device removed after 1 subm
+t DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemovedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (L
+larp: host GPU failure: host GPU device removed after 1 submissions sent ahead of 33 lists; no GPU diagnostics requeste
+d. Enable GPU crash details in Settings > Advanced to collect DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemo
+vedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-pro
+===== run1 : 日志末尾 20 行 =====
+1505.4 ms before, thread 36580: pipeline blobs: created [mesh 65f77591e75b781c, pixel 32ecd968076143af] from its blob
+in 0.1 ms
+1505.2 ms before, thread 36580: pipeline blobs: created [mesh 65f77591e75b781c, pixel 32ecd968076143af] from its blob
+in 0.1 ms
+1336.2 ms before, thread 33332: pipeline blobs: made [vertex ed734c953c0eac78, pixel 26249499883f0c5f] in 97.9 ms (no
+blob)
+1331.4 ms before, thread 38832: pipeline blobs: made [vertex ed734c953c0eac78, pixel 5745ea12effca47f] in 117.2 ms (n
+o blob)
+1259.7 ms before, thread 36956: pipeline blobs: made [vertex ed734c953c0eac78, pixel 3265a12df4ed4355] in 189.0 ms (n
+o blob)
+2026-12-13T05:33:44.813697Z ERROR larp_gpu::host: host GPU device removed after 1 subm
+issions sent ahead of 33 lists; no GPU diagnostics requested. Enable GPU crash details in Settings > Advanced to collec
+t DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemovedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (L
+ARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-proton has none, and reports a fault in its own log with VKD3D_
+CONFIG=fault and VKD3D_DEBUG=err)
+larp: host GPU failure: host GPU device removed after 1 submissions sent ahead of 33 lists; no GPU diagnostics requeste
+d. Enable GPU crash details in Settings > Advanced to collect DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemo
+vedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-pro
+ton has none, and reports a fault in its own log with VKD3D_CONFIG=fault and VKD3D_DEBUG=err)
+
+
+===== run2 : device removed / 崩溃行 =====
+2026-12-13T05:44:10.635881Z ERROR larp_gpu::host: host GPU device removed after 1 subm
+issions sent ahead of 32 lists; breadcrumbs (done/count, list) []; list 0 of 32, of its 6: dispatch [compute 5af5bbc0c3
+bc44f]; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemovedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (LARP_D3
+larp: host GPU failure: host GPU device removed after 1 submissions sent ahead of 32 lists; breadcrumbs (done/count, li
+max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemovedRea
+son 以确定相应的措施。 (0x887A0005); no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-proton ha
+===== run2 : 日志末尾 20 行 =====
+ae600000 ind=0x396b3e000 cap=1489 max_prims=128 stride=5632 [mesh 0f50af1be3633c5d, pixel c0167939dc389778]; list 26 of
+32, of its 154: mesh_emu prep_fast slot=20 args=0x43be40280+0 [mesh e2bfb4680f41ceec, pixel 3c62430c3db42328]; list 26
+of 32, of its 154: mesh_emu cs indirect slot=20 out=0x3af600000 ind=0x396b7c000 [mesh e2bfb4680f41ceec, pixel 3c62430c
+3db42328]; list 26 of 32, of its 154: mesh_emu draw indirect slot=20 out=0x3af600000 ind=0x396b7c000 cap=1489 max_prims
+=128 stride=5632 [mesh e2bfb4680f41ceec, pixel 3c62430c3db42328]; list 26 of 32, of its 154: indirect kind 1 max 1 stri
+de 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; list 28 of 32, of its 919: indirect kind 1 max 1 stride 20 [ve
+rtex 5d627391703fcb4c, pixel 4a399c417a239bc8]; list 28 of 32, of its 919: indirect kind 1 max 1 stride 20 [vertex 5d62
+7391703fcb4c, pixel 4a399c417a239bc8]; list 28 of 32, of its 919: indirect kind 1 max 1 stride 20 [vertex 5d627391703fc
+b4c, pixel 4a399c417a239bc8]; list 28 of 32, of its 919: indirect kind 1 max 1 stride 20 [vertex 5d627391703fcb4c, pixe
+l 4a399c417a239bc8]; list 28 of 32, of its 919: indirect kind 1 max 1 stride 20 [vertex 5d627391703fcb4c, pixel 4a399c4
+17a239bc8]; list 28 of 32, of its 919: indirect kind 1 max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f
+]; list 30 of 32, of its 867: indirect kind 1 max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; list 3
+0 of 32, of its 867: indirect kind 1 max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; list 30 of 32,
+of its 867: indirect kind 1 max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; list 30 of 32, of its 86
+7: indirect kind 1 max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; list 30 of 32, of its 867: indire
+ct kind 1 max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; list 30 of 32, of its 867: indirect kind 1
+max 1 stride 20 [vertex ec6e4c363cf9ef2b, pixel c7e1d6e5307bc44f]; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemovedRea
+son 以确定相应的措施。 (0x887A0005); no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-proton ha
+s none, and reports a fault in its own log with VKD3D_CONFIG=fault and VKD3D_DEBUG=err)
+
+
+===== run3 : device removed / 崩溃行 =====
+2026-12-13T05:56:47.106592Z ERROR larp_gpu::host: host GPU device removed after 1 subm
+t DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemovedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (L
+larp: host GPU failure: host GPU device removed after 1 submissions sent ahead of 32 lists; no GPU diagnostics requeste
+d. Enable GPU crash details in Settings > Advanced to collect DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemo
+vedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-pro
+===== run3 : 日志末尾 20 行 =====
+89803.9 ms before, thread 31468: pipeline blobs: made [vertex 6f05d484a6db1db2, pixel a4f5af12e67c8723] in 0.1 ms (no
+blob)
+68939.8 ms before, thread 13396: pipeline blobs: made [vertex 917d53a9b5194250, pixel e63bdd53a9b47da8] in 1.3 ms (no
+blob)
+68939.8 ms before, thread 4788: pipeline blobs: made [vertex 917d53a9b5194250, pixel e63bdd53a9b47da8] in 1.3 ms (no
+blob)
+1895.5 ms before, thread 4788: pipeline blobs: created [mesh 66701e220d8b3132, pixel 94542f36dc21e7db] from its blob
+in 0.2 ms
+1878.5 ms before, thread 4788: pipeline blobs: created [mesh 66701e220d8b3132, pixel 94542f36dc21e7db] from its blob
+in 16.6 ms
+2026-12-13T05:56:47.106592Z ERROR larp_gpu::host: host GPU device removed after 1 subm
+issions sent ahead of 32 lists; no GPU diagnostics requested. Enable GPU crash details in Settings > Advanced to collec
+t DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemovedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (L
+ARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-proton has none, and reports a fault in its own log with VKD3D_
+CONFIG=fault and VKD3D_DEBUG=err)
+larp: host GPU failure: host GPU device removed after 1 submissions sent ahead of 32 lists; no GPU diagnostics requeste
+d. Enable GPU crash details in Settings > Advanced to collect DRED data.; device removed: GPU 设备实例已经暂停。使用 GetDeviceRemo
+vedReason 以确定相应的措施。 (0x887A0005); no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; vkd3d-pro
+ton has none, and reports a fault in its own log with VKD3D_CONFIG=fault and VKD3D_DEBUG=err)
+
+
