@@ -80,3 +80,7 @@ The supplied list contained names that resolved to the same repository. 51 label
 - Vega 20: retest the original Vice City crash and DRED marker. RDNA1: bathroom mirror, traffic lights, first mission trailer. No visual or game stability claim until real GPU runs succeed.
 
 Later cross-check: [GTX1660 fork's upstream sampler fix](https://github.com/firmware33/larp-gtx1660/commit/c5afd02d) independently identifies the same stale sampler-record hazard on RX 9070 XT. The Vodka guard also handles the reverse mismatch and type-correct sampler null writes.
+
+## Stage 2: replacement wave compatibility
+
+[Old Wolf fixed-wave shader replacement review](https://github.com/bymsec/victory-rx580/commit/27342e9d): use physical hardware minimum and maximum reported by D3D12, rather than the logical Wave32 translation override, to reject incompatible fixed-width replacement DXIL. The original Wave64-only rejection remains in place. A fixed Wave64 replacement now also falls back to translation on a Wave32-only adapter. Unknown hardware bounds retain the previous permissive behavior for that bound. No guessed replacement shader is enabled and unknown PSV requirements are unchanged. Pure shader regression covers fixed and variable 32/64, upper/lower bounds and unknown bounds. This is compilation/selection safety, not a claim of recovered lighting on Radeon VII or RX 580.

@@ -1,7 +1,7 @@
 name: Vodka 0.7.0 full migration validation
 on:
   push:
-    branches: [vodka-performance-dev, gcn-compat-dev, peer-integration-dev]
+    branches: [vodka-performance-dev, gcn-compat-dev, peer-integration-dev, peer-rendering-dev]
     paths:
       - 'tools/prepare-vodka070-full.py'
       - 'tools/prepare-vodka-port.py'
