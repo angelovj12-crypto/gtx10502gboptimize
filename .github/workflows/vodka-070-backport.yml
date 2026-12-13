@@ -3,8 +3,7 @@ on:
   push:
     branches: [vodka-performance-dev]
     paths:
-      - 'vodka-port/v083-11-vodka070-shader-correctness.patch'
-      - 'vodka-port/v083-12-vodka070-memory-barriers.patch'
+      - 'vodka-port/v083-*vodka070*.patch'
       - '.github/workflows/vodka-070-backport.yml'
   workflow_dispatch:
 permissions:
@@ -36,13 +35,7 @@ jobs:
         working-directory: vodka-integration
         shell: pwsh
         run: |
-          cargo test --locked -p larp-shader --lib reflection_tests
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-shader --lib round_rpi_handles
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-shader --lib move_and_select_modifiers
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-shader --lib modifiers_follow_sdwa
+          cargo test --locked -p larp-shader --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: GPU regression tests
         working-directory: vodka-integration

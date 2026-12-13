@@ -1,0 +1,28 @@
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 6a9ab95..5a608f7 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -1963,6 +1963,7 @@ fn create() -> windows::core::Result<Host> {
+         }
+         let is_amd = vendor_id == Some(0x1002);
+         larp_shader::emit::set_host_amd(is_amd);
++        larp_shader::emit::set_host_rdna2(is_amd && adapter_desc.as_ref().is_some_and(|d| larp_shader::emit::rdna2_device(d.DeviceId)));
+         larp_shader::emit::set_amd_no_mesh(is_amd && mesh_shaders_supported(&device) == Some(false));
+         let emulate_barycentrics = barycentrics_supported(&device) == Some(false)
+             && mesh_shaders_supported(&device) == Some(false)
+diff --git a/crates/larp-gpu/src/shader_cache.rs b/crates/larp-gpu/src/shader_cache.rs
+index e17f827..9395455 100644
+--- a/crates/larp-gpu/src/shader_cache.rs
++++ b/crates/larp-gpu/src/shader_cache.rs
+@@ -246,6 +246,11 @@ pub(crate) fn translation_settings_for(float_bits: u32, wave64_only: bool) -> [u
+         hash.update(value.as_bytes());
+         hash.update(&[0]);
+     }
++    if let Some(value) = larp_shader::emit::kills_go_on_key() {
++        hash.update(b"LARP_KILLS_GO_ON=");
++        hash.update(value.as_bytes());
++        hash.update(&[0]);
++    }
+     // And which clean-up passes ran over the translated code.
+     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+     *hash.finalize().as_bytes()

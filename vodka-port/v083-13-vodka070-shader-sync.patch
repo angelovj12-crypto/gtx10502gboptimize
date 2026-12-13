@@ -1,0 +1,2852 @@
+diff --git a/crates/larp-shader/src/emit/bitcode.rs b/crates/larp-shader/src/emit/bitcode.rs
+index e0405c9..14ae30c 100644
+--- a/crates/larp-shader/src/emit/bitcode.rs
++++ b/crates/larp-shader/src/emit/bitcode.rs
+@@ -8,6 +8,7 @@
+ use std::collections::{HashMap, HashSet};
+ use std::hash::{BuildHasherDefault, Hasher};
+ 
++pub mod loops;
+ pub mod opt;
+ mod pairs;
+ 
+@@ -118,6 +119,8 @@ struct Global {
+     space: u32,
+     /// An internal constant with this initialiser (a constant table).
+     init: Option<u32>,
++    /// Internal and written: a per-invocation variable (`init` is undef).
++    private: bool,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+@@ -726,10 +729,24 @@ impl Module {
+             ptr,
+             space,
+             init: None,
++            private: false,
+         });
+         V::Global(self.globals.len() as u32 - 1)
+     }
+ 
++    /// A per-invocation variable (an internal, written global, `static` in
++    /// HLSL terms), first undefined.
++    pub fn private_global(&mut self, name: &str, ty: Ty) -> V {
++        let undef = self.undef(ty);
++        let V::Const(u) = undef else { unreachable!() };
++        let g = self.global(name, ty, 0);
++        if let V::Global(n) = g {
++            self.globals[n as usize].init = Some(u);
++            self.globals[n as usize].private = true;
++        }
++        g
++    }
++
+     /// An internal constant global initialised with the constant `init`.
+     pub fn constant_global(&mut self, name: &str, init: V) -> V {
+         let V::Const(i) = init else {
+@@ -1261,7 +1278,7 @@ impl Module {
+             // + 1, linkage (external 0, internal 3), log2 alignment + 1,
+             // section]
+             let (constant, init, linkage) = match g.init {
+-                Some(i) => (1, first_const + u64::from(i) + 1, 3),
++                Some(i) => (u64::from(!g.private), first_const + u64::from(i) + 1, 3),
+                 None => (0, 0, 0),
+             };
+             w.record(
+diff --git a/crates/larp-shader/src/emit/bitcode/loops.rs b/crates/larp-shader/src/emit/bitcode/loops.rs
+new file mode 100644
+index 0000000..8647ddf
+--- /dev/null
++++ b/crates/larp-shader/src/emit/bitcode/loops.rs
+@@ -0,0 +1,860 @@
++//! Loops in the shape DXC writes them (`LARP_LOOP_SHAPE=1`), for
++//! vkd3d-proton's DXIL-to-SPIR-V step on Linux.
++//!
++//! The translation keeps the console program's control flow: any reducible
++//! graph, which DXIL allows and the Windows drivers take. vkd3d-proton has to
++//! turn it into SPIR-V's nested constructs and gets some shapes wrong
++//! (invalid SPIR-V that NVIDIA's Vulkan compiler stops on, or a crash of its
++//! own): above all loops with several back edges, loops left towards several
++//! places, and loops left only by returning. DXC's loops have none of these.
++//! This pass gives every loop
++//!
++//! - one return block for the whole program, so that a loop left by
++//!   returning has an exit edge (and vkd3d-proton has no early returns to
++//!   rewrite: it wraps them in a loop of its own that goes wrong the same way);
++//! - one latch: the blocks that went back to the header go to a new block
++//!   that does, whose phis join what they brought;
++//! - one exit: the edges that left the loop go to a new block whose phi
++//!   (`sel`) says which way each came from, and a chain of branches on it
++//!   goes on to the old targets. Phis of the old targets take their loop
++//!   values through phis of the exit block, and so do values defined in the
++//!   loop and read after it (the exit block now stands between them).
++//!
++//! The program computes the same values and has the same effects for every
++//! input; it only takes a few more branches. Innermost loops first, one
++//! change at a time, the graph examined again after each.
++
++use super::opt::map_operands;
++use super::{Module, Op, Term, V, for_each_operand, pred, successors};
++
++/// Whether the pass runs (`LARP_LOOP_SHAPE=1`).
++fn on() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("LARP_LOOP_SHAPE").is_ok_and(|v| v.trim() == "1"))
++}
++
++const NONE: usize = usize::MAX;
++
++/// The blocks reached from the entry, their edges and dominators.
++/// Rules named in `LARP_LOOP_SHAPE_OFF` (a comma list of `join`,
++/// `do-while`) are skipped: dxil-spirv's structurizer trips over different
++/// shaders with and without each, so a cache can be made from several runs.
++fn off(rule: &str) -> bool {
++    static OFF: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
++    OFF.get_or_init(|| {
++        std::env::var("LARP_LOOP_SHAPE_OFF")
++            .unwrap_or_default()
++            .split(',')
++            .map(|r| r.trim().to_owned())
++            .collect()
++    })
++    .iter()
++    .any(|r| r == rule)
++}
++
++struct Graph {
++    /// Per block: its successors, each once.
++    succ: Vec<Vec<usize>>,
++    /// Per reached block: the reached blocks that branch to it, each once.
++    preds: Vec<Vec<usize>>,
++    /// Reached blocks in reverse postorder.
++    order: Vec<usize>,
++    /// Per block: its place in `order` ([`NONE`]: not reached).
++    number: Vec<usize>,
++    /// Per reached block: its immediate dominator (the entry's is itself).
++    idom: Vec<usize>,
++}
++
++impl Graph {
++    fn of(m: &Module) -> Graph {
++        let n = m.blocks.len();
++        let succ: Vec<Vec<usize>> = (0..n)
++            .map(|b| {
++                let mut s: Vec<usize> = Vec::new();
++                for &t in successors(m.blocks[b].term).iter() {
++                    if !s.contains(&t) {
++                        s.push(t);
++                    }
++                }
++                s
++            })
++            .collect();
++        let mut seen = vec![false; n];
++        let mut post = Vec::new();
++        let mut stack = vec![(0usize, 0usize)];
++        seen[0] = true;
++        while let Some(top) = stack.last_mut() {
++            let (b, k) = *top;
++            top.1 += 1;
++            match succ[b].get(k) {
++                Some(&s) if !seen[s] => {
++                    seen[s] = true;
++                    stack.push((s, 0));
++                }
++                Some(_) => {}
++                None => {
++                    post.push(b);
++                    stack.pop();
++                }
++            }
++        }
++        post.reverse();
++        let order = post;
++        let mut number = vec![NONE; n];
++        for (k, &b) in order.iter().enumerate() {
++            number[b] = k;
++        }
++        let mut preds = vec![Vec::new(); n];
++        for &b in &order {
++            for &s in &succ[b] {
++                preds[s].push(b);
++            }
++        }
++        // Cooper, Harvey and Kennedy's iteration.
++        let mut idom = vec![NONE; n];
++        idom[0] = 0;
++        let mut changed = true;
++        while changed {
++            changed = false;
++            for &b in &order[1..] {
++                let mut new = NONE;
++                for &p in &preds[b] {
++                    if idom[p] == NONE {
++                        continue;
++                    }
++                    if new == NONE {
++                        new = p;
++                        continue;
++                    }
++                    let (mut x, mut y) = (p, new);
++                    while x != y {
++                        while number[x] > number[y] {
++                            x = idom[x];
++                        }
++                        while number[y] > number[x] {
++                            y = idom[y];
++                        }
++                    }
++                    new = x;
++                }
++                if idom[b] != new {
++                    idom[b] = new;
++                    changed = true;
++                }
++            }
++        }
++        Graph {
++            succ,
++            preds,
++            order,
++            number,
++            idom,
++        }
++    }
++
++    fn reached(&self, b: usize) -> bool {
++        self.number[b] != NONE
++    }
++
++    /// Whether every path from the entry to `b` passes `a`.
++    fn dominates(&self, a: usize, mut b: usize) -> bool {
++        if !self.reached(a) || !self.reached(b) {
++            return false;
++        }
++        loop {
++            if a == b {
++                return true;
++            }
++            if b == 0 {
++                return false;
++            }
++            b = self.idom[b];
++        }
++    }
++}
++
++/// A natural loop.
++struct Loop {
++    header: usize,
++    /// The blocks that branch back to the header (it may be one of them).
++    latches: Vec<usize>,
++    /// Per block: whether it is in the loop.
++    body: Vec<bool>,
++    size: usize,
++}
++
++/// Every loop of the graph (one per header, its back edges together),
++/// innermost first.
++fn loops(g: &Graph) -> Vec<Loop> {
++    let n = g.succ.len();
++    let mut latches: Vec<Vec<usize>> = vec![Vec::new(); n];
++    for &b in &g.order {
++        for &s in &g.succ[b] {
++            if g.dominates(s, b) {
++                latches[s].push(b);
++            }
++        }
++    }
++    let mut out = Vec::new();
++    for &h in &g.order {
++        if latches[h].is_empty() {
++            continue;
++        }
++        let mut body = vec![false; n];
++        body[h] = true;
++        let mut size = 1;
++        let mut stack: Vec<usize> = latches[h].clone();
++        while let Some(b) = stack.pop() {
++            if body[b] {
++                continue;
++            }
++            body[b] = true;
++            size += 1;
++            stack.extend(g.preds[b].iter().copied());
++        }
++        out.push(Loop {
++            header: h,
++            latches: std::mem::take(&mut latches[h]),
++            body,
++            size,
++        });
++    }
++    out.sort_by_key(|l| (l.size, g.number[l.header]));
++    out
++}
++
++impl Module {
++    /// [`self`](self) module's pass, if `LARP_LOOP_SHAPE=1`; the number
++    /// of changes made.
++    pub(crate) fn shape_loops(&mut self) -> usize {
++        if !on() {
++            return 0;
++        }
++        self.shape_loops_now()
++    }
++
++    pub(super) fn shape_loops_now(&mut self) -> usize {
++        if self.blocks.is_empty() {
++            return 0;
++        }
++        // Exit phis can't carry pointers (dxil-spirv can't type a pointer
++        // phi), so first give every use of an address its own copy of it.
++        self.local_geps();
++        let mut changes = 0;
++        {
++            // One return block where a loop has no exit edge (it is left by
++            // returning) or where there are several returns: vkd3d-proton
++            // wraps a program with early returns in a loop of its own to
++            // make them breaks, and that loop can come out without a
++            // reachable merge, as a loop left by returning does.
++            let g = Graph::of(self);
++            let all = loops(&g);
++            let rets = g
++                .order
++                .iter()
++                .filter(|&&b| matches!(self.blocks[b].term, Some(Term::Ret)))
++                .count();
++            let closed = all.iter().any(|l| {
++                !g.order
++                    .iter()
++                    .any(|&u| l.body[u] && g.succ[u].iter().any(|&t| !l.body[t]))
++            });
++            if rets > 1 || closed {
++                changes += self.one_return();
++            }
++        }
++        changes += self.split_exit_tails();
++        // Each change leaves one loop in shape and others as they were, so
++        // this ends; the bound only guards against a mistake here.
++        for _ in 0..4 * self.blocks.len() + 16 {
++            let g = Graph::of(self);
++            let mut changed = false;
++            for l in loops(&g) {
++                // A loop whose latch decides whether to go round again (a
++                // do-while, or a loop that also leaves from its latch) gets
++                // a latch block of its own that only goes back, as DXC
++                // writes them: dxil-spirv's structurizer crashes on some of
++                // them otherwise, and with other exits besides the latch's
++                // it can make a continue construct left by a branch that is
++                // not a structured exit (invalid SPIR-V).
++                let do_while = l.latches.len() == 1 && !off("do-while") && {
++                    let latch = l.latches[0];
++                    matches!(self.blocks[latch].term, Some(Term::CondBr(..)))
++                        && (g.succ[latch].iter().any(|&t| !l.body[t])
++                            || g.order.iter().all(|&u| {
++                                !l.body[u] || u == latch || g.succ[u].iter().all(|&t| l.body[t])
++                            }))
++                };
++                if l.latches.len() > 1 || do_while {
++                    self.one_latch(&l);
++                    changed = true;
++                } else {
++                    changed =
++                        self.one_exit(&g, &l) || (!off("join") && self.join_latch_exits(&g, &l));
++                }
++                if changed {
++                    break;
++                }
++            }
++            if !changed {
++                break;
++            }
++            changes += 1;
++        }
++        if std::env::var("LARP_LOOP_SHAPE_DEMOTE").is_ok_and(|v| v == "1") {
++            changes += self.demote_phis();
++        }
++        changes
++    }
++
++    /// Every scalar phi becomes a per-invocation variable: each block
++    /// that came in stores its value at its end, and the block loads it
++    /// where the phi was. With no phis left, dxil-spirv's structurizer has
++    /// none to place (its `insert_phi` asserts on some shaders); drivers
++    /// put the variables back in registers. Booleans are kept as `i32`.
++    /// The number of phis replaced.
++    pub(super) fn demote_phis(&mut self) -> usize {
++        let i32t = self.int(32);
++        let mut n = 0;
++        let mut replaced: Vec<(u32, V)> = Vec::new();
++        for b in 0..self.blocks.len() {
++            for p in self.blocks[b].phis.clone() {
++                let ty = self.insts[p as usize].ty;
++                let (scalar, boolean) = match self.types[ty.0 as usize] {
++                    super::TypeDef::Int(1) => (true, true),
++                    super::TypeDef::Int(_) | super::TypeDef::Float | super::TypeDef::Double => {
++                        (true, false)
++                    }
++                    _ => (false, false),
++                };
++                if !scalar {
++                    continue;
++                }
++                let Op::Phi(incoming) = self.insts[p as usize].op.clone() else {
++                    continue;
++                };
++                let slot_ty = if boolean { i32t } else { ty };
++                let slot = self.private_global(&format!("phi{n}"), slot_ty);
++                let mut done: Vec<usize> = Vec::new();
++                for (v, from) in incoming {
++                    if done.contains(&from)
++                        || matches!(v, V::Const(c) if matches!(self.consts[c as usize].1, super::Const::Undef))
++                    {
++                        continue;
++                    }
++                    done.push(from);
++                    let v = if boolean {
++                        self.cast(from, super::Cast::ZExt, v, i32t)
++                    } else {
++                        v
++                    };
++                    self.store(from, slot, v);
++                }
++                // The load (and the test, for a boolean) where the phi was.
++                let before = self.blocks[b].body.len();
++                let mut value = self.load(b, slot);
++                if boolean {
++                    let zero = self.i32(0);
++                    value = self.cmp(b, super::pred::NE, value, zero);
++                }
++                let made: Vec<u32> = self.blocks[b].body.drain(before..).collect();
++                self.blocks[b].body.splice(0..0, made);
++                self.blocks[b].phis.retain(|&q| q != p);
++                replaced.push((p, value));
++                n += 1;
++            }
++        }
++        let mut by = vec![None; self.insts.len()];
++        for (p, v) in replaced {
++            by[p as usize] = Some(v);
++        }
++        let swap = |x: V| match x {
++            V::Inst(i) if (i as usize) < by.len() => by[i as usize].unwrap_or(x),
++            _ => x,
++        };
++        for blk in 0..self.blocks.len() {
++            for i in self.blocks[blk]
++                .phis
++                .clone()
++                .into_iter()
++                .chain(self.blocks[blk].body.clone())
++            {
++                map_operands(&mut self.insts[i as usize].op, swap);
++            }
++            if let Some(Term::CondBr(c, t, f)) = self.blocks[blk].term {
++                self.blocks[blk].term = Some(Term::CondBr(swap(c), t, f));
++            }
++        }
++        n
++    }
++
++    /// Copy each address computation (`getelementptr`, or a handle) into
++    /// every other block that uses it, so addresses never cross blocks
++    /// and never need a phi. Their operands (indices, the alloca or
++    /// global) still may.
++    fn local_geps(&mut self) {
++        let mut def = vec![usize::MAX; self.insts.len()];
++        for (b, blk) in self.blocks.iter().enumerate() {
++            for &i in blk.phis.iter().chain(&blk.body) {
++                def[i as usize] = b;
++            }
++        }
++        for b in 0..self.blocks.len() {
++            let mut copies: Vec<(u32, u32)> = Vec::new();
++            let mut body = Vec::new();
++            for i in self.blocks[b].body.clone() {
++                let mut op = self.insts[i as usize].op.clone();
++                map_operands(&mut op, |v| {
++                    self.local_gep(v, b, &def, &mut copies, &mut body)
++                });
++                self.insts[i as usize].op = op;
++                body.push(i);
++            }
++            self.blocks[b].body = body;
++        }
++    }
++    /// An address, or a pure call that makes something holding one (a
++    /// `%dx.types.Handle`): free to recompute, impossible to phi.
++    fn address_like(&self, i: u32) -> bool {
++        match &self.insts[i as usize].op {
++            Op::Gep(..) => true,
++            Op::Call(f, _) => {
++                matches!(self.funcs[*f as usize].attr, Some(super::Attr::ReadNone))
++                    && self.holds_pointer(self.insts[i as usize].ty)
++            }
++            _ => false,
++        }
++    }
++    fn holds_pointer(&self, t: super::Ty) -> bool {
++        match &self.types[t.0 as usize] {
++            super::TypeDef::Ptr(..) => true,
++            super::TypeDef::Struct(_, f) => f.iter().any(|&t| self.holds_pointer(t)),
++            super::TypeDef::Array(_, t) => self.holds_pointer(*t),
++            _ => false,
++        }
++    }
++    fn local_gep(
++        &mut self,
++        v: V,
++        b: usize,
++        def: &[usize],
++        copies: &mut Vec<(u32, u32)>,
++        body: &mut Vec<u32>,
++    ) -> V {
++        let V::Inst(g) = v else { return v };
++        if (g as usize) >= def.len() || def[g as usize] == b || !self.address_like(g) {
++            return v;
++        }
++        if let Some(&(_, c)) = copies.iter().find(|c| c.0 == g) {
++            return V::Inst(c);
++        }
++        let mut op = self.insts[g as usize].op.clone();
++        map_operands(&mut op, |w| self.local_gep(w, b, def, copies, body));
++        let c = self.insts.len() as u32;
++        let ty = self.insts[g as usize].ty;
++        self.insts.push(super::Inst { ty, op });
++        body.push(c);
++        copies.push((g, c));
++        V::Inst(c)
++    }
++
++    /// Every return becomes a branch to one block that returns. 1 if
++    /// anything changed.
++    fn one_return(&mut self) -> usize {
++        let g = Graph::of(self);
++        let rets: Vec<usize> = g
++            .order
++            .iter()
++            .copied()
++            .filter(|&b| matches!(self.blocks[b].term, Some(Term::Ret)))
++            .collect();
++        if let [only] = rets[..]
++            && self.blocks[only].body.is_empty()
++            && self.blocks[only].phis.is_empty()
++        {
++            return 0;
++        }
++        if rets.is_empty() {
++            return 0;
++        }
++        let ret = self.new_block();
++        self.blocks[ret].term = Some(Term::Ret);
++        for b in rets {
++            self.blocks[b].term = Some(Term::Br(ret));
++        }
++        1
++    }
++
++    /// A small block that ends the program (it goes straight to the return
++    /// block), reached from several places, gets a copy per place: a
++    /// shared "discard and finish" block reached from inside nested
++    /// selections and after loops makes dxil-spirv's structurizer pull the
++    /// code after a loop into the loop (invalid SPIR-V). The copies do the
++    /// same; only blocks that do something (an empty one is no help), with
++    /// at most four predecessors and no phis, whose values are not read
++    /// elsewhere.
++    /// The number of blocks split.
++    fn split_exit_tails(&mut self) -> usize {
++        let g = Graph::of(self);
++        let mut changes = 0;
++        for &d in &g.order.clone() {
++            let blk = &self.blocks[d];
++            let Some(Term::Br(r)) = blk.term else {
++                continue;
++            };
++            if !blk.phis.is_empty()
++                || blk.body.is_empty()
++                || blk.body.len() > 8
++                || !(2..=4).contains(&g.preds[d].len())
++                || r == d
++                || !matches!(self.blocks[r].term, Some(Term::Ret))
++                || !self.blocks[r].phis.is_empty()
++            {
++                continue;
++            }
++            let defs = blk.body.clone();
++            let mut read_elsewhere = false;
++            for (b, other) in self.blocks.iter().enumerate() {
++                if b == d {
++                    continue;
++                }
++                let mut note =
++                    |v: V| read_elsewhere |= matches!(v, V::Inst(i) if defs.contains(&i));
++                for &i in other.phis.iter().chain(&other.body) {
++                    for_each_operand(&self.insts[i as usize].op, &mut note);
++                }
++                if let Some(Term::CondBr(c, ..)) = other.term {
++                    note(c);
++                }
++            }
++            if read_elsewhere {
++                continue;
++            }
++            for &p in &g.preds[d][1..] {
++                let c = self.new_block();
++                let mut map: Vec<(u32, V)> = Vec::new();
++                for &i in &defs {
++                    let mut op = self.insts[i as usize].op.clone();
++                    map_operands(&mut op, |v| match v {
++                        V::Inst(j) => map.iter().find(|m| m.0 == j).map_or(v, |m| m.1),
++                        v => v,
++                    });
++                    let ty = self.insts[i as usize].ty;
++                    let nv = self.push(c, ty, op);
++                    map.push((i, nv));
++                }
++                self.blocks[c].term = Some(Term::Br(r));
++                let to = |t: usize| if t == d { c } else { t };
++                self.blocks[p].term = match self.blocks[p].term {
++                    Some(Term::Br(t)) => Some(Term::Br(to(t))),
++                    Some(Term::CondBr(v, t, f)) => Some(Term::CondBr(v, to(t), to(f))),
++                    t => t,
++                };
++            }
++            changes += 1;
++        }
++        changes
++    }
++
++    /// The loop's back edges go to one new latch.
++    fn one_latch(&mut self, l: &Loop) {
++        let h = l.header;
++        let latch = self.new_block();
++        for &s in &l.latches {
++            let to = |t: usize| if t == h { latch } else { t };
++            self.blocks[s].term = match self.blocks[s].term {
++                Some(Term::Br(t)) => Some(Term::Br(to(t))),
++                Some(Term::CondBr(c, t, f)) => {
++                    let (t, f) = (to(t), to(f));
++                    Some(if t == f {
++                        Term::Br(t)
++                    } else {
++                        Term::CondBr(c, t, f)
++                    })
++                }
++                t => t,
++            };
++        }
++        for p in self.blocks[h].phis.clone() {
++            let Op::Phi(incoming) = &self.insts[p as usize].op else {
++                continue;
++            };
++            let (back, mut rest): (Vec<_>, Vec<_>) = incoming
++                .iter()
++                .copied()
++                .partition(|(_, b)| l.latches.contains(b));
++            if back.is_empty() {
++                continue;
++            }
++            let ty = self.insts[p as usize].ty;
++            let joined = self.phi(latch, ty);
++            self.set_phi(joined, back);
++            rest.push((joined, latch));
++            self.insts[p as usize].op = Op::Phi(rest);
++        }
++        self.blocks[latch].term = Some(Term::Br(h));
++    }
++
++    /// Blocks that each either leave the loop or go round again (to the
++    /// latch) decide that in one block they all go to instead; dxil-spirv's
++    /// structurizer trips over two such blocks. Whether anything changed.
++    fn join_latch_exits(&mut self, g: &Graph, l: &Loop) -> bool {
++        let latch = l.latches[0];
++        let mut exit = None;
++        let mut deciders = Vec::new();
++        for &u in &g.order {
++            if !l.body[u] {
++                continue;
++            }
++            if let Some(Term::CondBr(c, t, f)) = self.blocks[u].term {
++                let (x, leaves) = if f == latch && !l.body[t] {
++                    (t, true)
++                } else if t == latch && !l.body[f] {
++                    (f, false)
++                } else {
++                    continue;
++                };
++                if exit.is_some_and(|e| e != x) {
++                    return false;
++                }
++                exit = Some(x);
++                deciders.push((u, c, leaves));
++            }
++        }
++        let Some(x) = exit else { return false };
++        if deciders.len() < 2 {
++            return false;
++        }
++        let j = self.new_block();
++        let bool_t = self.int(1);
++        let leave = self.phi(j, bool_t);
++        let mut incoming = Vec::new();
++        for &(u, c, leaves) in &deciders {
++            let c = if leaves {
++                c
++            } else {
++                let (no, yes) = (self.bool(false), self.bool(true));
++                self.select(u, c, no, yes)
++            };
++            incoming.push((c, u));
++            self.blocks[u].term = Some(Term::Br(j));
++        }
++        self.set_phi(leave, incoming);
++        self.blocks[j].term = Some(Term::CondBr(leave, x, latch));
++        // Phi entries from the deciders now come through `j`.
++        let from: Vec<usize> = deciders.iter().map(|d| d.0).collect();
++        for target in [x, latch] {
++            for p in self.blocks[target].phis.clone() {
++                let Op::Phi(entries) = &self.insts[p as usize].op else {
++                    continue;
++                };
++                let (moved, mut rest): (Vec<_>, Vec<_>) =
++                    entries.iter().copied().partition(|(_, b)| from.contains(b));
++                if moved.is_empty() {
++                    continue;
++                }
++                let ty = self.insts[p as usize].ty;
++                let through = self.phi(j, ty);
++                self.set_phi(through, moved);
++                rest.push((through, j));
++                self.insts[p as usize].op = Op::Phi(rest);
++            }
++        }
++        true
++    }
++
++    /// The loop's exit edges go to one new block, if they went to more than
++    /// one place. Whether anything changed.
++    fn one_exit(&mut self, g: &Graph, l: &Loop) -> bool {
++        let body = &l.body;
++        let (mut exiting, mut targets): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
++        for &u in &g.order {
++            if !body[u] {
++                continue;
++            }
++            for &t in &g.succ[u] {
++                if !body[t] {
++                    if !exiting.contains(&u) {
++                        exiting.push(u);
++                    }
++                    if !targets.contains(&t) {
++                        targets.push(t);
++                    }
++                }
++            }
++        }
++        if targets.len() < 2 {
++            return false;
++        }
++        let way = |t: usize| targets.iter().position(|&x| x == t).unwrap() as u32;
++        let i32t = self.int(32);
++        let exit = self.new_block();
++
++        // Which way each exiting block left, and its exit edges to `exit`.
++        let sel = self.phi(exit, i32t);
++        let mut ways = Vec::new();
++        for &u in &exiting {
++            let from = match self.blocks[u].term {
++                Some(Term::Br(t)) => {
++                    self.blocks[u].term = Some(Term::Br(exit));
++                    self.i32(way(t))
++                }
++                Some(Term::CondBr(c, t, f)) => {
++                    let (out_t, out_f) = (!body[t], !body[f]);
++                    let v = match (out_t, out_f) {
++                        (true, true) if t != f => {
++                            let (a, b) = (self.i32(way(t)), self.i32(way(f)));
++                            self.select(u, c, a, b)
++                        }
++                        (true, _) => self.i32(way(t)),
++                        _ => self.i32(way(f)),
++                    };
++                    let (t, f) = (if out_t { exit } else { t }, if out_f { exit } else { f });
++                    self.blocks[u].term = Some(if t == f {
++                        Term::Br(t)
++                    } else {
++                        Term::CondBr(c, t, f)
++                    });
++                    v
++                }
++                _ => unreachable!("an exiting block without a branch"),
++            };
++            ways.push((from, u));
++        }
++        self.set_phi(sel, ways);
++
++        // The chain: `exit` tests way 0, the next block way 1, ...; the
++        // last test's other side is the last way.
++        let m = targets.len();
++        let mut chain = vec![exit];
++        for _ in 1..m - 1 {
++            chain.push(self.new_block());
++        }
++        let mut reached_from = vec![0usize; m];
++        for k in 0..m - 1 {
++            let kv = self.i32(k as u32);
++            let c = self.cmp(chain[k], pred::EQ, sel, kv);
++            let other = if k + 1 < m - 1 {
++                chain[k + 1]
++            } else {
++                targets[m - 1]
++            };
++            self.blocks[chain[k]].term = Some(Term::CondBr(c, targets[k], other));
++            reached_from[k] = chain[k];
++        }
++        reached_from[m - 1] = chain[m - 2];
++
++        // Phis of the targets take their loop values through `exit`.
++        for (k, &v) in targets.iter().enumerate() {
++            for p in self.blocks[v].phis.clone() {
++                let Op::Phi(incoming) = &self.insts[p as usize].op else {
++                    continue;
++                };
++                let (inner, mut rest): (Vec<_>, Vec<_>) =
++                    incoming.iter().copied().partition(|(_, b)| body[*b]);
++                if inner.is_empty() {
++                    continue;
++                }
++                let ty = self.insts[p as usize].ty;
++                let undef = self.undef(ty);
++                let through = self.phi(exit, ty);
++                let values = exiting
++                    .iter()
++                    .map(|&u| (inner.iter().find(|x| x.1 == u).map_or(undef, |x| x.0), u))
++                    .collect();
++                self.set_phi(through, values);
++                rest.push((through, reached_from[k]));
++                self.insts[p as usize].op = Op::Phi(rest);
++            }
++        }
++
++        // Values defined in the loop and read outside it.
++        let mut def = vec![NONE; self.insts.len()];
++        for (b, blk) in self.blocks.iter().enumerate() {
++            for &i in blk.phis.iter().chain(&blk.body) {
++                def[i as usize] = b;
++            }
++        }
++        let inside =
++            |v: V| matches!(v, V::Inst(i) if def[i as usize] < body.len() && body[def[i as usize]]);
++        let mut escaping: Vec<u32> = Vec::new();
++        let mut note = |v: V| {
++            if let V::Inst(i) = v
++                && inside(v)
++                && !escaping.contains(&i)
++            {
++                escaping.push(i);
++            }
++        };
++        // `g` predates the blocks made here: they are outside the loop.
++        let outside = |b: usize| b >= body.len() || !body[b];
++        for b in 0..self.blocks.len() {
++            if !outside(b) || (b < g.number.len() && !g.reached(b) && !chain.contains(&b)) {
++                continue;
++            }
++            let blk = &self.blocks[b];
++            for &i in &blk.phis {
++                if let Op::Phi(incoming) = &self.insts[i as usize].op {
++                    for &(v, from) in incoming {
++                        if outside(from) {
++                            note(v);
++                        }
++                    }
++                }
++            }
++            for &i in &blk.body {
++                for_each_operand(&self.insts[i as usize].op, &mut note);
++            }
++            if let Some(Term::CondBr(c, ..)) = blk.term {
++                note(c);
++            }
++        }
++        for d in escaping {
++            let ty = self.insts[d as usize].ty;
++            let undef = self.undef(ty);
++            let through = self.phi(exit, ty);
++            let values = exiting
++                .iter()
++                .map(|&u| {
++                    (
++                        if g.dominates(def[d as usize], u) {
++                            V::Inst(d)
++                        } else {
++                            undef
++                        },
++                        u,
++                    )
++                })
++                .collect();
++            self.set_phi(through, values);
++            let swap = |v: V| if v == V::Inst(d) { through } else { v };
++            for b in 0..self.blocks.len() {
++                if !outside(b) {
++                    continue;
++                }
++                for i in self.blocks[b].phis.clone() {
++                    if i == match through {
++                        V::Inst(t) => t,
++                        _ => unreachable!(),
++                    } {
++                        continue;
++                    }
++                    if let Op::Phi(incoming) = &mut self.insts[i as usize].op {
++                        for x in incoming.iter_mut() {
++                            if outside(x.1) {
++                                x.0 = swap(x.0);
++                            }
++                        }
++                    }
++                }
++                for i in self.blocks[b].body.clone() {
++                    map_operands(&mut self.insts[i as usize].op, swap);
++                }
++                if let Some(Term::CondBr(c, t, f)) = self.blocks[b].term {
++                    self.blocks[b].term = Some(Term::CondBr(swap(c), t, f));
++                }
++            }
++        }
++        true
++    }
++}
+diff --git a/crates/larp-shader/src/emit/bitcode/opt.rs b/crates/larp-shader/src/emit/bitcode/opt.rs
+index 48b0b39..666db19 100644
+--- a/crates/larp-shader/src/emit/bitcode/opt.rs
++++ b/crates/larp-shader/src/emit/bitcode/opt.rs
+@@ -617,7 +617,7 @@ fn resolve(repl: &[Option<V>], mut v: V) -> V {
+ }
+ 
+ /// Replaces every value `op` reads by `f` of it.
+-fn map_operands(op: &mut Op, mut f: impl FnMut(V) -> V) {
++pub(super) fn map_operands(op: &mut Op, mut f: impl FnMut(V) -> V) {
+     match op {
+         Op::Bin(_, a, b) | Op::Cmp(_, a, b) | Op::Store(a, b) | Op::AtomicRmw(_, a, b) => {
+             *a = f(*a);
+@@ -5992,6 +5992,20 @@ impl Module {
+                 if self.is_host_table_read(idx) {
+                     return in_header;
+                 }
++                // A constant read through a handle the program picks from the
++                // view heap only runs where the slot holds a constant view: the
++                // scalar load reads the host's table of strides first and reads
++                // the slot as raw bytes where it holds a buffer view. Moved out
++                // of that branch, the read takes a buffer view's descriptor for
++                // a constant view's, and the card fetches from an address that
++                // no allocation owns. A read of a bound constant view has no
++                // such guard and may move.
++                if short.starts_with("cbufferLoadLegacy") {
++                    return in_header
++                        || args
++                            .get(1)
++                            .is_some_and(|&h| self.singleton_binding(h).is_some());
++                }
+                 true
+             }
+             _ => true,
+@@ -10754,6 +10768,109 @@ mod pr3145_tests {
+         assert_eq!(hdr_loads, 1);
+     }
+ 
++    #[test]
++    fn a_constant_read_from_a_heap_slot_stays_in_its_branch_of_a_loop() {
++        let Kit {
++            mut m,
++            b: pre,
++            writes,
++            ..
++        } = kit();
++        let i1t = m.int(1);
++        let i8t = m.int(8);
++        let i32t = m.int(32);
++        let bind_ty = m.named_struct("dx.types.ResBind", vec![i32t, i32t, i32t, i8t]);
++        let props_ty = m.named_struct("dx.types.ResourceProperties", vec![i32t, i32t]);
++        let create_ty = m.func_ty(i32t, vec![i32t, bind_ty, i32t, i1t]);
++        let create = m.function(
++            "dx.op.createHandleFromBinding",
++            create_ty,
++            Some(Attr::ReadNone),
++            false,
++        );
++        let heap_ty = m.func_ty(i32t, vec![i32t, i32t, i1t, i1t]);
++        let create_heap = m.function(
++            "dx.op.createHandleFromHeap",
++            heap_ty,
++            Some(Attr::ReadNone),
++            false,
++        );
++        let ann_ty = m.func_ty(i32t, vec![i32t, i32t, props_ty]);
++        let annotate = m.function("dx.op.annotateHandle", ann_ty, Some(Attr::ReadNone), false);
++        let cb_ty = m.func_ty(i32t, vec![i32t, i32t, i32t]);
++        let cbuffer = m.function(
++            "dx.op.cbufferLoadLegacy.i32",
++            cb_ty,
++            Some(Attr::ReadOnly),
++            false,
++        );
++        let gid_ty = m.func_ty(i32t, vec![i32t]);
++        let gid_fn = m.function("dx.op.groupId.i32", gid_ty, Some(Attr::ReadNone), false);
++
++        let zero = m.i32(0);
++        let one = m.i32(1);
++        let four = m.i32(4);
++        let cbv_kind = m.i8(2);
++        let bind = m.aggregate(bind_ty, &[zero, zero, zero, cbv_kind]);
++        let thirteen = m.i32(13);
++        let size = m.i32(0x1_0000);
++        let props = m.aggregate(props_ty, &[thirteen, size]);
++        let op_create = m.i32(217);
++        let op_heap = m.i32(218);
++        let op_ann = m.i32(216);
++        let op_cb = m.i32(59);
++        let f_false = m.bool(false);
++
++        let hdr = m.new_block();
++        let arm = m.new_block();
++        let latch = m.new_block();
++        let exit = m.new_block();
++        let slot = m.call(pre, gid_fn, vec![zero]);
++        let raw_heap = m.call(pre, create_heap, vec![op_heap, slot, f_false, f_false]);
++        let heap = m.call(pre, annotate, vec![op_ann, raw_heap, props]);
++        let raw_bound = m.call(pre, create, vec![op_create, bind, zero, f_false]);
++        let bound = m.call(pre, annotate, vec![op_ann, raw_bound, props]);
++        m.terminate(pre, Term::Br(hdr));
++
++        let iv = m.phi(hdr, i32t);
++        let constant_view = m.cmp(hdr, pred::EQ, slot, zero);
++        m.terminate(hdr, Term::CondBr(constant_view, arm, latch));
++
++        let from_heap = m.call(arm, cbuffer, vec![op_cb, heap, zero]);
++        let from_bound = m.call(arm, cbuffer, vec![op_cb, bound, zero]);
++        m.call(arm, writes, vec![from_heap, from_bound]);
++        m.terminate(arm, Term::Br(latch));
++
++        let next_iv = m.bin(latch, Bin::Add, iv, one);
++        m.set_phi(iv, vec![(zero, pre), (next_iv, latch)]);
++        let more = m.cmp(latch, pred::IULT, next_iv, four);
++        m.terminate(latch, Term::CondBr(more, hdr, exit));
++        m.terminate(exit, Term::Ret);
++
++        m.optimise(REUSE);
++
++        let reads_in = |b: usize| -> Vec<V> {
++            m.blocks[b]
++                .body
++                .iter()
++                .filter(|&&id| {
++                    matches!(m.insts[id as usize].op, Op::Call(f, _) if m.funcs[f as usize].name == "dx.op.cbufferLoadLegacy.i32")
++                })
++                .map(|&id| V::Inst(id))
++                .collect()
++        };
++        assert_eq!(
++            reads_in(arm),
++            vec![from_heap],
++            "the heap slot's constant read stays behind its check"
++        );
++        assert_eq!(
++            reads_in(pre),
++            vec![from_bound],
++            "the bound constant view's read leaves the loop"
++        );
++    }
++
+     #[test]
+     fn a_join_of_one_value_and_two_equal_joins() {
+         let Diamond {
+diff --git a/crates/larp-shader/src/emit/by_hash.rs b/crates/larp-shader/src/emit/by_hash.rs
+index 464899c..bd871e2 100644
+--- a/crates/larp-shader/src/emit/by_hash.rs
++++ b/crates/larp-shader/src/emit/by_hash.rs
+@@ -11,7 +11,8 @@
+ //!   consulted from [`crate::native::NativeProgram::patched_code`], which every translation
+ //!   path builds its IR from). What follows – IR, structurisation, lowering – then treats the
+ //!   program like any other. The key is the length and FNV-1a of the code, the only bytes
+-//!   that path holds.
++//!   that path holds. Code replaced to keep more in LDS than the title's build of the program
++//!   allocates gets its LDS by the same key ([`LDS_BYTES`]).
+ //! - Lowering rules ([`Rules`], [`TABLE`]): what the lowering does differently for the
+ //!   program ([`rules`], entered in `emit` for every form tried). The key is the first 8
+ //!   bytes of the BLAKE3 hash of the container's `DXIL` part (the console code and its stage
+@@ -94,6 +95,8 @@ pub fn code_key(bytes: &[u8]) -> u64 {
+     })
+ }
+ 
++/// Shared memory required by replacement code on every host, keyed by the same
++/// (length, FNV-1a) as CODE. The last field is the allocation in bytes.
+ const LDS_BYTES: &[(usize, u64, u32)] = include!("by_hash/lds_bytes.rs");
+ 
+ fn lds_rule(len: usize, fnv: u64) -> Option<u32> {
+diff --git a/crates/larp-shader/src/emit/by_hash/idle_lds_reads.rs b/crates/larp-shader/src/emit/by_hash/idle_lds_reads.rs
+index 2834b4a..aeefb88 100644
+--- a/crates/larp-shader/src/emit/by_hash/idle_lds_reads.rs
++++ b/crates/larp-shader/src/emit/by_hash/idle_lds_reads.rs
+@@ -24,6 +24,9 @@
+     0xbc76c37f9fa3672b, // CS_GenerateShadowMasks
+     0x12b0005a30bc18a9, // CS_GenerateShadowMasks_Raytraced
+     0x2cc4c197ee29e291, // CS_Tiling_Generate_Opaque
++    // - CS_TraceShadowRays_ScreenSpaceOnlyFullRes (whole.rs, WaveWide): the read of LDS[0] at
++    //   0x6324, whose address v1 is set to 0 at 0x631c under the EXEC of 0x6318 only.
++    0xeb9a057a81d18c42, // CS_TraceShadowRays_ScreenSpaceOnlyFullRes
+     // - CS_DensityShadowMapMips: three reductions through LDS, each under an EXEC that a
+     //   `v_cmpx_eq_u32` on the lane's coordinate bits narrows in front of an `s_cbranch_execz`
+     //   the translation leaves out (0xf4 / 0xf8 with the reads 0x11c-0x188, 0x1e4 / 0x1e8 with
+@@ -58,4 +61,8 @@
+     0xf8f50ab85e7b10bb, // CS_DrawBatch
+     0xcbf9b65f2249ba96, // CS_CullWaterPatchesUsingCalmingInfo (#3531 / #2404)
+     0xbad01f53f53248e5, // plane-shot LDS fault (#3531 / #2410)
++    // TemporalResolve1_Alpha and CS_CalcRTClassificationListCounts: a group-memory read from
++    // lanes outside EXEC (frontier 96e6ddc, larp PR #4059; via SousaTrashBin/larp 959b4f0).
++    0x34992f2b65a789a5, // TemporalResolve1_Alpha
++    0x67353810417f6c19, // CS_CalcRTClassificationListCounts
+ ]
+diff --git a/crates/larp-shader/src/emit/by_hash/whole.rs b/crates/larp-shader/src/emit/by_hash/whole.rs
+index 316401f..ebdec82 100644
+--- a/crates/larp-shader/src/emit/by_hash/whole.rs
++++ b/crates/larp-shader/src/emit/by_hash/whole.rs
+@@ -244,4 +244,25 @@
+     // this program's group grid, one host wave's tiles of one list, differing from frame to
+     // frame. Under vkd3d-proton the same form lost none.
+     (0x1aa2_47ed_3653_b616, Rule::LocalWaves),
++
++    // megafist-dragon, VODKA #468, via recompdev/tequila 94e3ef88.
++    // CS_RTConstantCostShadowsTileClassificationNormalCones (8 x 8 threads, one console wave): the
++    // classifier of the constant-cost RT local shadows (`rt_local_shadows` medium and above), one
++    // thread per 2 x 2 tiles (16 x 16 render pixels). Without a rule it comes out in the per-half-wave
++    // form on 32-lane hosts (its waterfall reads at 0x2510-0x252c fail the allocation-idiom check).
++    (0x2620_6188_6907_2a85, Rule::WaveWide),
++    // CS_TraceShadowRays_ScreenSpaceOnlyFullRes (8 x 8 threads: one 8 x 8-pixel tile per console
++    // wave), same path. 0x1308-0x1330: `s_bcnt1_i32_b64` of VCC choose the whole tile's path ("some
++    // pixel needs a ray", "every pixel is below the cut-off"); a half-wave would choose for its four
++    // rows alone.
++    (0xeb9a_057a_81d1_8c42, Rule::WaveWide),
++
++    // VGLALALA/vodka-rdna #39 (c72843e4).
++    // CS_RayPrePass_Opaque_SSR and CS_RayPrePass_Alpha, the screen-space reflections' ray
++    // pre-passes (car paint, glass). Run stripped on a host of 32-lane waves, their masks came
++    // out in 4x4 stair-steps: small square blocks in reflections. Run as the console runs them,
++    // every skip kept and the two host waves exchanging, the squares were gone (frontier
++    // 96e6ddc, larp PR #4059; via SousaTrashBin/larp 959b4f0).
++    (0x7168_dd78_1ca7_efb9, Rule::WaveWide),
++    (0xd2b1_69b8_2f67_ec5b, Rule::WaveWide),
+ ]
+diff --git a/crates/larp-shader/src/emit/host.rs b/crates/larp-shader/src/emit/host.rs
+index 8744857..c34536d 100644
+--- a/crates/larp-shader/src/emit/host.rs
++++ b/crates/larp-shader/src/emit/host.rs
+@@ -12,6 +12,27 @@ use super::HostShader;
+ use super::container::SigElement;
+ use crate::dxbc::{Container, FourCC};
+ 
++/// Borrowed inputs to one D3D12 creation call. The GPU layer can protect
++/// this call during offline checks without wrapping Rust code in SEH.
++pub enum PipelineDesc<'a> {
++    Compute(&'a ID3D12Device, &'a D3D12_COMPUTE_PIPELINE_STATE_DESC),
++    Graphics(&'a ID3D12Device, &'a D3D12_GRAPHICS_PIPELINE_STATE_DESC),
++    Stream(&'a ID3D12Device2, &'a D3D12_PIPELINE_STATE_STREAM_DESC),
++}
++
++/// # Safety
++/// All pointers in the descriptor must be valid for the D3D12 call.
++pub unsafe fn create_pipeline(desc: PipelineDesc<'_>) -> windows::core::Result<ID3D12PipelineState> {
++    // SAFETY: the caller keeps the referenced data alive.
++    unsafe {
++        match desc {
++            PipelineDesc::Compute(device, d) => device.CreateComputePipelineState(d),
++            PipelineDesc::Graphics(device, d) => device.CreateGraphicsPipelineState(d),
++            PipelineDesc::Stream(device, d) => device.CreatePipelineState(d),
++        }
++    }
++}
++
+ /// A host device for the checks. One is shared by every thread of a batch
+ /// (`larp` `translate`): `ID3D12Device` is `Send` and `Sync` in the
+ /// `windows` crate and D3D12 devices are free-threaded, pipeline and root
+@@ -21,6 +42,7 @@ use crate::dxbc::{Container, FourCC};
+ /// refused at once can carry each other's messages, or none.
+ pub struct Host {
+     pub device: ID3D12Device,
++    create: unsafe fn(PipelineDesc<'_>) -> windows::core::Result<ID3D12PipelineState>,
+ }
+ 
+ /// What the stage declares that a pipeline must match.
+@@ -69,6 +91,16 @@ fn err(e: windows::core::Error) -> String {
+ }
+ 
+ impl Host {
++    /// # Safety
++    /// `create` must accept any valid descriptor for the supplied device
++    /// and must finish using its borrowed data before returning.
++    pub unsafe fn with_creator(
++        device: ID3D12Device,
++        create: unsafe fn(PipelineDesc<'_>) -> windows::core::Result<ID3D12PipelineState>,
++    ) -> Self {
++        Self { device, create }
++    }
++
+     /// The default adapter, or WARP with `LARP_WARP=1`.
+     pub fn new() -> Result<Self, String> {
+         let warp = std::env::var("LARP_WARP").is_ok_and(|v| v == "1");
+@@ -123,7 +155,7 @@ impl Host {
+                     sm.HighestShaderModel.0
+                 ));
+             }
+-            Ok(Host { device })
++            Ok(Host { device, create: create_pipeline })
+         }
+     }
+ 
+@@ -266,7 +298,8 @@ impl Host {
+         };
+         let _zone = larp_tracy::zone!("pipeline: create (compute)");
+         // SAFETY: the description points at live data.
+-        unsafe { self.device.CreateComputePipelineState(&desc) }.map_err(|e| self.explained(e))
++        unsafe { (self.create)(PipelineDesc::Compute(&self.device, &desc)) }
++            .map_err(|e| self.explained(e))
+     }
+ 
+     /// The error with the debug layer's messages since the last call, if
+@@ -385,7 +418,7 @@ impl Host {
+         }
+         let _zone = larp_tracy::zone!("pipeline: create (graphics)");
+         // SAFETY: the description points at live data.
+-        let pso = unsafe { self.device.CreateGraphicsPipelineState(&desc) };
++        let pso = unsafe { (self.create)(PipelineDesc::Graphics(&self.device, &desc)) };
+         pso.map_err(err)
+     }
+ 
+@@ -497,7 +530,7 @@ impl Host {
+         let device: ID3D12Device2 = self.device.cast().map_err(err)?;
+         let _zone = larp_tracy::zone!("pipeline: create (mesh)");
+         // SAFETY: the stream points at live data and outlives the call.
+-        unsafe { device.CreatePipelineState(&desc) }.map_err(err)
++        unsafe { (self.create)(PipelineDesc::Stream(&device, &desc)) }.map_err(err)
+     }
+ }
+ 
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+index 50a04d5..e1230f9 100644
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -3015,6 +3015,38 @@ thread_local! {
+ }
+ 
+ /// Whether the host GPU is AMD; see [`set_host_amd`].
++static HOST_RDNA2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Tells the translator whether the host GPU is an RX 6000 card (RDNA 2,
++/// [`super::rdna2_device`]): the AMD-only forms not yet run there are off by default then
++/// (`LARP_KILLS_GO_ON`).
++pub fn set_host_rdna2(on: bool) {
++    HOST_RDNA2.store(on, std::sync::atomic::Ordering::Relaxed);
++}
++
++/// Whether [`set_host_rdna2`] said the host GPU is an RDNA 2 card.
++pub fn host_is_rdna2() -> bool {
++    HOST_RDNA2.load(std::sync::atomic::Ordering::Relaxed)
++}
++
++/// A switch that is on for AMD hosts and off for others unless `name` says `0` or `1`.
++fn amd_switch(name: &str) -> bool {
++    match std::env::var(name).ok().as_deref().map(str::trim) {
++        Some("1") => true,
++        Some("0") => false,
++        _ => host_is_amd(),
++    }
++}
++
++/// `LARP_PLAIN_INTS`: bit fields, 24-bit multiply-adds and high products as shifts, masks and
++/// 64-bit multiplies (as larp writes them), not as `Ubfe`, `Ibfe`, `UMad`, `IMad`, `UMul`
++/// and `IMul`: with those, `amdxc64` crashed compiling the ray tracing resolve programs
++/// (`+0xe8f875`, a write to `0x2000000c`; RX 7900 XTX).
++pub fn plain_ints_enabled() -> bool {
++    amd_switch("LARP_PLAIN_INTS")
++}
++
++
+ static HOST_IS_AMD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ /// Records whether the host GPU is AMD (for Windows `amdxc64` workarounds).
+@@ -3036,7 +3068,7 @@ pub fn coherent_views_enabled() -> bool {
+ }
+ 
+ pub fn bvh_fences_enabled() -> bool {
+-    host_is_amd()
++    amd_switch("LARP_BVH_FENCES")
+ }
+ 
+ fn bvh_atomic_fence_for(amd: bool, name: &str, spilled: impl FnOnce() -> bool) -> bool {
+@@ -3316,6 +3348,25 @@ thread_local! {
+     static LANE_PAIRS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+     /// See [`with_quad_mask`].
+     static QUAD_MASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    /// See [`with_kills_going_on`].
++    static KILLS_GO_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// [from larp #3535] Runs `f` with every lane of a pixel program going on past its kills
++/// ([`Lower::quad_live`] taken as true everywhere): no lane asks its quad and none leaves at
++/// the kill, the killed ones run on until the export, which discards them. The lanes that go
++/// on keep their quad partners, so what they sample past the kill has its derivatives; the
++/// lanes of a quad without a live lane run on where the console's are out of EXEC, as at a
++/// kill inside a per-lane branch.
++pub(super) fn with_kills_going_on<R>(f: impl FnOnce() -> R) -> R {
++    struct Restore(bool);
++    impl Drop for Restore {
++        fn drop(&mut self) {
++            KILLS_GO_ON.set(self.0);
++        }
++    }
++    let _restore = Restore(KILLS_GO_ON.replace(true));
++    f()
+ }
+ 
+ /// Runs `f` with pixel programs lowered as their quad mask variant
+@@ -3343,9 +3394,7 @@ pub(super) fn with_lane_pairs<R>(f: impl FnOnce() -> R) -> R {
+     r
+ }
+ 
+-pub(super) fn in_lane_pairs() -> bool {
+-    LANE_PAIRS.get()
+-}
++
+ 
+ /// Whether an instruction of this name samples with implicit derivatives, which the console
+ /// takes from the lanes of a quad (in a compute program: [`Lower::quad_lanes`]).
+@@ -3444,22 +3493,27 @@ thread_local! {
+     static FORCED_WAVE32: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+ }
+ 
+-/// Whether the host runs waves of 64 lanes as its widest, and so (AMD RDNA) waves of 32
+-/// too: a program may then also be translated with the forms for 32 lanes
+-/// ([`with_forced_wave32`]).
++/// Whether the host's widest waves are 64 lanes, and so (AMD RDNA) it runs waves of 32 too.
+ pub(super) fn host_runs_wave64() -> bool {
+     HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 64
+ }
+ 
+-/// Runs `f` (one program's translation) with the forms for a host of 32-lane waves, on a
+-/// host whose widest waves are 64 lanes: for a program that does not translate for 64
+-/// lanes. What it makes declares its wave size (`WaveSize(32)`, or 64 where it still needs
+-/// them), which such a host takes either way.
++/// Runs `f` (one program's translation) with the forms for a host of 32-lane waves, for a
++/// program that does not translate for 64 lanes. What it makes declares its wave size.
+ pub(super) fn with_forced_wave32<R>(f: impl FnOnce() -> R) -> R {
+-    let was = FORCED_WAVE32.replace(true);
+-    let r = f();
+-    FORCED_WAVE32.set(was);
+-    r
++    struct Restore(bool);
++    impl Drop for Restore {
++        fn drop(&mut self) {
++            FORCED_WAVE32.set(self.0);
++        }
++    }
++    let _restore = Restore(FORCED_WAVE32.replace(true));
++    f()
++}
++
++/// Whether this thread translates for lane pairs ([`LANE_PAIRS`]).
++pub(super) fn in_lane_pairs() -> bool {
++    LANE_PAIRS.get()
+ }
+ 
+ pub(super) fn reads_mask_as_data(st: &Structured, i: &Inst) -> bool {
+@@ -3718,6 +3772,13 @@ impl<'a> Lower<'a> {
+             s.flags |= flags::EARLY_DEPTH;
+         }
+         s.ordered_views = super::by_hash::current_lowering().ordered_views;
++        if matches!(x.native.stage, HwStage::Cs) && coherent_views_enabled() {
++            let insts = || p.blocks.iter().flat_map(|b| &b.insts);
++            let memory = |i: &Inst| matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. });
++            s.coherent_views = insts().any(|i| i.name() == "s_barrier")
++                && insts().any(|i| memory(i) && i.name().contains("load"))
++                && insts().any(|i| memory(i) && (i.name().contains("store") || i.name().contains("atomic")));
++        }
+         let insts = || p.blocks.iter().flat_map(|b| &b.insts);
+         let writes_uavs = insts().any(|i| {
+             matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
+@@ -3741,6 +3802,7 @@ impl<'a> Lower<'a> {
+         let mut gone_slot: Option<u32> = None;
+         if let StageIo::Cs(cs) = x.native.io {
+             s.threads = Some(cs.threads);
++            // (by hash: more than the header's, for code that keeps more there: `LDS_BYTES`)
+             s.lds_dwords = super::by_hash::lds_bytes(&x.native.code, &cs) / 4;
+             // by hash: the LDS the program's own arrays take, short of what the console allocates
+             let own_barriers = super::by_hash::current_lowering().own_barriers;
+@@ -6498,7 +6560,7 @@ impl<'a> Lower<'a> {
+     /// does: the shift is arithmetic then.
+     fn bfe(&mut self, a: V, off: V, width: V, signed: bool) -> V {
+         let c = self.cur;
+-        if let Some(w) = self.s.m.int_value(width) {
++        if let Some(w) = self.s.m.int_value(width).filter(|_| !plain_ints_enabled()) {
+             let w = w as u32;
+             if w == 0 {
+                 return self.s.m.i32(0);
+@@ -6787,6 +6849,17 @@ impl<'a> Lower<'a> {
+     /// The high dword of a 32 Ã— 32-bit product.
+     fn mul_hi(&mut self, a: V, b: V, signed: bool) -> V {
+         let c = self.cur;
++        if plain_ints_enabled() {
++            let i64t = self.s.m.int(64);
++            let ext = if signed { Cast::SExt } else { Cast::ZExt };
++            let a = self.s.m.cast(c, ext, a, i64t);
++            let b = self.s.m.cast(c, ext, b, i64t);
++            let m = self.s.m.bin(c, Bin::Mul, a, b);
++            let k32 = self.s.m.int_const(i64t, 32);
++            let hi = self.s.m.bin(c, Bin::LShr, m, k32);
++            self.s.flags |= flags::INT64;
++            return self.s.m.cast(c, Cast::Trunc, hi, self.s.t.i32);
++        }
+         let i32t = self.s.t.i32;
+         let pair = self.s.m.named_struct("dx.types.twoi32", vec![i32t; 2]);
+         let opcode = if signed { 41 } else { 42 };
+@@ -8561,6 +8634,13 @@ impl<'a> Lower<'a> {
+         if !self.s.pixel || at != Some(self.cur_ir) {
+             return Ok(t);
+         }
++        if KILLS_GO_ON.get() {
++            // ([`with_kills_going_on`]: no lane asks its quad)
++            if self.quad_live_on.insert(v) {
++                LIVE_QUADS.with(|n| n.set([n.get()[0], n.get()[1] + 1]));
++            }
++            return Ok(t);
++        }
+         let whole = self.quad_whole.get_or_insert_with(|| quad_blocks(self.x.st));
+         let live = self.x.st.masks.get(&v).copied();
+         let (true, Some(live)) = (whole.as_ref().is_some_and(|w| w[self.cur_ir]), live) else {
+@@ -9437,6 +9517,13 @@ impl<'a> Lower<'a> {
+         Ok(())
+     }
+ 
++    /// A device memory (UAV) fence, without a wait.
++    fn memory_fence(&mut self) {
++        let mode = self.s.m.i32(2);
++        let void = self.s.t.void;
++        self.s.op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
++    }
++
+     /// The two host waves of a console wave meet (a group barrier with a shared-memory
+     /// fence): LDS writes before are seen by reads after.
+     fn lds_meeting(&mut self) {
+@@ -13991,15 +14078,13 @@ impl<'a> Lower<'a> {
+                 let (off, width) = (k(self, 0), k(self, 24));
+                 let a = self.bfe(a, off, width, signed);
+                 let b = self.bfe(b, off, width, signed);
+-                let opcode = if signed { 48 } else { 49 };
+-                self.s.op(
+-                    c,
+-                    "tertiary.i32",
+-                    Attr::ReadNone,
+-                    self.s.t.i32,
+-                    opcode,
+-                    &[a, b, d],
+-                )
++                if plain_ints_enabled() {
++                    let m = self.s.m.bin(c, Bin::Mul, a, b);
++                    self.s.m.bin(c, Bin::Add, m, d)
++                } else {
++                    let opcode = if signed { 48 } else { 49 };
++                    self.s.op(c, "tertiary.i32", Attr::ReadNone, self.s.t.i32, opcode, &[a, b, d])
++                }
+             }
+             "v_min3_i32" | "v_max3_i32" | "v_min3_u32" | "v_max3_u32" | "v_med3_i32"
+             | "v_med3_u32" => {
+@@ -17824,6 +17909,9 @@ mod color_output_tests {
+     }
+ }
+ 
++#[cfg(test)]
++mod translation_tests;
++
+ #[cfg(test)]
+ mod int_image_load_tests {
+     use crate::native::{
+@@ -17833,7 +17921,7 @@ mod int_image_load_tests {
+ 
+     const S_ENDPGM: u32 = 0xBF81_0000;
+ 
+-    const fn s_mov_b32(sdst: u8, src0: u8) -> u32 {
++    pub(super) const fn s_mov_b32(sdst: u8, src0: u8) -> u32 {
+         0xBE80_0000 | (sdst as u32) << 16 | 0x03 << 8 | src0 as u32
+     }
+ 
+@@ -17851,15 +17939,15 @@ mod int_image_load_tests {
+         ]
+     }
+ 
+-    const fn vop1(op: u16, vdst: u8, src0: u16) -> u32 {
++    pub(super) const fn vop1(op: u16, vdst: u8, src0: u16) -> u32 {
+         0x7E00_0000 | (vdst as u32) << 17 | (op as u32) << 9 | (src0 as u32 & 0x1FF)
+     }
+ 
+-    const fn vop2(op: u8, vdst: u8, vsrc1: u8, src0: u16) -> u32 {
++    pub(super) const fn vop2(op: u8, vdst: u8, vsrc1: u8, src0: u16) -> u32 {
+         (op as u32) << 25 | (vdst as u32) << 17 | (vsrc1 as u32) << 9 | (src0 as u32 & 0x1FF)
+     }
+ 
+-    const fn vop3(op: u16, vdst: u8, src0: u16, src1: u16, src2: u16) -> [u32; 2] {
++    pub(super) const fn vop3(op: u16, vdst: u8, src0: u16, src1: u16, src2: u16) -> [u32; 2] {
+         [
+             0x35 << 26 | (op as u32 & 0x3FF) << 16 | vdst as u32,
+             (src2 as u32 & 0x1FF) << 18 | (src1 as u32 & 0x1FF) << 9 | (src0 as u32 & 0x1FF),
+@@ -17895,11 +17983,7 @@ mod int_image_load_tests {
+         ]
+     }
+ 
+-    fn emit_image_load_cs_with(load: [u32; 2], body: &[u32]) -> Vec<u8> {
+-        lower_image_load_cs_with(load, body).dxil
+-    }
+-
+-    fn lower_image_load_cs_with(load: [u32; 2], body: &[u32]) -> super::Lowered {
++    pub(super) fn image_program(body: &[u32]) -> NativeProgram {
+         // s0..s3: root constants -> v1..v4 (v1,v2 = 2D coords, v3 = mip/aux, v4 = aux2)
+         // s4: UAV output table -> s[8:11]
+         // s6: SRV image table  -> s[16:23]
+@@ -17909,12 +17993,11 @@ mod int_image_load_tests {
+         for i in 0..4u8 {
+             words.push(vop1(0x001, i + 1, i as u16));
+         }
+-        words.extend_from_slice(&load);
+         words.extend_from_slice(body);
+         words.extend_from_slice(&buffer_store_dword(0, 8, 0));
+         words.push(S_ENDPGM);
+ 
+-        let native = NativeProgram {
++        NativeProgram {
+             stage: HwStage::Cs,
+             wave64: false,
+             vgprs: 8,
+@@ -17971,15 +18054,17 @@ mod int_image_load_tests {
+                 threads: [1, 1, 1],
+             }),
+             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+-        };
+-        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+-        let st = structure::structure(&p).expect("structure");
+-        let res = resource::track(&p, &native.layout, native.stage, Some(&st))
++        }
++    }
++
++    fn lower_program(native: &NativeProgram, p: &ir::Program) -> super::Lowered {
++        let st = structure::structure(p).expect("structure");
++        let res = resource::track(p, &native.layout, native.stage, Some(&st))
+             .expect("resource::track");
+-        let stage_io = io::raise(&p, &native).expect("io::raise");
++        let stage_io = io::raise(p, native).expect("io::raise");
+         super::lower(&super::Parts {
+-            native: &native,
+-            p: &p,
++            native,
++            p,
+             st: &st,
+             io: &stage_io,
+             res: &res,
+@@ -17991,6 +18076,16 @@ mod int_image_load_tests {
+         .expect("lower")
+     }
+ 
++    pub(super) fn emit_program(native: &NativeProgram, p: &ir::Program) -> Vec<u8> {
++        lower_program(native, p).dxil
++    }
++
++    fn lower_image_load_cs_with(load: [u32; 2], body: &[u32]) -> super::Lowered {
++        let native = image_program(&[&load[..], body].concat());
++        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
++        lower_program(&native, &p)
++    }
++
+     /// The program's user data and DXIL, lowered with user-data rows adding the host's zero
+     /// (`wanted`) or not.
+     fn lower_with_user_zero(wanted: bool) -> (Vec<super::UserData>, Vec<u8>) {
+@@ -18151,99 +18246,18 @@ mod int_image_load_tests {
+         }
+     }
+ 
+-    fn emit_image_load_cs(body: &[u32]) -> Vec<u8> {
+-        emit_image_load_cs_with(image_load_2d(5, 1, 16, 1), body)
++    fn emit_image_load_cs_with(load: [u32; 2], body: &[u32]) -> Vec<u8> {
++        let native = image_program(&[&load[..], body].concat());
++        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
++        emit_program(&native, &p)
+     }
+ 
+-    /// Extract symbol and named-struct strings from a DXIL bitcode stream
+-    /// produced by `emit::bitcode::Module` (unabbreviated LLVM 3.7 records).
+-    fn dxil_names(dxil: &[u8]) -> Vec<String> {
+-        // Bitcode begins at the `BC\xc0\xde` magic inside the DXIL part.
+-        let start = dxil
+-            .windows(4)
+-            .position(|w| w == b"BC\xc0\xde")
+-            .expect("BC magic in DXIL");
+-        let bc = &dxil[start + 4..];
+-        struct Bits<'a> {
+-            data: &'a [u8],
+-            pos: usize,
+-        }
+-        impl Bits<'_> {
+-            fn read(&mut self, n: usize) -> u64 {
+-                let mut v = 0u64;
+-                for i in 0..n {
+-                    let byte = self.data[self.pos / 8];
+-                    let bit = (byte >> (self.pos % 8)) & 1;
+-                    v |= u64::from(bit) << i;
+-                    self.pos += 1;
+-                }
+-                v
+-            }
+-            fn vbr(&mut self, width: usize) -> u64 {
+-                let mask = (1u64 << (width - 1)) - 1;
+-                let mut v = 0u64;
+-                let mut shift = 0;
+-                loop {
+-                    let chunk = self.read(width);
+-                    v |= (chunk & mask) << shift;
+-                    if chunk >> (width - 1) == 0 {
+-                        return v;
+-                    }
+-                    shift += width - 1;
+-                }
+-            }
+-            fn align32(&mut self) {
+-                let rem = self.pos % 32;
+-                if rem != 0 {
+-                    self.pos += 32 - rem;
+-                }
+-            }
+-        }
+-        let mut b = Bits { data: bc, pos: 0 };
+-        let mut stack: Vec<(u64, usize)> = Vec::new();
+-        let mut names = Vec::new();
+-        while b.pos + 2 <= bc.len() * 8 {
+-            let width = stack.last().map_or(2, |s| s.1);
+-            let abbrev = b.read(width);
+-            match abbrev {
+-                0 => {
+-                    b.align32();
+-                    if stack.pop().is_none() {
+-                        break;
+-                    }
+-                }
+-                1 => {
+-                    let id = b.vbr(8);
+-                    let new_width = b.vbr(4) as usize;
+-                    b.align32();
+-                    let _len_words = b.read(32);
+-                    stack.push((id, new_width));
+-                }
+-                3 => {
+-                    let code = b.vbr(6);
+-                    let n = b.vbr(6) as usize;
+-                    let mut ops = Vec::with_capacity(n);
+-                    for _ in 0..n {
+-                        ops.push(b.vbr(6));
+-                    }
+-                    let blk = stack.last().map(|s| s.0);
+-                    if blk == Some(14) && code == 1 && ops.len() > 1 {
+-                        // VALUE_SYMTAB_BLOCK: [val_id, chars...]
+-                        let s: String = ops[1..].iter().map(|&c| c as u8 as char).collect();
+-                        names.push(s);
+-                    } else if blk == Some(17) && code == 19 && !ops.is_empty() {
+-                        // TYPE_BLOCK STRUCT_NAME: [chars...]
+-                        let s: String = ops.iter().map(|&c| c as u8 as char).collect();
+-                        names.push(s);
+-                    }
+-                }
+-                _ => break,
+-            }
+-        }
+-        names
++    pub(super) fn emit_image_load_cs(body: &[u32]) -> Vec<u8> {
++        emit_image_load_cs_with(image_load_2d(5, 1, 16, 1), body)
+     }
+ 
+-    fn dxil_records(dxil: &[u8], mut visit: impl FnMut(u64, u64, &[u64])) {
++    /// Visit the unabbreviated LLVM 3.7 records produced by emit::bitcode::Module.
++    pub(super) fn dxil_records(dxil: &[u8], mut visit: impl FnMut(u64, u64, &[u64])) {
+         // Bitcode begins at the `BC\xc0\xde` magic inside the DXIL part.
+         let start = dxil
+             .windows(4)
+@@ -18318,124 +18332,19 @@ mod int_image_load_tests {
+         }
+     }
+ 
+-    fn scalar_bits(build: impl FnOnce(&mut super::Shader, usize) -> super::V) -> u32 {
+-        let mut shader = super::Shader::new(false);
+-        let c = shader.entry;
+-        let result = build(&mut shader, c);
+-        shader.m.terminate(c, super::Term::Ret);
+-        let mut values = Vec::<u32>::new();
+-        let mut constants = 0;
+-        dxil_records(&shader.m.write(), |block, code, ops| {
+-            let read = |i: usize| values[values.len() - ops[i] as usize];
+-            let f = |i| f32::from_bits(read(i));
+-            let bits = match (block, code) {
+-                (11, 4) => {
+-                    let n = (ops[0] >> 1) as u32;
+-                    if ops[0] & 1 == 0 { n } else { n.wrapping_neg() }
+-                }
+-                (11, 6) => ops[0] as u32,
+-                (12, 1) => {
+-                    constants = values.len();
+-                    return;
+-                }
+-                (12, 2) if ops[2] == super::Bin::Sub as u64 => (f(0) - f(1)).to_bits(),
+-                (12, 2) if ops[2] == super::Bin::Add as u64 => (f(0) + f(1)).to_bits(),
+-                (12, 3) if ops[2] == super::Cast::Bitcast as u64 => read(0),
+-                (12, 28) if ops[2] == u64::from(super::pred::OLE) => u32::from(f(0) <= f(1)),
+-                (12, 28) if ops[2] == u64::from(super::pred::OGE) => u32::from(f(0) >= f(1)),
+-                (12, 29) => read(usize::from(read(2) == 0)),
+-                (12, 34) if read(4) == 27 => f(5).floor().to_bits(),
+-                (12, 10) => return,
+-                (12, _) => panic!("unexpected scalar instruction {code}: {ops:?}"),
++    pub(super) fn dxil_names(dxil: &[u8]) -> Vec<String> {
++        let mut names = Vec::new();
++        dxil_records(dxil, |block, code, ops| {
++            let chars = match (block, code) {
++                (14, 1) => &ops[1..], // VALUE_SYMTAB entry
++                (17, 19) => ops,      // STRUCT_NAME
+                 _ => return,
+             };
+-            values.push(bits);
++            names.push(chars.iter().map(|&c| c as u8 as char).collect());
+         });
+-        match result {
+-            super::V::Inst(i) => values[constants + i as usize],
+-            super::V::Const(i) => values[i as usize],
+-            _ => unreachable!(),
+-        }
+-    }
+-
+-    #[test]
+-    fn round_rpi_handles_both_sides_of_ties_and_large_odd_integers() {
+-        for x in [
+-            -8_388_609.0f32,
+-            -1.5,
+-            -0.5,
+-            0.5,
+-            1.5,
+-            8_388_609.0,
+-            16_777_215.0,
+-        ] {
+-            for a in [x.next_down(), x, x.next_up()] {
+-                let bits = scalar_bits(|s, c| {
+-                    let input = s.m.f32(a.to_bits());
+-                    super::round_rpi(s, c, input)
+-                });
+-                assert_eq!(
+-                    f32::from_bits(bits) as i32,
+-                    (f64::from(a) + 0.5).floor() as i32,
+-                    "{a}"
+-                );
+-            }
+-        }
+-    }
+-
+-    #[test]
+-    fn move_and_select_modifiers_match_integer_masks() {
+-        // v_mov_b32 v0, -abs(v1) must clear the sign before flipping it.
+-        let [lo, hi] = vop3(0x181, 0, 257, 0, 0);
+-        let mov = emit_image_load_cs(&[lo | 1 << 8, hi | 1 << 29]);
+-        let [a0, a1] = vop3(0x11b, 6, 257, 255, 0);
+-        let [x0, x1] = vop3(0x11d, 0, 262, 255, 0);
+-        let masks = emit_image_load_cs(&[a0, a1, 0x7fff_ffff, x0, x1, 0x8000_0000]);
+-        assert!(mov == masks, "modified move differs from AND then XOR");
+-
+-        // v_cndmask_b32 v0, -v1, abs(v2), vcc. The mask is a separate operand.
+-        let cmp = 0x7c00_0000 | 0xc2 << 17 | 3 << 9 | 128;
+-        let [lo, hi] = vop3(0x101, 0, 257, 258, 106);
+-        let selected = emit_image_load_cs(&[cmp, lo | 2 << 8, hi | 1 << 29]);
+-        let [x0, x1] = vop3(0x11d, 6, 257, 255, 0);
+-        let [a0, a1] = vop3(0x11b, 7, 258, 255, 0);
+-        let masks = emit_image_load_cs(&[
+-            cmp,
+-            x0,
+-            x1,
+-            0x8000_0000,
+-            a0,
+-            a1,
+-            0x7fff_ffff,
+-            vop2(1, 0, 7, 262),
+-        ]);
+-        assert!(
+-            selected == masks,
+-            "select modified the wrong arm or used float arithmetic"
+-        );
+-    }
+-
+-    #[test]
+-    fn modifiers_follow_sdwa_and_dpp_and_keep_output_clamp() {
+-        // v_mov_b32 v0, -v1 with either SDWA (high word) or DPP (quad permutation).
+-        // The same selection followed by a separate XOR must give the same DXIL.
+-        for (src, ext) in [
+-            (0xf9, 5 << 16 | 6 << 8 | 1),
+-            (0xfa, 0xff00_0000 | 0xb1 << 8 | 1),
+-        ] {
+-            let mov = emit_image_load_cs(&[vop1(1, 0, src), ext | 1 << 20]);
+-            let [x0, x1] = vop3(0x11d, 0, 262, 255, 0);
+-            let masks = emit_image_load_cs(&[vop1(1, 6, src), ext, x0, x1, 0x8000_0000]);
+-            assert!(mov == masks, "wrong modifier order on src0 {src:#x}");
+-        }
+-
+-        let cmp = 0x7c00_0000 | 0xc2 << 17 | 3 << 9 | 128;
+-        let [lo, hi] = vop3(0x101, 0, 257, 258, 106);
+-        let clamped = emit_image_load_cs(&[cmp, lo | 1 << 15, hi | 1 << 29]);
+-        assert!(dxil_names(&clamped).iter().any(|n| n == "dx.op.unary.f32"));
++        names
+     }
+ 
+-
+     #[test]
+     fn int_image_load_emits_texture_load_i32() {
+         // v_cvt_f32_u32 v0, v5
+diff --git a/crates/larp-shader/src/emit/lower/translation_tests.rs b/crates/larp-shader/src/emit/lower/translation_tests.rs
+new file mode 100644
+index 0000000..0abf3fa
+--- /dev/null
++++ b/crates/larp-shader/src/emit/lower/translation_tests.rs
+@@ -0,0 +1,202 @@
++//! Instruction lowering checks using the image-load fixture's root constants and UAV sink.
++
++use super::int_image_load_tests::{
++    dxil_names, dxil_records, emit_image_load_cs, emit_program, image_program, s_mov_b32, vop1,
++    vop2, vop3,
++};
++use crate::emit::validator::Validator;
++use crate::ir;
++use crate::native::{HwStage, StageIo};
++
++// Evaluate the short, straight-line expressions emitted by the two helpers
++// below. LLVM operand IDs count back from the next value. Keep raw bits so
++// sign, NaN payload and the two zeros are observable without a GPU.
++fn scalar_bits(build: impl FnOnce(&mut super::Shader, usize) -> super::V) -> u32 {
++    let mut shader = super::Shader::new(false);
++    let c = shader.entry;
++    let result = build(&mut shader, c);
++    shader.m.terminate(c, super::Term::Ret);
++    let mut values = Vec::<u32>::new();
++    let mut constants = 0;
++    dxil_records(&shader.m.write(), |block, code, ops| {
++        let read = |i: usize| values[values.len() - ops[i] as usize];
++        let f = |i| f32::from_bits(read(i));
++        let bits = match (block, code) {
++            (11, 4) => {
++                let n = (ops[0] >> 1) as u32;
++                if ops[0] & 1 == 0 { n } else { n.wrapping_neg() }
++            }
++            (11, 6) => ops[0] as u32,
++            (12, 1) => {
++                constants = values.len();
++                return;
++            }
++            (12, 2) if ops[2] == super::Bin::Sub as u64 => (f(0) - f(1)).to_bits(),
++            (12, 2) if ops[2] == super::Bin::Add as u64 => (f(0) + f(1)).to_bits(),
++            (12, 3) if ops[2] == super::Cast::Bitcast as u64 => read(0),
++            (12, 28) if ops[2] == u64::from(super::pred::OLE) => u32::from(f(0) <= f(1)),
++            (12, 28) if ops[2] == u64::from(super::pred::OGE) => u32::from(f(0) >= f(1)),
++            (12, 29) => read(usize::from(read(2) == 0)),
++            (12, 34) if read(4) == 27 => f(5).floor().to_bits(),
++            (12, 10) => return,
++            (12, _) => panic!("unexpected scalar instruction {code}: {ops:?}"),
++            _ => return,
++        };
++        values.push(bits);
++    });
++    match result {
++        super::V::Inst(i) => values[constants + i as usize],
++        super::V::Const(i) => values[i as usize],
++        _ => unreachable!(),
++    }
++}
++
++#[test]
++fn ray_start_clamps_before_validation_and_preserves_nan_bits() {
++    for x in [
++        f32::NEG_INFINITY,
++        -3.0,
++        -0.0,
++        0.0,
++        0.25,
++        f32::INFINITY,
++        f32::from_bits(0xff80_0123),
++        f32::from_bits(0x7fc0_1234),
++    ] {
++        let bits = scalar_bits(|s, c| {
++            let input = s.m.i32(x.to_bits());
++            super::rayquery::clamp_tmin(s, c, input)
++        });
++        assert_eq!(bits, if x <= 0.0 { 0 } else { x.to_bits() });
++        let start = f32::from_bits(bits);
++        assert!(start.is_nan() || start > -1.0);
++        assert_eq!(start <= 0.0, x <= 0.0);
++    }
++}
++
++#[test]
++fn round_rpi_handles_both_sides_of_ties_and_large_odd_integers() {
++    for x in [
++        -8_388_609.0f32,
++        -1.5,
++        -0.5,
++        0.5,
++        1.5,
++        8_388_609.0,
++        16_777_215.0,
++    ] {
++        for a in [x.next_down(), x, x.next_up()] {
++            let bits = scalar_bits(|s, c| {
++                let input = s.m.f32(a.to_bits());
++                super::round_rpi(s, c, input)
++            });
++            assert_eq!(
++                f32::from_bits(bits) as i32,
++                (f64::from(a) + 0.5).floor() as i32,
++                "{a}"
++            );
++        }
++    }
++}
++
++#[test]
++fn move_and_select_modifiers_match_integer_masks() {
++    // v_mov_b32 v0, -abs(v1) must clear the sign before flipping it.
++    let [lo, hi] = vop3(0x181, 0, 257, 0, 0);
++    let mov = emit_image_load_cs(&[lo | 1 << 8, hi | 1 << 29]);
++    let [a0, a1] = vop3(0x11b, 6, 257, 255, 0);
++    let [x0, x1] = vop3(0x11d, 0, 262, 255, 0);
++    let masks = emit_image_load_cs(&[a0, a1, 0x7fff_ffff, x0, x1, 0x8000_0000]);
++    assert!(mov == masks, "modified move differs from AND then XOR");
++
++    // v_cndmask_b32 v0, -v1, abs(v2), vcc. The mask is a separate operand.
++    let cmp = 0x7c00_0000 | 0xc2 << 17 | 3 << 9 | 128;
++    let [lo, hi] = vop3(0x101, 0, 257, 258, 106);
++    let selected = emit_image_load_cs(&[cmp, lo | 2 << 8, hi | 1 << 29]);
++    let [x0, x1] = vop3(0x11d, 6, 257, 255, 0);
++    let [a0, a1] = vop3(0x11b, 7, 258, 255, 0);
++    let masks = emit_image_load_cs(&[
++        cmp,
++        x0,
++        x1,
++        0x8000_0000,
++        a0,
++        a1,
++        0x7fff_ffff,
++        vop2(1, 0, 7, 262),
++    ]);
++    assert!(
++        selected == masks,
++        "select modified the wrong arm or used float arithmetic"
++    );
++}
++
++#[test]
++fn modifiers_follow_sdwa_and_dpp_and_keep_output_clamp() {
++    // v_mov_b32 v0, -v1 with either SDWA (high word) or DPP (quad permutation).
++    // The same selection followed by a separate XOR must give the same DXIL.
++    for (src, ext) in [
++        (0xf9, 5 << 16 | 6 << 8 | 1),
++        (0xfa, 0xff00_0000 | 0xb1 << 8 | 1),
++    ] {
++        let mov = emit_image_load_cs(&[vop1(1, 0, src), ext | 1 << 20]);
++        let [x0, x1] = vop3(0x11d, 0, 262, 255, 0);
++        let masks = emit_image_load_cs(&[vop1(1, 6, src), ext, x0, x1, 0x8000_0000]);
++        assert!(mov == masks, "wrong modifier order on src0 {src:#x}");
++    }
++
++    let cmp = 0x7c00_0000 | 0xc2 << 17 | 3 << 9 | 128;
++    let [lo, hi] = vop3(0x101, 0, 257, 258, 106);
++    let clamped = emit_image_load_cs(&[cmp, lo | 1 << 15, hi | 1 << 29]);
++    assert!(dxil_names(&clamped).iter().any(|n| n == "dx.op.unary.f32"));
++}
++
++#[test]
++fn array_lod_reads_only_spatial_vgprs() {
++    use crate::gfx10::{Fields, Operand};
++
++    let mut validator = Validator::default_path().map(|path| Validator::load(Some(&path)).unwrap());
++    for (dim, a16, count) in [(4, false, 1), (5, false, 2), (4, true, 1), (5, true, 1)] {
++        // End exactly at v255. A phantom array slice would make IR
++        // construction reject the query before the emitter can see it.
++        let first = (256_u16 - u16::from(count)) as u8;
++        let mut body: Vec<_> = (12..16).map(|s| s_mov_b32(s, 128)).collect();
++        for i in 0..count {
++            body.push(vop1(0x001, first + i, u16::from(i)));
++        }
++        body.extend([
++            0x3c << 26 | 0x60 << 18 | 1 << 8 | dim << 3,
++            u32::from(a16) << 30 | 3 << 21 | 4 << 16 | u32::from(first),
++        ]);
++        let mut native = image_program(&body);
++        native.vgprs = 256;
++        native.stage = HwStage::Ps;
++        native.io = StageIo::Ps {
++            inputs: vec![],
++            input_addr: 0,
++            db_shader_control: 0,
++            cb_shader_mask: 0,
++            patches: vec![],
++        };
++        let p = ir::build(&native.code, false, native.vgprs).unwrap();
++        let lod = p.blocks[0]
++            .insts
++            .iter()
++            .find(|i| i.name() == "image_get_lod")
++            .unwrap();
++        let Fields::Image { addr, .. } = &lod.fields else {
++            unreachable!()
++        };
++        assert!(matches!(addr.as_slice(), [Operand::Vector { reg, dwords }]
++            if *reg == first && *dwords == count));
++        let mut dxil = emit_program(&native, &p);
++        assert!(
++            dxil_names(&dxil)
++                .iter()
++                .any(|n| n == "dx.op.calculateLOD.f32")
++        );
++        if let Some(v) = &mut validator {
++            v.validate(&mut dxil).expect("array LOD DXIL");
++        }
++    }
++}
+diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
+index 8b603e6..79d8d37 100644
+--- a/crates/larp-shader/src/emit/mod.rs
++++ b/crates/larp-shader/src/emit/mod.rs
+@@ -133,7 +133,7 @@ use crate::native::{HwStage, NativeProgram, RootType};
+ use crate::{ShaderError, io, ir, resource, structure};
+ 
+ pub use sampler::StaticSampler;
+-pub use lower::{host_is_amd, bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_max_wave, host_nvidia, host_uses_wave32, host_wave64_only, ps_keep_waterfall_enabled, set_ps_keep_waterfall_default, set_host_amd, set_host_max_wave, set_host_wave_range, set_host_nvidia};
++pub use lower::{host_is_rdna2, set_host_rdna2, host_is_amd, bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_max_wave, host_nvidia, host_uses_wave32, host_wave64_only, ps_keep_waterfall_enabled, set_ps_keep_waterfall_default, set_host_amd, set_host_max_wave, set_host_wave_range, set_host_nvidia};
+ pub use rect::rect_list_gs;
+ pub use shader::{
+     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, MESH_EMU_SPACE, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
+@@ -854,15 +854,31 @@ pub fn translate_leaving_at_kills(container: &[u8]) -> Result<HostShader, Shader
+ 
+ /// [`translate`] of the program built. A pixel program whose killed lanes go on with their
+ /// quad ([`structure::live_quad_sources`]) and does not translate so is translated with them
+-/// leaving at the kill ([`structure::without_live_quads`]), as before they went on; so is
+-/// one `LARP_NO_LIVE_QUADS` takes ([`NoLiveQuads`]), without the first form being tried.
++/// leaving at the kill ([`structure::without_live_quads`]), as before they went on. With
++/// [`no_live_quads`] on, the first form is not tried: such a program is translated with every
++/// lane going on past the kill if `LARP_KILLS_GO_ON` takes it ([`kills_go_on`]: an AMD
++/// card's default but on RDNA 2, unless turned off), else with the killed lanes leaving at the
++/// kill.
+ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
+     FELL_BACK.with(|f| f.set(None));
+     if native.stage != HwStage::Ps {
+         // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
+         return structure::without_live_quads(|| translate_structured(c, native, p));
+     }
+-    if no_live_quads().takes(live_quads_host(), by_hash::hash(c)) && !structure::live_quad_sources(p).is_empty() {
++    if no_live_quads().takes(live_quads_host(), by_hash::hash(c)) {
++        if kills_go_on_takes(kills_go_on(), lower::host_is_amd(), kills_go_on_default(), by_hash::hash(c))
++            && !structure::live_quad_sources(p).is_empty()
++        {
++            // Every lane goes on past the kills; a program that does not translate so leaves
++            // at them, as one that does not translate in the first form does.
++            return match lower::with_kills_going_on(|| translate_structured(c, native, p)) {
++                Err(e) => {
++                    FELL_BACK.with(|f| f.set(Some(e)));
++                    structure::without_live_quads(|| translate_structured(c, native, p))
++                }
++                r => r,
++            };
++        }
+         return structure::without_live_quads(|| translate_structured(c, native, p));
+     }
+     match translate_structured(c, native, p) {
+@@ -874,6 +890,182 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
+     }
+ }
+ 
++/// Whether killed pixels leave at the kill rather than go on with their quad: on AMD hosts,
++/// where the other form lost the device seconds into the world (larp #353, #430; why AMD's
++/// driver faults on it is not known). `LARP_NO_LIVE_QUADS`: `1` on, `0` off.
++
++
++/// [from larp #3535] `LARP_KILLS_GO_ON`: of the pixel programs [`no_live_quads`] takes, those
++/// translated with every lane going on past the kill, the killed ones until the export
++/// ([`lower::with_kills_going_on`]), instead of with the killed lanes leaving at the kill.
++/// `0`, `all` or a list of program hashes ([`read_kills_go_on`]). Unset, it takes every such
++/// program on an AMD card but an RX 6000 one ([`kills_go_on_default`]); on another card it
++/// takes none, whatever it says ([`kills_go_on_takes`]). `0` gives the translations from
++/// before this form: the switch to set where the form removes the device.
++///
++/// With the killed lanes leaving at the kill, the lanes beside them lose their quad partners:
++/// the level of detail of a texture sampled past the kill is undefined there, which shows as
++/// thin stair-stepped outlines above tree canopies (larp #3027). In this form a lane that goes
++/// on keeps its partners, and as in the other form no lane reads the live bits of its quad
++/// (`isHelperLane`, quad reads) and none leaves at the kill: the two things the first form
++/// does where AMD's Windows driver removed the device (larp #353).
++#[derive(Debug, Clone, PartialEq, Eq)]
++enum KillsGoOn {
++    /// Not set, or not readable: every such program where [`kills_go_on_default`] holds.
++    ByHost,
++    /// `0`, `off`, `none`, `false`, `no`.
++    None,
++    /// `1`, `on`, `all`, `true`, `yes`, also as one entry of a list (`all,<hash>`).
++    All,
++    /// A list of program hashes (16 hex digits each, `0x` before them allowed, by commas), in order.
++    Named(Vec<u64>),
++}
++
++/// The words for every program and for none, as `LARP_KILLS_GO_ON` takes them (case aside).
++const KILLS_GO_ON_ALL: [&str; 5] = ["1", "on", "all", "true", "yes"];
++const KILLS_GO_ON_NONE: [&str; 5] = ["0", "off", "none", "false", "no"];
++
++/// [`KillsGoOn`] of a `LARP_KILLS_GO_ON` value, and the entries of a list that are no program
++/// hash and no word for every program, as written (for the log, [`kills_go_on_unread`]).
++fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
++    let v = value.map(str::trim).unwrap_or_default();
++    let word = v.to_ascii_lowercase();
++    if word.is_empty() {
++        return (KillsGoOn::ByHost, Vec::new());
++    }
++    if KILLS_GO_ON_NONE.contains(&word.as_str()) {
++        return (KillsGoOn::None, Vec::new());
++    }
++    if KILLS_GO_ON_ALL.contains(&word.as_str()) {
++        return (KillsGoOn::All, Vec::new());
++    }
++    let hash = |h: &str| {
++        let digits = h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")).unwrap_or(h);
++        (digits.len() == 16).then(|| u64::from_str_radix(digits, 16).ok()).flatten()
++    };
++    let (mut named, mut unread, mut all) = (Vec::new(), Vec::new(), false);
++    for entry in v.split(',').map(str::trim).filter(|h| !h.is_empty()) {
++        if KILLS_GO_ON_ALL.contains(&entry.to_ascii_lowercase().as_str()) {
++            all = true;
++        } else if let Some(h) = hash(entry) {
++            named.push(h);
++        } else {
++            unread.push(entry.to_owned());
++        }
++    }
++    let asked = if all {
++        // Every program: the hashes beside it name some of them.
++        KillsGoOn::All
++    } else if named.is_empty() || !unread.is_empty() {
++        // An entry that is no hash: as not set, so the host keeps its default.
++        KillsGoOn::ByHost
++    } else {
++        named.sort_unstable();
++        named.dedup();
++        KillsGoOn::Named(named)
++    };
++    (asked, unread)
++}
++
++impl KillsGoOn {
++    /// Whether the pixel program `hash` has every lane go on past its kills, where `default`
++    /// is what unset says ([`kills_go_on_default`]).
++    fn takes(&self, default: bool, hash: u64) -> bool {
++        match self {
++            KillsGoOn::ByHost => default,
++            KillsGoOn::None => false,
++            KillsGoOn::All => true,
++            KillsGoOn::Named(named) => named.binary_search(&hash).is_ok(),
++        }
++    }
++
++    /// What the translation cache keys: nothing when no program is taken.
++    fn key(&self, default: bool) -> Option<String> {
++        match self {
++            KillsGoOn::ByHost => default.then(|| "all".to_owned()),
++            KillsGoOn::None => None,
++            KillsGoOn::All => Some("all".to_owned()),
++            KillsGoOn::Named(named) => {
++                Some(named.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(","))
++            }
++        }
++    }
++}
++
++fn kills_go_on_read() -> &'static (KillsGoOn, Vec<String>) {
++    static ASKED: std::sync::OnceLock<(KillsGoOn, Vec<String>)> = std::sync::OnceLock::new();
++    ASKED.get_or_init(|| read_kills_go_on(std::env::var("LARP_KILLS_GO_ON").ok().as_deref()))
++}
++
++fn kills_go_on() -> &'static KillsGoOn {
++    &kills_go_on_read().0
++}
++
++/// Whether `asked` (`LARP_KILLS_GO_ON`) takes the pixel program `hash`: only on an AMD card
++/// (`host`), where unset it says `default` ([`kills_go_on_default`]). The form stands in for
++/// the first one, which that host cannot run; another host runs the first form and keeps it,
++/// whatever the switch says.
++fn kills_go_on_takes(asked: &KillsGoOn, host: bool, default: bool, hash: u64) -> bool {
++    host && asked.takes(default, hash)
++}
++
++/// Whether `LARP_KILLS_GO_ON` unset takes programs on this host ([`kills_go_on_default_for`]).
++/// The host's vendor and family are read at each call (`set_host_amd`, `set_host_rdna2`, when
++/// the host device is made), not kept.
++fn kills_go_on_default() -> bool {
++    kills_go_on_default_for(lower::host_is_amd(), lower::host_is_rdna2())
++        && !AMD_NO_MESH.load(std::sync::atomic::Ordering::Relaxed)
++}
++
++/// [`kills_go_on_default`] of a host by its vendor and whether it is an RX 6000 card: on for
++/// AMD cards but those. The AMD build that shipped the form (SousaTrashBin's
++/// v1.2.4-amd-full-3) left it off on RDNA 2, where it is not confirmed; there
++/// `LARP_KILLS_GO_ON=all` asks for it.
++fn kills_go_on_default_for(is_amd: bool, rdna2: bool) -> bool {
++    is_amd && !rdna2
++}
++
++/// Whether the PCI device id `device` of an AMD (`0x1002`) adapter is an RDNA 2 card (RX 6000,
++/// discrete), by the ranges Linux's `amdgpu` lists for its chips: Navi 21 (`0x73A0`-`0x73BF`),
++/// Navi 22 (`0x73C0`-`0x73DF`), Navi 23 (`0x73E0`-`0x73FF`) and Navi 24 (`0x7420`-`0x743F`).
++/// RDNA 3 begins at `0x7440` (Navi 31). The RDNA 2 graphics of APUs (Van Gogh, Rembrandt,
++/// Raphael, Mendocino) are not counted.
++pub fn rdna2_device(device: u32) -> bool {
++    matches!(device, 0x73A0..=0x73FF | 0x7420..=0x743F)
++}
++
++/// The entries of `LARP_KILLS_GO_ON` that were not read (no program hash, no word for every
++/// program), as written: for the log, which this crate does not write.
++pub fn kills_go_on_unread() -> &'static [String] {
++    &kills_go_on_read().1
++}
++
++/// `LARP_KILLS_GO_ON` as it comes out on this host, for the translation cache's key and the
++/// log: `all` (an AMD card's default included), a list of hashes, or nothing where it changes
++/// no translation ([`kills_go_on_key_of`]), so the keys of the hosts and runs it changes
++/// nothing for stay as they were.
++pub fn kills_go_on_key() -> Option<String> {
++    kills_go_on_key_of(no_live_quads() != &NoLiveQuads::None, kills_go_on(), lower::host_is_amd(), kills_go_on_default())
++}
++
++/// [`kills_go_on_key`] of the switches as read (`no_live`: [`no_live_quads`], `asked`:
++/// `LARP_KILLS_GO_ON`) on a host (`host`: an AMD card; `default`: [`kills_go_on_default`]).
++/// The form is for programs [`no_live_quads`] takes ([`translate_built`]), so the key has
++/// nothing of the switch where it takes none of them: with `0`, on another card
++/// ([`kills_go_on_elsewhere`]), with `LARP_NO_LIVE_QUADS` off, and unset on an RX 6000 card.
++fn kills_go_on_key_of(no_live: bool, asked: &KillsGoOn, host: bool, default: bool) -> Option<String> {
++    if !host || !no_live {
++        return None;
++    }
++    asked.key(default)
++}
++
++/// `LARP_KILLS_GO_ON` as set on a host that does not take it (no AMD card): for the log, so
++/// that a switch that changes nothing there says so.
++pub fn kills_go_on_elsewhere() -> Option<String> {
++    (!lower::host_is_amd()).then(|| kills_go_on().key(false)).flatten()
++}
++
+ thread_local! {
+     /// Why the last [`translate_built`] on this thread left its killed lanes leaving at the
+     /// kill, if it did ([`live_quads_fell_back`]).
+@@ -2019,3 +2211,140 @@ mod no_live_quads_tests {
+         }
+     }
+ }
++
++
++#[cfg(test)]
++mod kills_go_on_tests {
++    use super::{KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device, read_kills_go_on};
++
++    const A: u64 = 0xc10e_7d95_d826_6d2a;
++    const B: u64 = 0x43fc_2af1_f709_20f1;
++
++    /// `LARP_KILLS_GO_ON` unset takes every program on an AMD host (but an RX 6000 one), and
++    /// the cache keys `all` there. `0` and its other words take none and are in no key, so a
++    /// run with them is translated as before the form. A list takes the programs it names.
++    #[test]
++    fn kills_go_on_is_an_amd_hosts_default_and_zero_turns_it_off() {
++        for unset in [None, Some(""), Some("  ")] {
++            let (asked, unread) = read_kills_go_on(unset);
++            assert_eq!(asked, KillsGoOn::ByHost, "{unset:?}");
++            assert!(unread.is_empty(), "{unset:?}");
++            assert!(kills_go_on_takes(&asked, true, true, A) && kills_go_on_takes(&asked, true, true, B), "{unset:?}");
++            assert_eq!(asked.key(true).as_deref(), Some("all"), "{unset:?}");
++        }
++        for off in ["0", "off", " NONE ", "false", "no"] {
++            let (asked, unread) = read_kills_go_on(Some(off));
++            assert_eq!(asked, KillsGoOn::None, "{off:?}");
++            assert!(unread.is_empty(), "{off:?}");
++            for (host, default) in [(false, false), (true, false), (true, true)] {
++                assert!(
++                    !kills_go_on_takes(&asked, host, default, A) && !kills_go_on_takes(&asked, host, default, B),
++                    "{off:?} host={host} default={default}"
++                );
++                assert_eq!(asked.key(default), None, "{off:?} default={default}");
++            }
++        }
++        let (asked, _) = read_kills_go_on(Some("0xC10E7D95D8266D2A"));
++        assert_eq!(asked, KillsGoOn::Named(vec![A]));
++        assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, true, true, B));
++        let (asked, _) = read_kills_go_on(Some(" C10E7D95D8266D2A , 0x43fc2af1f70920f1,c10e7d95d8266d2a,"));
++        assert_eq!(asked, KillsGoOn::Named(vec![B, A]));
++        for all in ["1", "on", "All", " YES ", "all,c10e7d95d8266d2a", "yes,0x43fc2af1f70920f1"] {
++            assert_eq!(read_kills_go_on(Some(all)).0, KillsGoOn::All, "{all:?}");
++        }
++    }
++
++    /// `LARP_KILLS_GO_ON` picks among the programs `LARP_NO_LIVE_QUADS` takes. Where that takes
++    /// none (`LARP_NO_LIVE_QUADS=0`) no translation changes with it, so the cache's key has
++    /// nothing of it, unset or set: setting it there translates no shader again. Where
++    /// `LARP_NO_LIVE_QUADS` is on, the key is the switch as read.
++    #[test]
++    fn kills_go_on_is_in_no_key_where_no_live_quads_takes_no_program() {
++        let read = |value: Option<&str>| read_kills_go_on(value).0;
++        let key = |no_live: bool, value: Option<&str>, host: bool| kills_go_on_key_of(no_live, &read(value), host, host);
++        for value in [None, Some("all"), Some("0"), Some("c10e7d95d8266d2a"), Some("of")] {
++            assert_eq!(key(false, value, true), None, "{value:?}");
++        }
++        assert_eq!(key(true, None, true).as_deref(), Some("all"));
++        assert_eq!(key(true, Some("all"), true).as_deref(), Some("all"));
++        assert_eq!(key(true, Some("0"), true), None);
++        let list = key(true, Some("c10e7d95d8266d2a,0x43FC2AF1F70920F1"), true);
++        assert_eq!(list.as_deref(), Some("43fc2af1f70920f1,c10e7d95d8266d2a"));
++        for value in [None, Some("all"), Some("c10e7d95d8266d2a")] {
++            assert_eq!(key(true, value, false), None, "{value:?}");
++        }
++    }
++
++    /// On an RX 6000 card (RDNA 2) the form is not confirmed: unset takes no program there and
++    /// the cache's key has nothing of it, so the translations are the ones from before the form.
++    /// Asked for there (`all`, a list), it is taken as on another AMD card.
++    #[test]
++    fn kills_go_on_is_off_on_rdna2_unless_asked_for() {
++        let read = |value: Option<&str>| read_kills_go_on(value).0;
++        assert!(kills_go_on_default_for(true, false));
++        assert!(!kills_go_on_default_for(true, true));
++        assert!(!kills_go_on_default_for(false, false) && !kills_go_on_default_for(false, true));
++        let default = kills_go_on_default_for(true, true);
++        let key = |value: Option<&str>| kills_go_on_key_of(true, &read(value), true, default);
++        for value in [None, Some(""), Some("0"), Some("of")] {
++            assert_eq!(key(value), None, "{value:?}");
++            assert!(!kills_go_on_takes(&read(value), true, default, A), "{value:?}");
++        }
++        assert_eq!(key(Some("all")).as_deref(), Some("all"));
++        assert_eq!(key(Some("1")).as_deref(), Some("all"));
++        assert_eq!(key(Some("c10e7d95d8266d2a")).as_deref(), Some("c10e7d95d8266d2a"));
++        // What the key says is what is taken.
++        for (value, takes) in [(None, false), (Some("0"), false), (Some("all"), true), (Some("c10e7d95d8266d2a"), true)] {
++            assert_eq!(kills_go_on_takes(&read(value), true, default, A), takes, "{value:?}");
++            assert_eq!(key(value).is_some(), takes, "{value:?}");
++        }
++        assert!(!kills_go_on_takes(&read(Some("c10e7d95d8266d2a")), true, default, B));
++    }
++
++    /// `LARP_KILLS_GO_ON` is for an AMD card: on another host it takes no program, unset and
++    /// `all` included, so the translations of that host are the ones it has without the form.
++    #[test]
++    fn kills_go_on_takes_programs_on_an_amd_host_only() {
++        for value in [None, Some("all"), Some("1"), Some("c10e7d95d8266d2a"), Some("all,c10e7d95d8266d2a")] {
++            let (asked, _) = read_kills_go_on(value);
++            assert!(kills_go_on_takes(&asked, true, true, A), "{value:?}");
++            for default in [false, true] {
++                assert!(
++                    !kills_go_on_takes(&asked, false, default, A) && !kills_go_on_takes(&asked, false, default, B),
++                    "{value:?}"
++                );
++            }
++        }
++    }
++
++    /// A value of `LARP_KILLS_GO_ON` with an entry that is no hash (a mistyped `off` too) is
++    /// read as unset, so an AMD host keeps its default, and the entry is named as written for
++    /// the log: the mistake is not passed over in silence.
++    #[test]
++    fn kills_go_on_names_the_entries_it_did_not_read() {
++        for (value, entry) in [("of", "of"), ("c10e7d95d8266d2a, XYZ", "XYZ"), ("c10e7d95", "c10e7d95")] {
++            let (asked, unread) = read_kills_go_on(Some(value));
++            assert_eq!(asked, KillsGoOn::ByHost, "{value:?}");
++            assert_eq!(unread, [entry], "{value:?}");
++            assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, false, true, A), "{value:?}");
++        }
++        let (asked, unread) = read_kills_go_on(Some("all,Junk"));
++        assert_eq!(asked, KillsGoOn::All);
++        assert_eq!(unread, ["Junk"]);
++    }
++
++    /// RX 6000 cards by their device ids, and the cards beside them that are not.
++    #[test]
++    fn rdna2_cards_are_told_by_device_id() {
++        // RX 6950 XT, 6900 XT, 6800 (Navi 21); 6700 XT (Navi 22); 6600 XT, 6600 (Navi 23);
++        // 6500 XT, 6400 (Navi 24); the ends of the ranges.
++        for rdna2 in [0x73A5, 0x73BF, 0x73AB, 0x73DF, 0x73FF, 0x73EF, 0x743F, 0x7422, 0x73A0, 0x7420] {
++            assert!(rdna2_device(rdna2), "{rdna2:#06x}");
++        }
++        // RX 5700 XT (RDNA 1), 7900 XTX, 7800 XT, 7600 (RDNA 3), 9070 XT (RDNA 4), Raphael's
++        // graphics; the ids just outside the ranges.
++        for other in [0x731F, 0x744C, 0x747E, 0x7480, 0x7550, 0x164E, 0x739F, 0x7400, 0x741F, 0x7440] {
++            assert!(!rdna2_device(other), "{other:#06x}");
++        }
++    }
++}
+diff --git a/crates/larp-shader/src/emit/rayquery.rs b/crates/larp-shader/src/emit/rayquery.rs
+index 5a54351..639500e 100644
+--- a/crates/larp-shader/src/emit/rayquery.rs
++++ b/crates/larp-shader/src/emit/rayquery.rs
+@@ -68,6 +68,16 @@ pub(super) struct OpenQuery {
+     ray: [V; 8],
+ }
+ 
++/// Validate, trace and sample the same interval in both traversal paths.
++/// Ordered <= maps -0 to +0 and leaves NaNs for ray_valid to reject.
++pub(super) fn clamp_tmin(s: &mut super::Shader, c: usize, bits: V) -> V {
++    let t = s.m.cast(c, Cast::Bitcast, bits, s.t.f32);
++    let zero = s.m.f32(0);
++    let non_positive = s.m.cmp(c, pred::OLE, t, zero);
++    let zero_bits = s.m.i32(0);
++    s.m.select(c, non_positive, zero_bits, bits)
++}
++
+ impl<'a> Lower<'a> {
+     /// A synthetic instruction of [`sites`].
+     pub(super) fn synthetic(&mut self, inst: &Inst, b: usize, i: usize, s: Synthetic) -> Result<(), Why> {
+@@ -257,6 +267,23 @@ impl<'a> Lower<'a> {
+         emit_ray_valid(&mut self.s, self.cur, tmin, clamp_tmin, tmax, origin, direction)
+     }
+ 
++    /// `v`'s bits as an i32 that orders as the float does (in `self.cur`): -0 becomes +0, a
++    /// negative value's magnitude bits are flipped so it sorts below every positive one.
++    fn order_key(&mut self, v: V) -> V {
++        let c = self.cur;
++        let i32t = self.s.t.i32;
++        let bits = self.s.m.cast(c, Cast::Bitcast, v, i32t);
++        let neg_zero = self.s.m.i32((-0.0_f32).to_bits());
++        let zero = self.s.m.i32(0);
++        let is_neg_zero = self.s.m.cmp(c, pred::EQ, bits, neg_zero);
++        let bits = self.s.m.select(c, is_neg_zero, zero, bits);
++        let k31 = self.s.m.i32(31);
++        let sign = self.s.m.bin(c, Bin::AShr, bits, k31);
++        let low = self.s.m.i32(0x7fff_ffff);
++        let flip = self.s.m.bin(c, Bin::And, sign, low);
++        self.s.m.bin(c, Bin::Xor, bits, flip)
++    }
++
+     /// The root parameter slot and table dword of the structure view the scalar load at
+     /// `offset` reads (as `Self::view_address` takes it).
+     fn rtas_view(&mut self, offset: usize) -> Result<(u8, u32), Why> {
+@@ -618,6 +645,19 @@ fn emit_trace_ray_inline(
+ /// Emits DXIL ray-validity checks (`origin`, `direction` ordered, and when `clamp_tmin`
+ /// is set `tmin` ordered and `select(tmin > 0.0, tmin, 0.0) <= tmax`; otherwise
+ /// `tmin <= tmax` directly) in block `c`, returning `(valid, non_negative_tmin)`.
++fn ordered_ray_key(s: &mut crate::emit::shader::Shader, c: usize, v: V) -> V {
++    let bits = s.m.cast(c, Cast::Bitcast, v, s.t.i32);
++    let neg_zero = s.m.i32(0x80000000);
++    let zero = s.m.i32(0);
++    let is_neg_zero = s.m.cmp(c, pred::EQ, bits, neg_zero);
++    let bits = s.m.select(c, is_neg_zero, zero, bits);
++    let k31 = s.m.i32(31);
++    let sign = s.m.bin(c, Bin::AShr, bits, k31);
++    let low = s.m.i32(0x7fffffff);
++    let flip = s.m.bin(c, Bin::And, sign, low);
++    s.m.bin(c, Bin::Xor, bits, flip)
++}
++
+ fn emit_ray_valid(
+     s: &mut crate::emit::shader::Shader,
+     c: usize,
+@@ -635,10 +675,14 @@ fn emit_ray_valid(
+         // drivers implement DXIL `FMax(0.0, -0.0)` using `maxss` and return `-0.0`).
+         let tmin_pos = s.m.cmp(c, pred::OGT, tmin, zero_f);
+         let clamped_tmin = s.m.select(c, tmin_pos, tmin, zero_f);
+-        let in_order = s.m.cmp(c, pred::OLE, clamped_tmin, tmax);
++        let lo = ordered_ray_key(s, c, clamped_tmin);
++        let hi = ordered_ray_key(s, c, tmax);
++        let in_order = s.m.cmp(c, pred::SLE, lo, hi);
++        let ord = s.m.cmp(c, pred::ORD, clamped_tmin, tmax);
++        let in_order = s.m.bin(c, Bin::And, in_order, ord);
+         (s.m.bin(c, Bin::And, tmin_ord, in_order), clamped_tmin)
+     } else {
+-        (s.m.cmp(c, pred::OLE, tmin, tmax), tmin)
++        { let lo = ordered_ray_key(s, c, tmin); let hi = ordered_ray_key(s, c, tmax); let order = s.m.cmp(c, pred::SLE, lo, hi); let ord = s.m.cmp(c, pred::ORD, tmin, tmax); (s.m.bin(c, Bin::And, order, ord), tmin) }
+     };
+     for &v in origin.iter().chain(&direction) {
+         let ordered = s.m.cmp(c, pred::ORD, v, v);
+diff --git a/crates/larp-shader/src/emit/shader.rs b/crates/larp-shader/src/emit/shader.rs
+index 0cb9e38..372f0ed 100644
+--- a/crates/larp-shader/src/emit/shader.rs
++++ b/crates/larp-shader/src/emit/shader.rs
+@@ -1649,6 +1649,7 @@ impl Shader {
+         // dxil-spirv's structurizer (vkd3d-proton v3.1-83 and later) takes
+         // the module as the lowering made it, once every loop has one latch.
+         self.m.single_latches();
++        self.m.shape_loops();
+         let bitcode = self.m.write();
+         let mut dxil = Vec::with_capacity(24 + bitcode.len());
+         dxil.extend((kind << 16 | 0x66).to_le_bytes());
+diff --git a/crates/larp-shader/src/emit/widen_tests.rs b/crates/larp-shader/src/emit/widen_tests.rs
+index 488da65..5a1de82 100644
+--- a/crates/larp-shader/src/emit/widen_tests.rs
++++ b/crates/larp-shader/src/emit/widen_tests.rs
+@@ -165,3 +165,31 @@ fn an_scc_join_around_a_group_barrier_in_several_waves_is_refused_not_widened()
+         }
+     }
+ }
++
++/// Both constant-cost passes need the full tile on Wave32. Only the screen-space
++/// trace has the guarded read of LDS[0] (VODKA #468).
++#[test]
++fn local_shadow_tiles_use_wave_wide_with_the_trace_lds_guard() {
++    use super::by_hash::Rule;
++    let whole: &[(u64, Rule)] = include!("by_hash/whole.rs");
++    let idle: &[u64] = include!("by_hash/idle_lds_reads.rs");
++    for (hash, guard) in [(0x2620_6188_6907_2a85, false), (0xeb9a_057a_81d1_8c42, true)] {
++        let rule = whole.iter().find(|e| e.0 == hash).map(|e| e.1);
++        assert_eq!(rule, Some(Rule::WaveWide), "{hash:016x}");
++        assert_eq!(idle.contains(&hash), guard, "{hash:016x}");
++    }
++}
++
++#[test]
++fn reflection_prepasses_keep_wave_exchange_and_guard_idle_reads() {
++    use super::by_hash::Rule;
++    let whole: &[(u64, Rule)] = include!("by_hash/whole.rs");
++    let idle: &[u64] = include!("by_hash/idle_lds_reads.rs");
++    for hash in [0x7168_dd78_1ca7_efb9, 0xd2b1_69b8_2f67_ec5b] {
++        let matches: Vec<_> = whole.iter().filter(|e| e.0 == hash).map(|e| e.1).collect();
++        assert_eq!(matches, [Rule::WaveWide]);
++    }
++    for hash in [0x7168_dd78_1ca7_efb9, 0xd2b1_69b8_2f67_ec5b, 0x3499_2f2b_65a7_89a5, 0x6735_3810_417f_6c19] {
++        assert_eq!(idle.iter().filter(|&&v| v == hash).count(), 1);
++    }
++}
+diff --git a/crates/larp-shader/src/gfx10/fields.rs b/crates/larp-shader/src/gfx10/fields.rs
+index 6212d41..a25df40 100644
+--- a/crates/larp-shader/src/gfx10/fields.rs
++++ b/crates/larp-shader/src/gfx10/fields.rs
+@@ -789,6 +789,13 @@ fn image_addr_dwords(name: &str, dim: u8, a16: bool) -> u8 {
+         (4, 2),
+     ];
+     let (coords, grads) = DIMS[usize::from(dim & 7)];
++    // LOD queries use spatial coordinates only. Drop the array slice
++    // before packing a16 pairs or deciding how many NSA registers to read.
++    let coords = if name == "image_get_lod" && matches!(dim, 4 | 5) {
++        coords - 1
++    } else {
++        coords
++    };
+     match name {
+         "image_bvh_intersect_ray" => return if a16 { 8 } else { 11 },
+         "image_bvh64_intersect_ray" => return if a16 { 9 } else { 12 },
+diff --git a/crates/larp-shader/src/gfx10/mod.rs b/crates/larp-shader/src/gfx10/mod.rs
+index 8aa003e..7c9def1 100644
+--- a/crates/larp-shader/src/gfx10/mod.rs
++++ b/crates/larp-shader/src/gfx10/mod.rs
+@@ -69,20 +69,39 @@ pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
+         return Err(isa(code.len(), "code size is not a multiple of 4"));
+     }
+     let words = code.len() / 4;
+-    let mut slot = vec![u32::MAX; words];
++    // Straight-line decoding never revisits an offset. Only a branch needs
++    // the visited index, and unused trailing words need no slots.
++    let mut slot = Vec::<u32>::new();
+     let mut list: Vec<Instruction> = Vec::with_capacity((words / 2).min(4096));
+     let mut pending = vec![0usize];
+     while let Some(mut offset) = pending.pop() {
+-        while offset >= code.len() || slot[offset / 4] == u32::MAX {
++        while slot.get(offset / 4).is_none_or(|&id| id == u32::MAX) {
+             let inst = instruction(code, offset)?;
+             let next = offset + 4 * inst.words.len();
+             let flow = control(&inst, code.len(), |at| {
++                if slot.is_empty() {
++                    // The first branch can be a compiler-generated far jump.
++                    return list.iter().rev().find(|i| i.offset < at);
++                }
+                 let end = at.div_ceil(4).min(slot.len());
+                 (0..end)
+                     .rev()
+                     .find_map(|idx| (slot[idx] != u32::MAX).then(|| &list[slot[idx] as usize]))
+             })?;
+-            slot[offset / 4] = list.len() as u32;
++            if slot.is_empty() && matches!(flow, Flow::Jump(_) | Flow::Branch(_)) {
++                // A back edge can target any instruction in the prefix.
++                slot.resize((offset / 4 + 1).max(1024).min(words), u32::MAX);
++                for (i, item) in list.iter().enumerate() {
++                    slot[item.offset / 4] = i as u32;
++                }
++            }
++            if !slot.is_empty() {
++                let index = offset / 4;
++                if index >= slot.len() {
++                    slot.resize((slot.len() * 2).max(index + 1).min(words), u32::MAX);
++                }
++                slot[index] = list.len() as u32;
++            }
+             list.push(inst);
+             match flow {
+                 Flow::Next => offset = next,
+@@ -95,6 +114,9 @@ pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
+             }
+         }
+     }
++    if slot.is_empty() {
++        return Ok(list);
++    }
+     list.sort_unstable_by_key(|i| i.offset);
+     if let Some(w) = list
+         .windows(2)
+@@ -496,6 +518,46 @@ mod tests {
+         assert_eq!(list[4].name(), Some("s_endpgm"));
+     }
+ 
++    #[test]
++    fn first_jump_can_look_back_before_the_index_exists() {
++        // The compiler's PC-relative jump skips word 5. The back edge
++        // targets the prefix decoded before the first jump.
++        let words = [
++            0xbe80_1f00u32, // s_getpc_b64 s[0:1]
++            0x8000_ff00,    // s_add_u32 s0, s0, 20
++            20,
++            0x8201_8001,    // s_addc_u32 s1, s1, 0
++            0xbe80_2000,    // s_setpc_b64 s[0:1]
++            0xbf81_0000,
++            0xbf84_fff9,    // s_cbranch_scc0 to word 0
++            0xbf81_0000,
++        ];
++        let decoded = decode(&words.map(u32::to_le_bytes).concat()).unwrap();
++        assert_eq!(
++            decoded.iter().map(|inst| inst.offset).collect::<Vec<_>>(),
++            [0, 4, 12, 16, 24, 28]
++        );
++    }
++
++    #[test]
++    fn decode_fills_reachable_holes_and_ignores_a_trailing_payload() {
++        // Jump ahead, then branch back into a gap. The back edge to the first
++        // instruction must terminate, and the unreachable middle stays absent.
++        let mut words = vec![0u32; 4099];
++        words[0] = 0xbf82_0fff; // s_branch to word 4096
++        words[2] = 0xbf82_fffd; // s_branch to word 0
++        words[4096] = 0xbf84_f001; // s_cbranch_scc0 to word 2
++        words[4097] = 0xbf81_0000; // s_endpgm
++        let mut code: Vec<_> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
++        let decoded = decode(&code).unwrap();
++        assert_eq!(
++            decoded.iter().map(|inst| inst.offset).collect::<Vec<_>>(),
++            [0, 8, 16384, 16388]
++        );
++        code.resize(code.len() + 32 * 1024, 0xff);
++        assert_eq!(decode(&code).unwrap(), decoded);
++    }
++
+     #[test]
+     #[ignore = "benchmark"]
+     fn benchmark_decode_and_ir_build() {
+diff --git a/crates/larp-shader/src/lib.rs b/crates/larp-shader/src/lib.rs
+index b1548e6..ca6357a 100644
+--- a/crates/larp-shader/src/lib.rs
++++ b/crates/larp-shader/src/lib.rs
+@@ -52,6 +52,7 @@ pub fn sources() -> &'static [&'static str] {
+         include_str!("dxil.rs"),
+         include_str!("emit/alike.rs"),
+         include_str!("emit/bitcode.rs"),
++        include_str!("emit/bitcode/loops.rs"),
+         include_str!("emit/bitcode/opt.rs"),
+         include_str!("emit/bitcode/pairs.rs"),
+         include_str!("emit/by_hash.rs"),
+@@ -112,12 +113,19 @@ pub const SWITCHES: &[&str] = &[
+     "LARP_PS_COLOR_SCALE",
+     "LARP_PS_KEEP_WATERFALL",
+     "LARP_RT_MISS",
++
++    "LARP_BVH_FENCES",
+     "LARP_CLASSIFIER_UINT",
+     "LARP_F16_NATIVE",
+     "LARP_INTERP_HIGH_HALF",
+     "LARP_LOOP_REPORT",
++    "LARP_LOOP_SHAPE",
++    "LARP_LOOP_SHAPE_DEMOTE",
++    "LARP_LOOP_SHAPE_OFF",
+     "LARP_MESH_EDGE_FLAGS",
+     "LARP_MESH_EXACT",
++    "LARP_NO_LIVE_QUADS",
++    "LARP_PLAIN_INTS",
+     "LARP_SHADER_LOOP_LIMIT",
+     "LARP_SHADER_OPT",
+ ];
+diff --git a/crates/larp-shader/tests/decode_allocations.rs b/crates/larp-shader/tests/decode_allocations.rs
+new file mode 100644
+index 0000000..f1dfe96
+--- /dev/null
++++ b/crates/larp-shader/tests/decode_allocations.rs
+@@ -0,0 +1,92 @@
++//! Requested heap bytes during gfx10::decode, including reallocation requests.
++use larp_shader::gfx10::decode;
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::cell::Cell;
++
++thread_local! {
++    // Count only the decode on this thread, excluding the test runner and input buffer.
++    static REQUESTED: Cell<Option<usize>> = const { Cell::new(None) };
++}
++
++fn record(bytes: usize) {
++    let _ = REQUESTED.try_with(|count| {
++        if let Some(total) = count.get() {
++            count.set(Some(total.saturating_add(bytes)));
++        }
++    });
++}
++
++struct CountingAllocator;
++
++#[global_allocator]
++static ALLOCATOR: CountingAllocator = CountingAllocator;
++
++// SAFETY: every operation delegates to System with the original pointer and layout.
++// Recording uses a const-initialized thread-local integer and never allocates.
++unsafe impl GlobalAlloc for CountingAllocator {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        record(layout.size());
++        unsafe { System.alloc(layout) }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        record(layout.size());
++        unsafe { System.alloc_zeroed(layout) }
++    }
++
++    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
++        record(new_size);
++        unsafe { System.realloc(ptr, layout, new_size) }
++    }
++
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        unsafe { System.dealloc(ptr, layout) }
++    }
++}
++
++fn decode_bytes(words: usize, target: u16) -> usize {
++    // s_branch takes a signed dword displacement from the following instruction.
++    let branch = 0xbf82_0000 | u32::from(target - 1);
++    let offset = usize::from(target) * 4;
++    let mut code = vec![0xa5; words * 4];
++    code[..4].copy_from_slice(&branch.to_le_bytes());
++    code[offset..offset + 4].copy_from_slice(&0xbf81_0000u32.to_le_bytes()); // s_endpgm
++
++    REQUESTED.set(Some(0));
++    let result = decode(&code);
++    let bytes = REQUESTED.replace(None).unwrap();
++
++    let instructions = result.unwrap();
++    assert_eq!(instructions.len(), 2);
++    assert_eq!(
++        (instructions[0].offset, instructions[1].offset),
++        (0, offset)
++    );
++    bytes
++}
++
++#[test]
++fn decode_allocations_stay_bounded_across_suffixes_and_forward_jumps() {
++    const FAR: u16 = 32_000;
++    // Both inputs exceed the decoder's initial reservations. A far target also
++    // exercises the cost of the skipped words, independently of the suffix.
++    let measurements = [1, FAR].map(|target| {
++        let small = decode_bytes(32_768, target);
++        let large = decode_bytes(262_144, target);
++        println!("target word {target}: 128 KiB input = {small} B, 1 MiB input = {large} B");
++        (target, small, large)
++    });
++    for (target, small, large) in measurements {
++        assert!(small > 0, "the counter did not observe any decode allocations");
++        assert_eq!(
++            small, large,
++            "allocation grew with the suffix at target {target}"
++        );
++    }
++
++    // Both programs decode two instructions. Allow up to twice the space for
++    // the far index, but catch a second growth just to insert the target.
++    let [(_, near, _), (_, far, _)] = measurements;
++    let index_bytes = (usize::from(FAR) + 1) * size_of::<u32>();
++    assert!(far <= near + 2 * index_bytes, "far jump requested {far} B vs {near} B");
++}
+diff --git a/crates/larp-shader/tests/shadow_atlas.rs b/crates/larp-shader/tests/shadow_atlas.rs
+index 56fcec4..4b9dc30 100644
+--- a/crates/larp-shader/tests/shadow_atlas.rs
++++ b/crates/larp-shader/tests/shadow_atlas.rs
+@@ -95,6 +95,10 @@ fn translated_writers_keep_the_visibility_in_the_high_bits() {
+ #[test]
+ fn replacements_keep_the_visibility_in_the_high_bits() {
+     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
++    if !dir.is_dir() {
++        // vodka-rdna keeps no replacement shader sources (they come from VODKA's release).
++        return;
++    }
+     for hash in [
+         "96ccb14ef981fd85",
+         "0e64f14fae060d04",
+@@ -122,3 +126,63 @@ fn replacements_keep_the_visibility_in_the_high_bits() {
+         assert!(!class_at_6, "{hash} reads the class at bit 6");
+     }
+ }
++
++/// DXC can sink a second ballot into each arm of the allocating branch, losing
++/// the leader's bit from the other lanes' prefix counts (larpcity/larp #3958).
++#[test]
++fn local_shadow_allocations_reuse_the_ballot_that_reserved_the_slots() {
++    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
++    if !dir.is_dir() {
++        return; // vodka-rdna uses the release pack.
++    }
++    // (predicate, ballot before the atomic, mask used for the prefix) for
++    // the atlas allocation and then for the 12-byte denoiser records.
++    for (hash, sites) in [
++        ("002e93a6cc2aa355", [(17684, 17685, 17706), (17749, 17750, 17769)]),
++        ("0e64f14fae060d04", [(19378, 19379, 19400), (19446, 19447, 19466)]),
++        ("96ccb14ef981fd85", [(22448, 22449, 22470), (22516, 22517, 22536)]),
++        ("dbdbf36298727135", [(33430, 33431, 33460), (33514, 33515, 33546)]),
++    ] {
++        let text = std::fs::read_to_string(dir.join(format!("{hash}.compute.hlsl"))).unwrap();
++        for (predicate, mask, prefix) in sites {
++            let ballot = format!("WaveActiveBallot(_{predicate})");
++            assert_eq!(text.matches(&ballot).count(), 1, "{hash}: {ballot}");
++            let take = format!("uint4 _{mask} = {ballot};");
++            let reuse = format!("uint4 _{prefix} = _{mask};");
++            let branch = text
++                .split_once(&take)
++                .and_then(|(_, tail)| tail.split_once(&reuse))
++                .unwrap_or_else(|| panic!("{hash}: expected {take} before {reuse}"))
++                .0;
++            assert!(branch.contains(".InterlockedAdd("), "{hash}: {ballot}");
++        }
++    }
++}
++
++#[test]
++fn shadow_candidates_keep_shifted_vector_loads_and_validate_rays_before_tracing() {
++    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
++    if !dir.is_dir() {
++        return;
++    }
++    let text = std::fs::read_to_string(dir.join("trace_shadow_rays.hlsli")).unwrap();
++    for (load, count) in [
++        ("records.Load2(shadow_rays_shift_off(records_shift,", 1),
++        ("records.Load4(shadow_rays_shift_off(records_shift,", 1),
++        ("palette.Load3(shadow_rays_shift_off(palette_shift,", 2),
++        ("buf_11832.Load2(shift_11832)", 1),
++        ("buf_11832.Load2(shadow_rays_shift_off(shift_11832,", 1),
++        ("buf_11938.Load2(shadow_rays_shift_off(shift_11938,", 6),
++    ] {
++        assert_eq!(text.matches(load).count(), count, "{load}");
++    }
++    for slot in ["_11832", "_11938"] {
++        assert!(text.contains(&format!("ResourceDescriptorHeap[NonUniformResourceIndex({slot})]")));
++    }
++    let (before, _) = text.split_once("q.TraceRayInline(").unwrap();
++    let (_, guard) = before.split_once("float t0 = max(tmin, 0.0f);").unwrap();
++    assert!(guard.contains("!(t0 < tmax) || isnan(tmin) || any(isnan(origin)) || any(isnan(direction))"));
++    assert!(guard.contains("return h;"));
++    assert!(guard.contains("RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES"));
++    assert!(guard.contains("RayDesc ray = { origin, t0, direction, tmax };"));
++}
