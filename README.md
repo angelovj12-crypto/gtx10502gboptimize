@@ -15,11 +15,32 @@ Vodka NoMesh translates mesh shader work into compute and raster passes for Dire
 
 > **v0.7.1 was withdrawn** after reports of crashes and rendering regressions. I released it without enough gameplay testing, and I’m sorry for the time you spent troubleshooting. Please keep your saves and shader cache when changing versions.
 
+## Known issues — help wanted
+
+These are the outstanding reports for the public v0.8.3/v0.8.4 series, not claims that the unreleased Vodka 0.7.0 migration fixes them.
+
+| Priority | Issue | Current status |
+| --- | --- | --- |
+| **Highest** | AMD RDNA1 (RX 5600 XT / 5700 / 5700 XT): missing lighting and shadows, black or flat grey surfaces | Under investigation. [#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73), [#91](https://github.com/cgz12345/larp-nomesh-patch/issues/91). Some players report improved stability over LARP but worse lighting. The root cause has not been confirmed. |
+| High | GPU hangs or crashes on older cards | Keep AMD shader compatibility defaults. A test narrowing the `LARP_NO_LIVE_QUADS` workaround caused device removal on an RX 5700; that test has been withdrawn. [Test report](https://github.com/cgz12345/larp-nomesh-patch/issues/73#issuecomment-7666544782). |
+| High | Indoor reflections, overexposed specular surfaces and phone-screen rendering artifacts | Reported on RDNA1 and GTX Pascal. [#78](https://github.com/cgz12345/larp-nomesh-patch/issues/78). Help isolating the shader/dispatch regression from the upstream migration is welcome. |
+| Medium | Slow texture/object streaming, VRAM pressure and stutter on older GPUs | [#79](https://github.com/cgz12345/larp-nomesh-patch/issues/79), [#85](https://github.com/cgz12345/larp-nomesh-patch/issues/85). v0.8.4 includes a low-VRAM shadow allocation fix; further improvements are needed. |
+
+**Already addressed:** the purple map triangle/topology regression was fixed in v0.8.4 by [#77](https://github.com/cgz12345/larp-nomesh-patch/pull/77). Please report a recurrence only with the exact version and scene.
+
+**Players:** please keep default shader compatibility settings. Do not repeat the withdrawn PowerShell test. If you encounter a problem during ordinary gameplay, a screenshot, GPU/driver, version and launcher log are enough; there is no need to compile or perform repeated tests.
+
 ## ❤️ Contributors wanted — PRs are welcome!
 
 **Help make older GPUs playable.** This is a community-driven, AI-assisted project, and I would love to see more people contribute code, not just report bugs. My only current gameplay test GPU is a Tesla V100, so a fix tested on your own AMD or GTX card can make a real difference.
 
 [**Find an issue to work on**](https://github.com/cgz12345/larp-nomesh-patch/issues) · [**Fork this project**](https://github.com/cgz12345/larp-nomesh-patch/fork) · [**Open a pull request**](https://github.com/cgz12345/larp-nomesh-patch/compare) · [Build from source](#build-from-source)
+
+### Urgent call for RDNA1 contributors
+
+If you have experience with AMD RDNA1, DXIL, pixel-shader control flow, quad derivatives/helper lanes or Direct3D 12 drivers, we especially need your help with [#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73). Our current compatibility path improves stability but may affect rendering; please investigate a correct lowering rather than disabling the workaround globally. A focused fix, regression test, shader analysis or reproducible GPU comparison is welcome even if it only addresses part of the problem.
+
+The ongoing full Vodka 0.7.0 migration is on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). Please target that branch for fixes to the new integration, and `vodka-patch` for fixes to the public replay path. We welcome source PRs from both experienced developers and AI-assisted first-time contributors. Players are not expected to build the project.
 
 ### Where your help matters most
 
@@ -110,7 +131,7 @@ XeSS frame generation depends on the GPU and driver. Intel recommends Radeon RX 
 | Low FPS or input lag | Turn frame generation off, check native FPS, then try 1280×720. Leave memory budgets on automatic for the first run. |
 | Missing geometry, flicker or crashes | Record the scene, GPU, VRAM, driver, build and settings. Include a screenshot and the latest log from `logs/` when using the command launcher. |
 
-For a D3D12 crash, run `Play-LARP-NoMesh.cmd -DebugDred` from a terminal in the extracted folder. The debug layer requires Windows Graphics Tools. Review logs for personal paths before attaching them to an [issue](https://github.com/cgz12345/larp-nomesh-patch/issues).
+For contributors investigating a D3D12 crash, run `Play-LARP-NoMesh.cmd -DebugDred` from a terminal in the extracted folder. The debug layer requires Windows Graphics Tools. Review logs for personal paths before attaching them to an [issue](https://github.com/cgz12345/larp-nomesh-patch/issues).
 
 > **Security:** Do not run untrusted PowerShell scripts posted in issues. The v0.8.4 topology fix for the purple map triangle was verified by its contributor; report any recurrence with the exact build.
 
@@ -152,6 +173,7 @@ GPL-3.0-or-later (matching upstream LARP / Darner).
 - **[@itszzshotz](https://github.com/itszzshotz)**: GTX/Pascal compatibility patches, shader optimizer and hot-path ideas, and same-GPU gameplay comparisons ([integration notes](docs/contributor-gtx-audit.md), [#25](https://github.com/cgz12345/larp-nomesh-patch/issues/25)).
 - **[@LRigsLana](https://github.com/LRigsLana)**: verified map topology and indoor ambient fixes ([#77](https://github.com/cgz12345/larp-nomesh-patch/pull/77), [#74](https://github.com/cgz12345/larp-nomesh-patch/pull/74)).
 - **[@joacoaurinegro17-lgtm](https://github.com/joacoaurinegro17-lgtm)**: controlled low-VRAM measurements ([#85](https://github.com/cgz12345/larp-nomesh-patch/issues/85)).
+- **[@KotTyzik](https://github.com/KotTyzik)**: RX 5700 compatibility testing and device-removal log ([#73](https://github.com/cgz12345/larp-nomesh-patch/issues/73#issuecomment-7666544782)).
 - **Upstream**: [LARP](https://git.gtahub.st/gamingwithhomie69/larp) / Darner contributors.
 - **Windows AMD pixel-shader fixes (`LARP_HEAP_FIRST_LANE`, `LARP_NO_LIVE_QUADS`)**: ported from upstream `v1.3.0-amd-rc.2` (with RX 5600 XT root-cause isolation by `@1titcharito-ops` in [#6](https://github.com/cgz12345/larp-nomesh-patch/issues/6)).
 - **Non-DXR-1.1 clean ray-query miss lowering (`LARP_RT_MISS`) & unbuilt-BVH indoor skip list**: credited to [`cicicitroen/pascal-gtx10`](https://github.com/cicicitroen/pascal-gtx10) (GPL-3.0-or-later).
