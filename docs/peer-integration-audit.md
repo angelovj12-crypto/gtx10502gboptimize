@@ -12,6 +12,10 @@ Base: `56832ceab51651a8947d196a1c69d3d24a1814df` (GCN compatibility development,
 - [AURA compiler pressure](https://github.com/nogueiraaaabb/aura/commit/e0a28e24): already covered by upstream queue admission's RAM and commit hysteresis, including a single progress worker at critical pressure.
 - [LumeGX mirror workaround](https://github.com/gabztoo/LumeGX-RDNA1/commit/f3b3a6e9): specific to their mesh records implementation, not automatically transferable. [deVIant CSM sampler](https://github.com/DanShag/deVIant/commit/6a133b88): not ported without matching static-sampler collision evidence. Neither is claimed fixed by this commit.
 
+- [victory-low-end descriptor class corruption](https://github.com/caiocpl/victory-low-end/commit/f7872e96): their RX 6600 driver fault implicated a sampler record in a CBV/SRV/UAV heap. Independently guard Vodka HostHeap's mirror/held/null paths and the fast path, with type-correct null fallback and power-of-two mismatch diagnostics. No general claim that this is the cause of every AMD crash.
+- [Old Wolf v0.3.5](https://github.com/bymsec/victory-rx580/commit/533901a4): its bounded reusable BCPack scratch is already present in pinned Vodka (`MAX_RETAINED_RECORDS`, 8 MiB). Its mesh recomputation work remains covered by the GCN baseline. [Depth-size fix](https://github.com/bymsec/victory-rx580/commit/644f1c23) is a useful reflection regression case, not a wholesale ambient shader port.
+- [GTX1050 Ti](https://github.com/paulotoddy234-coder/larp-pascal-gtx1050ti/commit/13f16233) explicitly backported our original mesh fixes. Its reported tests are third-party results and not new evidence for this branch.
+
 ## Repository inventory
 
 The supplied list contained names that resolved to the same repository. 51 labels resolved to 49 distinct repositories, including this project; README/metadata were inventoried. Only selected high-value repos were reviewed at source/commit level. Stars are not a measure of correctness. License column is GitHub metadata, not a legal determination. Source links below identify the repositories; no downloaded binaries or scripts were run.

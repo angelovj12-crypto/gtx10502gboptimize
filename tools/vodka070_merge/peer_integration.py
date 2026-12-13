@@ -181,11 +181,79 @@ const RAISE_FRAMES: u32 = 8;''')
     return s
 
 def manifest(s):
-    return edit(s,'    "LARP_LATEWARP_PATH",','    "LARP_LATEWARP_PATH",\n    "LARP_LAZY_COMPUTE",')
+    return edit(s,'const RUNTIME_ONLY: &[&str] = &[','const RUNTIME_ONLY: &[&str] = &[\n    "LARP_LAZY_COMPUTE",')
+
+def descriptor(s):
+    s=edit(s,'fn null_sampler(at: D3D12_CPU_DESCRIPTOR_HANDLE) {','''fn peer_heap_matches(sampler: bool, view: &View) -> bool {
+    sampler == matches!(view, View::Sampler(_) | View::ConsoleSampler(_))
+}
+
+fn peer_wrong_heap(sampler: bool) {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if count.is_power_of_two() {
+        tracing::warn!(sampler_heap = sampler, count, "descriptor record rejected: wrong heap type");
+    }
+}
+
+fn null_sampler(at: D3D12_CPU_DESCRIPTOR_HANDLE) {''')
+    s=edit(s,'''        let stand_in = match view_at(key as u32, (key >> 32) as u32) {
+            Some(view) => neutral_for(&view, self.cpu(index)),
+            None => {
+                null_view(self.cpu(index));
+                None
+            }
+        };''','''        let stand_in = if self.sampler {
+            self.null_sampler(index);
+            None
+        } else {
+            match view_at(key as u32, (key >> 32) as u32) {
+                Some(view) if peer_heap_matches(false, &view) => neutral_for(&view, self.cpu(index)),
+                _ => {
+                    null_view(self.cpu(index));
+                    None
+                }
+            }
+        };''')
+    s=edit(s,'    pub(crate) fn make_held(&self, index: u32, view: &View) -> Option<ID3D12Resource> {','''    pub(crate) fn make_held(&self, index: u32, view: &View) -> Option<ID3D12Resource> {
+        if !peer_heap_matches(self.sampler, view) {
+            peer_wrong_heap(self.sampler);
+            self.make_null(index);
+            return None;
+        }''')
+    s=edit(s,'    pub(crate) fn make_null_for(&self, index: u32, view: &View) {','''    pub(crate) fn make_null_for(&self, index: u32, view: &View) {
+        if !peer_heap_matches(self.sampler, view) {
+            peer_wrong_heap(self.sampler);
+            self.make_null(index);
+            return;
+        }''')
+    s=edit(s,'                    && let Some(view) = view_at(i, generation)\n','                    && let Some(view) = view_at(i, generation)\n                    && peer_heap_matches(self.sampler, &view)\n')
+    s=edit(s,'        let view = (tag == VIEW_TAG).then(|| view_at(i, generation)).flatten();','''        let view = (tag == VIEW_TAG).then(|| view_at(i, generation)).flatten();
+        if view.as_ref().is_some_and(|v| !peer_heap_matches(self.sampler, v)) {
+            peer_wrong_heap(self.sampler);
+            self.clear_stale(&mut made, index);
+            crate::texevents::not_shown(handle);
+            return None;
+        }''')
+    s=edit(s,'mod tests {','''mod tests {
+    #[test]
+    fn peer_descriptor_heap_classes_are_disjoint() {
+        use super::{View, peer_heap_matches};
+        for resource in [View::Constant(0, 256), View::Shader(0, None), View::Unordered(0, 0, None)] {
+            assert!(peer_heap_matches(false, &resource));
+            assert!(!peer_heap_matches(true, &resource));
+        }
+        for sampler in [View::Sampler([0; 13]), View::ConsoleSampler([0; 27])] {
+            assert!(peer_heap_matches(true, &sampler));
+            assert!(!peer_heap_matches(false, &sampler));
+        }
+    }
+''')
+    return s
 
 def main(root):
     src=root/"crates/larp-gpu/src"
-    changes={"pipeline/created.rs": history, "pipeline/make.rs": preload, "dlss.rs": fsr, "host.rs": host, "cardmem.rs": pressure, "pipeline/manifest.rs": manifest}
+    changes={"pipeline/created.rs": history, "pipeline/make.rs": preload, "dlss.rs": fsr, "host.rs": host, "cardmem.rs": pressure, "pipeline/manifest.rs": manifest, "descriptor/host.rs": descriptor}
     pending=[(src/path, fn((src/path).read_text(encoding="utf-8"))) for path,fn in changes.items()]
     for path, body in pending:
         path.write_text(body, encoding="utf-8", newline="\n")
