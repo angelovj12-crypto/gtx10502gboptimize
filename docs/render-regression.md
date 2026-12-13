@@ -93,3 +93,9 @@ The D3D12 postprocess fixture from `scene-render-lab` is included in the main de
 The UI-shaped inputs exercise only the real final postprocess shader. They are **not** a replacement for the original game UI shaders. A failure with these inputs helps isolate the final pass; a PASS does not establish that phone or map rendering is fixed. WARP cannot expose native RDNA or Pascal driver bugs.
 
 Local reporter validation: `python tools/native-postprocess-regression.py --selftest`.
+
+### Measured run (2026-12-13)
+
+[Workflow 49075398923](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49075398923) completed both jobs successfully. Across six inputs and fourteen cases per input, both revisions executed the real postprocess shader in 168 draws. All 84 pairwise cases passed the CPU reference checks (0 REVIEW, 0 FAIL), no nonfinite output pixels were observed, and the maximum absolute CPU-reference error was 0.0001195. Maximum output A/B error was exactly 0. The extracted source hash of both revisions was `a94a91736f69138aef9f245cae86401bd8c06d92220fe7ed301dc18d89575669`. These results narrow the investigation: the isolated final shader behaves correctly under this fixture's known bindings and does not change in the migration. They do not validate the real phone/map draw or the actual game's exposure inputs and bindings.
+
+[Contact sheets and numerical reports](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49075398923/artifacts/16660141325).
