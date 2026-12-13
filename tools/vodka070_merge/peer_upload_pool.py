@@ -23,8 +23,8 @@ EDITS = [
     "        ALIVE[6].fetch_sub((uploads.len() + peer_uploads.len()) as u64, Ordering::Relaxed);"
   ],
   [
-    "        *ends_at_write = false;\n    }\n}",
-    "        *ends_at_write = false;\n        give_peer_uploads(peer_uploads);\n    }\n}"
+    "        *ends_at_write = false;",
+    "        *ends_at_write = false;\n        give_peer_uploads(peer_uploads);"
   ],
   [
     "        ALIVE[6].fetch_sub(self.uploads.len() as u64, Ordering::Relaxed);\n        ALIVE[7].fetch_sub(self.upload_bytes, Ordering::Relaxed);",
