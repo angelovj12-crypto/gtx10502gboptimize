@@ -1,23 +1,19 @@
 # Vodka NoMesh
 
-> **Development branch:** full Vodka 0.7.0 migration, not a released build. Initial V100 testing hit device removal during the intro; a follow-up candidate is under validation. Players should use the public release below.
-
-[**Download v0.8.4 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.4) · [Release notes](docs/releases/v0.8.4.md)
-
-[Previous stable release v0.8.0](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/vodka-nomesh-v0.8.0-win64.zip) · [SHA-256](https://github.com/cgz12345/larp-nomesh-patch/releases/download/v0.8.0/SHA256SUMS.txt) · [Release notes](docs/releases/v0.8.0.md)
+[**Download v0.8.5 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.5) · [Release notes](docs/releases/v0.8.5.md) · [Previous release v0.8.4](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.4)
 
 Vodka NoMesh translates mesh shader work into compute and raster passes for Direct3D 12 GPUs without native mesh shaders. It also includes compatibility paths for missing barycentrics and ray tracing.
 
 | Choose | When to use it | Executable |
 | --- | --- | --- |
-| **Vodka v0.8.4** · latest public release | Community topology/map, indoor ambient and low-VRAM fixes; RDNA1 rendering is still experimental. | `vodka.exe` |
+| **Vodka v0.8.5** · latest public release | Vodka 0.7.0 runtime, Radeon lighting changes and Mesh batch optimizations. Keep v0.8.4 available for rollback. | `vodka.exe` |
 | [LARP v0.7.0](https://github.com/cgz12345/larp-nomesh-patch/tree/larp-patch) | Use the original LARP release if it runs better on your system or you need a comparison. | `larp.exe` |
 
 > **v0.7.1 was withdrawn** after reports of crashes and rendering regressions. I released it without enough gameplay testing, and I’m sorry for the time you spent troubleshooting. Please keep your saves and shader cache when changing versions.
 
 ## Known issues — help wanted
 
-These are the outstanding reports for the public v0.8.3/v0.8.4 series, not claims that the unreleased Vodka 0.7.0 migration fixes them.
+Reports from v0.8.3 and v0.8.4 remain open until confirmed on the affected hardware.
 
 | Priority | Issue | Current status |
 | --- | --- | --- |
@@ -45,17 +41,9 @@ $env:LARP_NO_LIVE_QUADS='35dff73759428365,43fc2af1f70920f1,59b1ba494f18c894,b375
 
 This is a temporary, session-only workaround, not a new release. To undo it, close the game, launcher and PowerShell, then launch normally. AMD users should keep the original compatibility defaults.
 
-## Development update — December 13
+## v0.8.5 testing
 
-The next version is moving to the full upstream **Vodka 0.7.0** on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). The initial [native Windows validation](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49068348813) passed, but the [V100 test report](tests/reports/vodka-070-v100/REPORT.md) found device removal before reaching gameplay. A follow-up candidate hardens tile/copy queue ordering and the ambient pass bindings without disabling asynchronous compute. See the [retest notes](docs/vodka-070-v100-retest.md) and [new Windows validation](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49076451984). Actual gameplay, including phone/map rendering and AMD stability, still needs validation; no new package has been released.
-
-Our current priorities:
-
-- Bring the GTX lighting/phone workaround into the appropriate NVIDIA path and keep AMD's stability safeguards. Investigate the new upstream shader lowering for AMD lighting.
-- Reduce VRAM pressure. [@1titcharito-ops's RX 5600 XT comparison](https://github.com/cgz12345/larp-nomesh-patch/issues/6#issuecomment-7666682420) found a 14–24% base FPS regression and AliasPool growth from 604 MB to 1,217–1,360 MB in v0.8.4. We are looking at memory allocation and streaming to recover performance without reintroducing rendering bugs.
-- Review which Vodka scheduling and memory optimizations can safely be used on older GPUs. We will not blindly disable compatibility fixes or enable unsupported paths.
-
-Thanks to everyone testing and sending feedback or PRs!
+Use [the tagged source](https://github.com/cgz12345/larp-nomesh-patch/tree/v0.8.5) for this build. Follow its **Build from source** section. The Windows package includes matching shader replacements. Keep AMD shader defaults. If lighting or performance regresses, please include the same location, settings, base FPS and a redacted log in your report. Long-session stability and RDNA 1 visuals still need confirmation.
 
 ## ❤️ Contributors wanted — PRs are welcome!
 
