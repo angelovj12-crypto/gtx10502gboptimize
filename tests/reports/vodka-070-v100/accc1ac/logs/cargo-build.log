@@ -1,0 +1,658 @@
+﻿cargo.exe : [1m[92m   Compiling[0m proc-macro2 v1.0.107
+所在位置 行:15 字符: 1463
++ ... 'HH:mm:ss'; & (Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe') bui ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([1m[92m   Com...macro2 v1.0.107:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[1m[92m   Compiling[0m windows-link v0.2.1
+[1m[92m   Compiling[0m quote v1.0.47
+[1m[92m   Compiling[0m unicode-ident v1.0.27
+[1m[92m   Compiling[0m shlex v2.0.1
+[1m[92m   Compiling[0m find-msvc-tools v0.1.15
+[1m[92m   Compiling[0m once_cell v1.21.4
+[1m[92m   Compiling[0m thiserror v2.0.21
+[1m[92m   Compiling[0m cfg-if v1.0.5
+[1m[92m   Compiling[0m lazy_static v1.5.1
+[1m[92m   Compiling[0m regex-syntax v0.8.12
+[1m[92m   Compiling[0m anyhow v1.0.104
+[1m[92m   Compiling[0m log v0.4.35
+[1m[92m   Compiling[0m pin-project-lite v0.2.18
+[1m[92m   Compiling[0m smallvec v1.16.6
+[1m[92m   Compiling[0m arrayvec v0.7.8
+[1m[92m   Compiling[0m constant_time_eq v0.4.2
+[1m[92m   Compiling[0m cpufeatures v0.3.1
+[1m[92m   Compiling[0m larp-tracy v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1
+ac\crates\larp-tracy)
+[1m[92m   Compiling[0m windows-sys v0.61.2
+[1m[92m   Compiling[0m windows-result v0.4.1
+[1m[92m   Compiling[0m windows-strings v0.5.1
+[1m[92m   Compiling[0m cc v1.11.3
+[1m[92m   Compiling[0m tracing-core v0.1.36
+[1m[92m   Compiling[0m sharded-slab v0.1.7
+[1m[92m   Compiling[0m thread_local v1.1.10
+[1m[92m   Compiling[0m windows-threading v0.2.1
+[1m[92m   Compiling[0m memchr v2.8.3
+[1m[92m   Compiling[0m regex-automata v0.4.19
+[1m[92m   Compiling[0m zlib-rs v0.6.8
+[1m[92m   Compiling[0m anstyle v1.0.14
+[1m[92m   Compiling[0m once_cell_polyfill v1.70.2
+[1m[92m   Compiling[0m utf8parse v0.2.2
+[1m[92m   Compiling[0m iced-x86 v1.22.0
+[1m[92m   Compiling[0m tracing-log v0.2.0
+[1m[92m   Compiling[0m is_terminal_polyfill v1.70.2
+[1m[92m   Compiling[0m larp-formats v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-acc
+c1ac\crates\larp-formats)
+[1m[92m   Compiling[0m colorchoice v1.0.5
+[1m[92m   Compiling[0m adler2 v2.0.1
+[1m[92m   Compiling[0m clap_lex v1.1.2
+[1m[92m   Compiling[0m heck v0.5.0
+[1m[92m   Compiling[0m strsim v0.11.1
+[1m[92m   Compiling[0m blake3 v1.8.7
+[1m[92m   Compiling[0m object v0.41.0
+[1m[92m   Compiling[0m libmimalloc-sys v0.1.49
+[1m[92m   Compiling[0m anstyle-parse v1.0.0
+[1m[92m   Compiling[0m larp-deflate v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-acc
+c1ac\crates\larp-deflate)
+[1m[92m   Compiling[0m larp-opus v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1a
+c\crates\larp-opus)
+[1m[92m   Compiling[0m larp v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1ac\app
+s\larp)
+[1m[92m   Compiling[0m opus-pure v0.2.4
+[1m[92m   Compiling[0m miniz_oxide v0.8.9
+[1m[92m   Compiling[0m matchers v0.2.0
+[1m[92m   Compiling[0m syn v2.0.119
+[1m[92m   Compiling[0m syn v3.0.10
+[1m[92m   Compiling[0m larp-ultrawide v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-a
+ccc1ac\crates\larp-ultrawide)
+[1m[92m   Compiling[0m larp-gpu v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1ac
+\crates\larp-gpu)
+[1m[92m   Compiling[0m nu-ansi-term v0.50.3
+[1m[92m   Compiling[0m anstyle-query v1.1.5
+[1m[92m   Compiling[0m anstyle-wincon v3.0.11
+[1m[92m   Compiling[0m winapi-util v0.1.11
+[1m[92m   Compiling[0m anstream v1.0.0
+[1m[92m   Compiling[0m same-file v1.0.6
+[1m[92m   Compiling[0m walkdir v2.5.1
+[1m[92m   Compiling[0m clap_builder v4.6.7
+[1m[92m   Compiling[0m thiserror-impl v2.0.21
+[1m[92m   Compiling[0m clap_derive v4.6.9
+[1m[92m   Compiling[0m windows-interface v0.59.3
+[1m[92m   Compiling[0m windows-implement v0.60.2
+[1m[92m   Compiling[0m tracing-attributes v0.1.31
+[1m[92m   Compiling[0m larp-pe v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1ac\
+crates\larp-pe)
+[1m[92m   Compiling[0m mimalloc v0.1.52
+[1m[92m   Compiling[0m windows-core v0.62.2
+[1m[92m   Compiling[0m tracing v0.1.44
+[1m[92m   Compiling[0m tracing-subscriber v0.3.23
+[1m[92m   Compiling[0m windows-collections v0.3.2
+[1m[92m   Compiling[0m windows-future v0.3.2
+[1m[92m   Compiling[0m windows-numerics v0.3.1
+[1m[92m   Compiling[0m clap v4.6.9
+[1m[92m   Compiling[0m windows v0.62.2
+[1m[92m   Compiling[0m larp-core v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1a
+c\crates\larp-core)
+[1m[92m   Compiling[0m larp-loader v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc
+1ac\crates\larp-loader)
+[1m[92m   Compiling[0m larp-pipeline v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-ac
+cc1ac\crates\larp-pipeline)
+[1m[92m   Compiling[0m larp-game v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1a
+c\crates\larp-game)
+[1m[92m   Compiling[0m larp-shader v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc
+1ac\crates\larp-shader)
+[1m[93mwarning[0m[1m[97m: field `group` is never read[0m
+    [1m[96m--> [0mcrates\larp-shader\src\emit\lower.rs:1121:5
+     [1m[96m|[0m
+[1m[96m1113[0m [1m[96m|[0m struct VsState {
+     [1m[96m|[0m        [1m[96m-------[0m [1m[96mfield in this struct[0m
+[1m[96m...[0m
+[1m[96m1121[0m [1m[96m|[0m     group: HashSet<Value>,
+     [1m[96m|[0m     [1m[93m^^^^^[0m
+     [1m[96m|[0m
+     [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: method `memory_fence` is never used[0m
+    [1m[96m--> [0mcrates\larp-shader\src\emit\lower.rs:9521:8
+     [1m[96m|[0m
+[1m[96m3736[0m [1m[96m|[0m impl<'a> Lower<'a> {
+     [1m[96m|[0m [1m[96m------------------[0m [1m[96mmethod in this implementation[0m
+[1m[96m...[0m
+[1m[96m9521[0m [1m[96m|[0m     fn memory_fence(&mut self) {
+     [1m[96m|[0m        [1m[93m^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `clamp_tmin` is never used[0m
+  [1m[96m--> [0mcrates\larp-shader\src\emit\rayquery.rs:73:15
+   [1m[96m|[0m
+[1m[96m73[0m [1m[96m|[0m pub(super) fn clamp_tmin(s: &mut super::Shader, c: usize, bits: V) -> V {
+   [1m[96m|[0m               [1m[93m^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: method `order_key` is never used[0m
+   [1m[96m--> [0mcrates\larp-shader\src\emit\rayquery.rs:272:8
+    [1m[96m|[0m
+[1m[96m 81[0m [1m[96m|[0m impl<'a> Lower<'a> {
+    [1m[96m|[0m [1m[96m------------------[0m [1m[96mmethod in this implementation[0m
+[1m[96m...[0m
+[1m[96m272[0m [1m[96m|[0m     fn order_key(&mut self, v: V) -> V {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: unused import: `published::Published`[0m
+ [1m[96m--> [0mcrates\larp-gpu\src\resource.rs:9:5
+  [1m[96m|[0m
+[1m[96m9[0m [1m[96m|[0m use published::Published;
+  [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `larp-shader` (lib) generated 4 warnings
+[1m[93mwarning[0m[1m[97m: unused variable: `adapter`[0m
+    [1m[96m--> [0mcrates\larp-gpu\src\host.rs:2269:13
+     [1m[96m|[0m
+[1m[96m2269[0m [1m[96m|[0m         let adapter = selected.cast::<IDXGIAdapter3>().ok();
+     [1m[96m|[0m             [1m[93m^^^^^^^[0m [1m[93mhelp: if this is intentional, prefix it with an underscor
+e: `_adapter`[0m
+     [1m[96m|[0m
+     [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: variable does not need to be mutable[0m
+     [1m[96m--> [0mcrates\larp-gpu\src\host.rs:12342:17
+      [1m[96m|[0m
+[1m[96m12342[0m [1m[96m|[0m             let mut stopped = 0;
+      [1m[96m|[0m                 [1m[96m----[0m[1m[93m^^^^^^^[0m
+      [1m[96m|[0m                 [1m[96m|[0m
+      [1m[96m|[0m                 [1m[96mhelp: remove this `mut`[0m
+      [1m[96m|[0m
+      [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused variable: `stopped`[0m
+     [1m[96m--> [0mcrates\larp-gpu\src\host.rs:12342:17
+      [1m[96m|[0m
+[1m[96m12342[0m [1m[96m|[0m             let mut stopped = 0;
+      [1m[96m|[0m                 [1m[93m^^^^^^^^^^^[0m [1m[93mhelp: if this is intentional, prefix it with an 
+underscore: `_stopped`[0m
+
+[1m[93mwarning[0m[1m[97m: unused variable: `runs`[0m
+    [1m[96m--> [0mcrates\larp-gpu\src\shadow.rs:3126:77
+     [1m[96m|[0m
+[1m[96m3126[0m [1m[96m|[0m         &self, at: usize, n: usize, now: &mut Vec<u8>, title: &mut Vec<u8>, runs: &mut
+ Vec<(usize, usize)>,
+     [1m[96m|[0m                                                                             [1m[93m^^^^[0m [1m
+[93mhelp: if this is intentional, prefix it with an underscore: `_runs`[0m
+
+[1m[93mwarning[0m[1m[97m: variable does not need to be mutable[0m
+    [1m[96m--> [0mcrates\larp-gpu\src\shadow.rs:5688:9
+     [1m[96m|[0m
+[1m[96m5688[0m [1m[96m|[0m     let mut make_host = || {
+     [1m[96m|[0m         [1m[96m----[0m[1m[93m^^^^^^^^^[0m
+     [1m[96m|[0m         [1m[96m|[0m
+     [1m[96m|[0m         [1m[96mhelp: remove this `mut`[0m
+
+[1m[93mwarning[0m[1m[97m: function `larp_d3d12ma_destroy` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\texheap.rs:553:24
+    [1m[96m|[0m
+[1m[96m553[0m [1m[96m|[0m unsafe extern "C" { fn larp_d3d12ma_destroy(heaps: *mut c_void); }
+    [1m[96m|[0m                        [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: constant `SPARE_IDLE_MS` is never used[0m
+  [1m[96m--> [0mcrates\larp-gpu\src\heaps.rs:67:7
+   [1m[96m|[0m
+[1m[96m67[0m [1m[96m|[0m const SPARE_IDLE_MS: u64 = 5_000;
+   [1m[96m|[0m       [1m[93m^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `spare_idle` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\heaps.rs:511:4
+    [1m[96m|[0m
+[1m[96m511[0m [1m[96m|[0m fn spare_idle(empty_since: Option<u64>, now: u64) -> bool {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `trim_idle_card_spare` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\heaps.rs:518:15
+    [1m[96m|[0m
+[1m[96m518[0m [1m[96m|[0m pub(crate) fn trim_idle_card_spare() {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `idle_us` is never used[0m
+  [1m[96m--> [0mcrates\larp-gpu\src\sparse.rs:81:4
+   [1m[96m|[0m
+[1m[96m81[0m [1m[96m|[0m fn idle_us(pressure_enabled: bool, room: Option<u64>) -> u64 {
+   [1m[96m|[0m    [1m[93m^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `fresh_figures` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\cardmem.rs:195:15
+    [1m[96m|[0m
+[1m[96m195[0m [1m[96m|[0m pub(crate) fn fresh_figures() -> Option<Figures> {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `tight_budget` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\cardmem.rs:633:15
+    [1m[96m|[0m
+[1m[96m633[0m [1m[96m|[0m pub(crate) fn tight_budget() -> bool {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `small_streaming_card` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\cardmem.rs:905:4
+    [1m[96m|[0m
+[1m[96m905[0m [1m[96m|[0m fn small_streaming_card(physical: u64) -> bool {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `pressure_enabled` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\cardmem.rs:909:15
+    [1m[96m|[0m
+[1m[96m909[0m [1m[96m|[0m pub(crate) fn pressure_enabled() -> bool {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `read_room` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\cardmem.rs:945:4
+    [1m[96m|[0m
+[1m[96m945[0m [1m[96m|[0m fn read_room(word: &AtomicU64) -> (u64, Option<u64>) {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `room` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\cardmem.rs:957:15
+    [1m[96m|[0m
+[1m[96m957[0m [1m[96m|[0m pub(crate) fn room() -> (u64, Option<u64>) {
+    [1m[96m|[0m               [1m[93m^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: method `add` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\poolheap.rs:170:8
+    [1m[96m|[0m
+[1m[96m169[0m [1m[96m|[0m impl ResetViews {
+    [1m[96m|[0m [1m[96m---------------[0m [1m[96mmethod in this implementation[0m
+[1m[96m170[0m [1m[96m|[0m     fn add(&mut self, layout: &mut Layout, placement: u64, frame: u64) {
+    [1m[96m|[0m        [1m[93m^^^[0m
+
+[1m[93mwarning[0m[1m[97m: constant `LOAN_STEP` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:183:7
+    [1m[96m|[0m
+[1m[96m183[0m [1m[96m|[0m const LOAN_STEP: u64 = 64 << 20;
+    [1m[96m|[0m       [1m[93m^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `OWN` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:194:8
+    [1m[96m|[0m
+[1m[96m194[0m [1m[96m|[0m static OWN: AtomicU64 = AtomicU64::new(0);
+    [1m[96m|[0m        [1m[93m^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `LOWERED` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:195:8
+    [1m[96m|[0m
+[1m[96m195[0m [1m[96m|[0m static LOWERED: AtomicU64 = AtomicU64::new(0);
+    [1m[96m|[0m        [1m[93m^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `CEILING` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:199:8
+    [1m[96m|[0m
+[1m[96m199[0m [1m[96m|[0m static CEILING: AtomicU64 = AtomicU64::new(0);
+    [1m[96m|[0m        [1m[93m^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `CEILING_LOOK` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:202:8
+    [1m[96m|[0m
+[1m[96m202[0m [1m[96m|[0m static CEILING_LOOK: AtomicU64 = AtomicU64::new(0);
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `CEILING_ROOM` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:203:8
+    [1m[96m|[0m
+[1m[96m203[0m [1m[96m|[0m static CEILING_ROOM: AtomicU64 = AtomicU64::new(0);
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `CEILING_USED` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:204:8
+    [1m[96m|[0m
+[1m[96m204[0m [1m[96m|[0m static CEILING_USED: AtomicU64 = AtomicU64::new(0);
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `PAUSE_RESERVE` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:205:8
+    [1m[96m|[0m
+[1m[96m205[0m [1m[96m|[0m static PAUSE_RESERVE: AtomicU64 = AtomicU64::new(u64::MAX);
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `pause_reserve_ceiling` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:207:4
+    [1m[96m|[0m
+[1m[96m207[0m [1m[96m|[0m fn pause_reserve_ceiling(used: u64, lowered: u64, own: u64, headroom: u64) -> u64 {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `pause_reserve_enabled` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:222:4
+    [1m[96m|[0m
+[1m[96m222[0m [1m[96m|[0m fn pause_reserve_enabled() -> bool {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `pause_recovery_enabled` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:227:4
+    [1m[96m|[0m
+[1m[96m227[0m [1m[96m|[0m fn pause_recovery_enabled() -> bool {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `recover_ceiling` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:232:4
+    [1m[96m|[0m
+[1m[96m232[0m [1m[96m|[0m fn recover_ceiling(previous: u64, fresh: u64, used: u64, previous_used: u64, room: u64,
+ previous_room: u64, enabled: bool) -> u64 {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `LOANS` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:252:8
+    [1m[96m|[0m
+[1m[96m252[0m [1m[96m|[0m static LOANS: AtomicU64 = AtomicU64::new(0);
+    [1m[96m|[0m        [1m[93m^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `PAUSE_SAID` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:255:8
+    [1m[96m|[0m
+[1m[96m255[0m [1m[96m|[0m static PAUSE_SAID: AtomicU8 = AtomicU8::new(0);
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: constant `SAID_LENT` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:256:7
+    [1m[96m|[0m
+[1m[96m256[0m [1m[96m|[0m const SAID_LENT: u8 = 1;
+    [1m[96m|[0m       [1m[93m^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: constant `SAID_HELD` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:257:7
+    [1m[96m|[0m
+[1m[96m257[0m [1m[96m|[0m const SAID_HELD: u8 = 2;
+    [1m[96m|[0m       [1m[93m^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: constant `SAID_BLIND` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:258:7
+    [1m[96m|[0m
+[1m[96m258[0m [1m[96m|[0m const SAID_BLIND: u8 = 4;
+    [1m[96m|[0m       [1m[93m^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: multiple methods are never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:526:8
+    [1m[96m|[0m
+[1m[96m488[0m [1m[96m|[0m impl Locked<'_> {
+    [1m[96m|[0m [1m[96m---------------[0m [1m[96mmethods in this implementation[0m
+[1m[96m...[0m
+[1m[96m526[0m [1m[96m|[0m     fn set_budget(&self, v: u64) {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m533[0m [1m[96m|[0m     fn streaming_pause(&self) -> bool {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m553[0m [1m[96m|[0m     fn lend(&self, asked: u64) -> bool {
+    [1m[96m|[0m        [1m[93m^^^^[0m
+[1m[96m...[0m
+[1m[96m610[0m [1m[96m|[0m     fn pause_ceiling(&self, look: u64, room: u64) -> u64 {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m628[0m [1m[96m|[0m     fn loans(&self) -> (u64, u64) {
+    [1m[96m|[0m        [1m[93m^^^^^[0m
+[1m[96m...[0m
+[1m[96m639[0m [1m[96m|[0m     fn unlend(&self, before: (u64, u64)) {
+    [1m[96m|[0m        [1m[93m^^^^^^[0m
+[1m[96m...[0m
+[1m[96m662[0m [1m[96m|[0m     fn settle(&self) -> Pause {
+    [1m[96m|[0m        [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: enum `Pause` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:742:6
+    [1m[96m|[0m
+[1m[96m742[0m [1m[96m|[0m enum Pause {
+    [1m[96m|[0m      [1m[93m^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `loan` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:760:4
+    [1m[96m|[0m
+[1m[96m760[0m [1m[96m|[0m fn loan(used: u64, asked: u64, budget: u64, ceiling: u64) -> Option<u64> {
+    [1m[96m|[0m    [1m[93m^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `loan_ceiling` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:777:4
+    [1m[96m|[0m
+[1m[96m777[0m [1m[96m|[0m fn loan_ceiling(used: u64, own: u64, room: Option<u64>) -> u64 {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `repaid` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pager.rs:785:4
+    [1m[96m|[0m
+[1m[96m785[0m [1m[96m|[0m fn repaid(budget: u64, lowered: u64, used: u64) -> u64 {
+    [1m[96m|[0m    [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `release_finished` is never used[0m
+    [1m[96m--> [0mcrates\larp-gpu\src\dlssfg.rs:1414:15
+     [1m[96m|[0m
+[1m[96m1414[0m [1m[96m|[0m pub(crate) fn release_finished(retiring: &mut Vec<(u64, Box<dyn std::any::Any + Send>)
+>, finished: u64) {
+     [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: field `memory` is never read[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\mvfg.rs:284:16
+    [1m[96m|[0m
+[1m[96m274[0m [1m[96m|[0m pub(crate) struct Context {
+    [1m[96m|[0m                   [1m[96m-------[0m [1m[96mfield in this struct[0m
+[1m[96m...[0m
+[1m[96m284[0m [1m[96m|[0m     pub(crate) memory: u64,
+    [1m[96m|[0m                [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `unfit_context` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\fsrfg.rs:204:4
+    [1m[96m|[0m
+[1m[96m204[0m [1m[96m|[0m fn unfit_context(size: [u32; 2], render: [u32; 2], format: u32) -> Option<String> {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `unfit_frame` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\fsrfg.rs:224:4
+    [1m[96m|[0m
+[1m[96m224[0m [1m[96m|[0m fn unfit_frame(
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `dims` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\fsrfg.rs:260:4
+    [1m[96m|[0m
+[1m[96m260[0m [1m[96m|[0m fn dims(texture: &ID3D12Resource) -> [u32; 2] {
+    [1m[96m|[0m    [1m[93m^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: fields `size`, `max_render`, and `memory` are never read[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\fsrfg.rs:271:5
+    [1m[96m|[0m
+[1m[96m267[0m [1m[96m|[0m pub(crate) struct Context {
+    [1m[96m|[0m                   [1m[96m-------[0m [1m[96mfields in this struct[0m
+[1m[96m...[0m
+[1m[96m271[0m [1m[96m|[0m     size: [u32; 2],
+    [1m[96m|[0m     [1m[93m^^^^[0m
+[1m[96m272[0m [1m[96m|[0m     max_render: [u32; 2],
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m278[0m [1m[96m|[0m     pub(crate) memory: u64,
+    [1m[96m|[0m                [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `commit_fields` is never used[0m
+    [1m[96m--> [0mcrates\larp-gpu\src\host.rs:1615:15
+     [1m[96m|[0m
+[1m[96m1615[0m [1m[96m|[0m pub(crate) fn commit_fields(process: u64, system: Option<(u64, u64)>) -> String {
+     [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `tier_text` is never used[0m
+    [1m[96m--> [0mcrates\larp-gpu\src\host.rs:2549:15
+     [1m[96m|[0m
+[1m[96m2549[0m [1m[96m|[0m pub(crate) fn tier_text(tier: i32) -> String {
+     [1m[96m|[0m               [1m[93m^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `create_host_device` is never used[0m
+    [1m[96m--> [0mcrates\larp-gpu\src\host.rs:2565:4
+     [1m[96m|[0m
+[1m[96m2565[0m [1m[96m|[0m fn create_host_device() -> windows::core::Result<ID3D12Device> {
+     [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `allocation_kind` is never used[0m
+     [1m[96m--> [0mcrates\larp-gpu\src\host.rs:17684:4
+      [1m[96m|[0m
+[1m[96m17684[0m [1m[96m|[0m fn allocation_kind(kind: D3D12_DRED_ALLOCATION_TYPE) -> String {
+      [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: fields `threshold_us` and `first` are never read[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pipeline\host.rs:805:16
+    [1m[96m|[0m
+[1m[96m803[0m [1m[96m|[0m pub(crate) struct BindTrace {
+    [1m[96m|[0m                   [1m[96m---------[0m [1m[96mfields in this struct[0m
+[1m[96m804[0m [1m[96m|[0m     pub(crate) blob: String,
+[1m[96m805[0m [1m[96m|[0m     pub(crate) threshold_us: u64,
+    [1m[96m|[0m                [1m[93m^^^^^^^^^^^^[0m
+[1m[96m806[0m [1m[96m|[0m     pub(crate) prewarmed: bool,
+[1m[96m807[0m [1m[96m|[0m     first: AtomicU8,
+    [1m[96m|[0m     [1m[93m^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: method `measure` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\pipeline\host.rs:833:19
+    [1m[96m|[0m
+[1m[96m814[0m [1m[96m|[0m impl BindTrace {
+    [1m[96m|[0m [1m[96m--------------[0m [1m[96mmethod in this implementation[0m
+[1m[96m...[0m
+[1m[96m833[0m [1m[96m|[0m     pub(crate) fn measure(&self, set_pipeline: impl FnOnce()) -> (&'static str, u64) {
+    [1m[96m|[0m                   [1m[93m^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `for_texture_flags` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\residency.rs:141:21
+    [1m[96m|[0m
+[1m[96m141[0m [1m[96m|[0m pub(crate) const fn for_texture_flags(flags: u32) -> Option<Priority> {
+    [1m[96m|[0m                     [1m[93m^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: struct `Published` is never constructed[0m
+ [1m[96m--> [0mcrates\larp-gpu\src\resource\published.rs:3:19
+  [1m[96m|[0m
+[1m[96m3[0m [1m[96m|[0m pub(super) struct Published<T> {
+  [1m[96m|[0m                   [1m[93m^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: associated items `new`, `get`, `get_or_make`, `set_initial`, and `take` are never used[
+0m
+  [1m[96m--> [0mcrates\larp-gpu\src\resource\published.rs:9:25
+   [1m[96m|[0m
+[1m[96m 8[0m [1m[96m|[0m impl<T> Published<T> {
+   [1m[96m|[0m [1m[96m--------------------[0m [1m[96massociated items in this implementation[0m
+[1m[96m 9[0m [1m[96m|[0m     pub(super) const fn new() -> Self {
+   [1m[96m|[0m                         [1m[93m^^^[0m
+[1m[96m...[0m
+[1m[96m16[0m [1m[96m|[0m     pub(super) fn get(&self) -> Option<&T> {
+   [1m[96m|[0m                   [1m[93m^^^[0m
+[1m[96m...[0m
+[1m[96m24[0m [1m[96m|[0m     pub(super) fn get_or_make(&self, make: impl FnOnce() -> Option<T>) -> Option<&T> {
+   [1m[96m|[0m                   [1m[93m^^^^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m37[0m [1m[96m|[0m     pub(super) fn set_initial(&mut self, value: T) {
+   [1m[96m|[0m                   [1m[93m^^^^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m41[0m [1m[96m|[0m     pub(super) fn take(&mut self) -> Option<T> {
+   [1m[96m|[0m                   [1m[93m^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `settings_changed` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\sessionwatch.rs:451:15
+    [1m[96m|[0m
+[1m[96m451[0m [1m[96m|[0m pub(crate) fn settings_changed() {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `hash_amd_settings` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\shader_cache.rs:194:15
+    [1m[96m|[0m
+[1m[96m194[0m [1m[96m|[0m pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `directory_offset` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\memory.rs:161:4
+    [1m[96m|[0m
+[1m[96m161[0m [1m[96m|[0m fn directory_offset(offset: u64) -> Option<u32> {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: static `STORED` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\shadow.rs:829:8
+    [1m[96m|[0m
+[1m[96m829[0m [1m[96m|[0m static STORED: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+    [1m[96m|[0m        [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `write_known` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\safecopy.rs:403:15
+    [1m[96m|[0m
+[1m[96m403[0m [1m[96m|[0m pub(crate) fn write_known(src: *const u8, dst: *mut u8, len: usize) -> bool {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `excess_idle` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\staging.rs:268:4
+    [1m[96m|[0m
+[1m[96m268[0m [1m[96m|[0m fn excess_idle(reusable: bool, current: bool, idle: usize) -> bool {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `release_arena` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\staging.rs:280:4
+    [1m[96m|[0m
+[1m[96m280[0m [1m[96m|[0m fn release_arena(expired: bool, current: bool, pressure: bool) -> bool {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `report` is never used[0m
+  [1m[96m--> [0mcrates\larp-gpu\src\mesh_emu.rs:33:15
+   [1m[96m|[0m
+[1m[96m33[0m [1m[96m|[0m pub(crate) fn report(frames: f64) {
+   [1m[96m|[0m               [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: variants `Submission`, `Copyback`, and `Upload` are never constructed[0m
+  [1m[96m--> [0mcrates\larp-gpu\src\benchmark.rs:57:28
+   [1m[96m|[0m
+[1m[96m57[0m [1m[96m|[0m pub(crate) enum CpuPhase { Submission, Plan, Blocked, Copyback, Mesh, Upload, Descriptor
+Sweep }
+   [1m[96m|[0m                 [1m[96m--------[0m   [1m[93m^^^^^^^^^^[0m                 [1m[93m^^^^^^^^[0m
+        [1m[93m^^^^^^[0m
+   [1m[96m|[0m                 [1m[96m|[0m
+   [1m[96m|[0m                 [1m[96mvariants in this enum[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `CpuPhase` has a derived impl for the trait `Clone`, but this is intentionally ign
+ored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: function `reshow` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\texevents.rs:959:4
+    [1m[96m|[0m
+[1m[96m959[0m [1m[96m|[0m fn reshow<T: Clone>(slots: &mut [(u64, T)], handle: u64, hosted: &T) -> bool {
+    [1m[96m|[0m    [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: type alias `Slots` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\texevents.rs:982:6
+    [1m[96m|[0m
+[1m[96m982[0m [1m[96m|[0m type Slots<T> = std::collections::HashMap<u64, T, crate::host::FastHash>;
+    [1m[96m|[0m      [1m[93m^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `live_covers` is never used[0m
+  [1m[96m--> [0mcrates\larp-gpu\src\wcdemand.rs:92:4
+   [1m[96m|[0m
+[1m[96m92[0m [1m[96m|[0m fn live_covers(allocations: &BTreeMap<usize, usize>, at: usize, end: usize) -> bool {
+   [1m[96m|[0m    [1m[93m^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `with_live_write` is never used[0m
+   [1m[96m--> [0mcrates\larp-gpu\src\wcdemand.rs:108:15
+    [1m[96m|[0m
+[1m[96m108[0m [1m[96m|[0m pub(crate) fn with_live_write<R>(at: usize, len: usize, write: impl FnOnce() -> R) -> O
+ption<R> {
+    [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^[0m
+
+[1m[92m   Compiling[0m larp-hle v0.1.0 (D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1ac
+\crates\larp-hle)
+[1m[93mwarning[0m[1m[97m: function `switch_value` is never used[0m
+   [1m[96m--> [0mcrates\larp-hle\src\settings.rs:289:4
+    [1m[96m|[0m
+[1m[96m289[0m [1m[96m|[0m fn switch_value(text: &str) -> Option<f64> {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `nits_value` is never used[0m
+   [1m[96m--> [0mcrates\larp-hle\src\settings.rs:299:4
+    [1m[96m|[0m
+[1m[96m299[0m [1m[96m|[0m fn nits_value(text: &str, least: f64, most: f64) -> Option<f64> {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `larp-hle` (lib) generated 2 warnings
+[1m[93mwarning[0m: `larp-gpu` (lib) generated 68 warnings (run `cargo fix --lib -p larp-gpu` to apply 6 suggestions)
+[1m[93mwarning[0m[1m[97m: linker stdout: 正在创建库 D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integratio
+n-accc1ac\target\release\deps\vodka.lib 和对象 D:\GTA6.CYBERLEEK\build\v070test\larp-nomesh-patch\vodka-integration-accc1a
+c\target\release\deps\vodka.exp[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(linker_messages)]` on by default
+
+[1m[93mwarning[0m: `larp` (bin "vodka") generated 1 warning
+[1m[92m    Finished[0m ]8;;https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles\`release` prof
+ile [optimized + debuginfo]]8;;\ target(s) in 3m 38s
