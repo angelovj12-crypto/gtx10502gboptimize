@@ -50,3 +50,25 @@ The report measures display-space RGB error, newly black lit pixels, newly white
 ## Next replay target
 
 On the local development machine, capture the five affected pixel programs and the relevant phone/reflective surface draw calls using an appropriate local graphics debugger, retaining render-target formats, constants, descriptors, draw geometry, textures, blend/depth state, and preceding exposure/lighting passes. Replay those exact inputs under each translation policy on supported adapters and compare the render targets before and after compositing. Keep all title-dependent data local. Only then can a pass establish whether the actual phone/indoor/outdoor shaders are correct, rather than whether our independent fixture works.
+
+## Private RenderDoc shader substitution and replay
+
+The first replay driver is `tools/replay-visual-shader.py`. It uses the RenderDoc Python module (a compatible Windows RenderDoc installation and Python ABI) to substitute a locally translated DXIL pixel shader in an existing D3D12 frame capture. The game does not need to run during replay. Record separate captures of indoor reflective surfaces, exterior light/shadow, and the phone screen indoors/outdoors. This is an experimental developer tool; the RenderDoc runtime and its GPU backend have not been exercised by the Linux self-test.
+
+Identify the draw event containing the shader in the RenderDoc event browser. Inspect the original shader and capture target IDs:
+
+```powershell
+python tools/replay-visual-shader.py private-indoor.rdc --event 1234 --inspect
+```
+
+With the locally owned input shader container, the existing translator's `LARP_EMIT_DUMP` plus `translate --list` exports DXIL. Use the exact host and policy under investigation. Ensure the renderer's root signature, inputs, resource binding layout and output formats remain compatible; a different host capability or pipeline binding layout cannot be assumed compatible. Do not disable the known AMD stability protection on player machines.
+
+Replay one or more alternative DXIL files against the same capture:
+
+```powershell
+python tools/replay-visual-shader.py private-indoor.rdc --event 1234 --output-event 1500 --slot 0 --expected-shader-sha <SHA_FROM_INSPECT> --variant alternative.dxil --roi 0.25 0.25 0.75 0.75 --out private-replay
+```
+
+Event numbers and rectangle are examples. Select the output of the same draw or a downstream composite draw. Pick the correct output slot and mip/slice, and use a display-ready SDR target: PNG readback is not an HDR radiance comparison. Replacement affects all uses of the captured shader resource in the replay, not just the selected event. The driver verifies the captured shader digest, checks bytecode replacement via reflected DXIL, exports A/B images/diffs, and restores the original with a deterministic repeat check. If the replacement cannot be verified through the replay API, the result is REVIEW, not PASS. It cannot reproduce a changed pipeline layout, a different captured frame history, or cross-frame resource lifetimes; use real hardware and multiple captures for those cases.
+
+The test `python tools/test-replay-visual-shader.py` runs four mocked control-flow cases (identical, changed, unverified, non-deterministic restore). It does not execute RenderDoc or validate a real capture. Keep all captures and locally emitted DXIL outside the repository, and submit only permitted source changes and redacted numerical results.
