@@ -24,7 +24,11 @@ float box_hit(float3 o,float3 r,float3 low,float3 high) {
 float3 hit(uint2 p, out float z, out bool floor_hit, out bool source) {
     float3 r = ray(p);
     float t_floor = r.y < -0.001 ? -camera_at.y/r.y : 1000;
+#if defined(VISUAL_OUTDOOR_DAY) || defined(VISUAL_OUTDOOR_NIGHT)
+    float t_wall = 1000;
+#else
     float t_wall = r.z > 0.001 ? (8-camera_at.z)/r.z : 1000;
+#endif
     float t_lamp = r.z > 0.001 ? (lamp.z-camera_at.z)/r.z : 1000;
     float3 q = camera_at.xyz + r*t_lamp;
     source = t_lamp > 0 && distance(q.xy,lamp.xy)<0.32 && t_lamp<min(t_floor,t_wall);
@@ -47,7 +51,18 @@ float3 surface_radiance(float3 p,bool fl,bool src) {
     float falloff=.45+.55*saturate((p.z+1.0)/8.0);
     return color*falloff;
 #else
+#if defined(VISUAL_OUTDOOR_DAY)
+    float checker=frac(floor(p.x*.8)*.5+floor(p.z*.8)*.5)*2;
+    float3 ground=lerp(float3(.16,.21,.09),float3(.32,.29,.17),checker);
+    float shadow=step(0.0,p.x+.2*p.z-1.8);
+    return fl ? ground*(.3+.7*shadow) : float3(.26,.38,.56);
+#elif defined(VISUAL_OUTDOOR_NIGHT)
+    float light=exp(-.7*dot(p-lamp,p-lamp));
+    float checker=frac(floor(p.x*.8)*.5+floor(p.z*.8)*.5)*2;
+    return (fl ? lerp(float3(.009,.012,.018),float3(.018,.025,.035),checker) : float3(.008,.013,.026)) + light*float3(.22,.12,.045);
+#else
     return .045;
+#endif
 #endif
 }
 float source_visibility() {
