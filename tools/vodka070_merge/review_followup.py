@@ -20,6 +20,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"لا تزال الذاكرة المخصصة للمظللات في برنامج التشغيل بحجمها الافتراضي البالغ 512 ميغابايت. قد يُعاد ضبط بطاقات 8 غيغابايت مع ظهور الخطأ 0x887A0005.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"يتطلب تطبيق ملف تعريف ذاكرة المظلات في NVIDIA موافقة المسؤول. لم يتم التحقق من الحجم الفعلي.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"إصدارات NoMesh\","
     ]
   ],
   "launcher/src/locales/de.ts": [
@@ -30,6 +34,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"Der Treiber reserviert standardmäßig 512 MB für Shader. Bei Grafikkarten mit 8 GB kann das zu einem GPU-Reset mit Fehler 0x887A0005 führen.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"Das Anwenden des NVIDIA-Shader-Heap-Profils erfordert Administratorrechte. Die tatsächliche Heap-Größe ist nicht verifiziert.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"NoMesh-Versionen\","
     ]
   ],
   "launcher/src/locales/es.ts": [
@@ -40,6 +48,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"La memoria reservada para shaders del controlador tiene el valor predeterminado de 512 MB. En tarjetas de 8 GB, la GPU puede reiniciarse con el error 0x887A0005.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"La aplicación del perfil de NVIDIA requiere aprobación del administrador. El tamaño real de la memoria de shaders no está verificado.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"Versiones de NoMesh\","
     ]
   ],
   "launcher/src/locales/fr.ts": [
@@ -54,6 +66,10 @@ EDITS = {
     [
       "  \"GPU Driver Reset / Device Removed (0x887A0005): On NVIDIA, run Apply NVIDIA Profile in Settings -> Advanced (sets 2 GB shader heap). On 8 GB GPUs, use Series S and close browsers/overlays.\": \"Réinitialisation du pilote GPU / périphérique supprimé (0x887A0005) : sur NVIDIA, appliquez le profil NVIDIA dans Paramètres → Avancé (cela règle le tas de shaders à 2 Go). Sur les GPU de 8 Go, utilisez le profil Series S et fermez les navigateurs et les superpositions.\",",
       ""
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"Versions de NoMesh\","
     ]
   ],
   "launcher/src/locales/it.ts": [
@@ -64,6 +80,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"Il driver riserva agli shader i 512 MB predefiniti. Sulle schede da 8 GB possono verificarsi reset della GPU con errore 0x887A0005.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"L’applicazione del profilo NVIDIA richiede l’autorizzazione dell’amministratore. La dimensione effettiva non è verificata.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"Versioni NoMesh\","
     ]
   ],
   "launcher/src/locales/ko.ts": [
@@ -74,6 +94,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"드라이버 셰이더 힙이 기본 512 MB 상태입니다: 8 GB 카드에서 0x887A0005 장치 재설정이 발생할 수 있습니다.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"NVIDIA 셰이더 힙 프로필 적용에는 관리자 권한이 필요합니다. 실제 힙 크기는 확인되지 않았습니다.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"NoMesh 릴리스\","
     ]
   ],
   "launcher/src/locales/pl.ts": [
@@ -84,6 +108,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"Sterownik ma domyślny limit pamięci shaderów 512 MB. Na kartach z 8 GB pamięci może dochodzić do resetów GPU z błędem 0x887A0005.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"Zastosowanie profilu NVIDIA wymaga zgody administratora. Rzeczywisty rozmiar sterty shaderów nie został zweryfikowany.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"Wydania NoMesh\","
     ]
   ],
   "launcher/src/locales/pt-BR.ts": [
@@ -94,6 +122,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"O espaço reservado para shaders no driver está no padrão de 512 MB. Em placas de 8 GB, isso pode causar reinicializações da GPU com o erro 0x887A0005.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"Aplicar o perfil NVIDIA requer aprovação do administrador. O tamanho real do heap de shaders não foi verificado.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"Versões do NoMesh\","
     ]
   ],
   "launcher/src/locales/ru.ts": [
@@ -104,6 +136,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"Лимит памяти для шейдеров в драйвере — 512 МБ. На картах с 8 ГБ возможен сброс устройства с ошибкой 0x887A0005.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"Для применения профиля NVIDIA нужны права администратора. Фактический размер памяти шейдеров не проверен.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"Выпуски NoMesh\","
     ]
   ],
   "launcher/src/locales/tr.ts": [
@@ -114,6 +150,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"Sürücünün shader bellek alanı varsayılan 512 MB değerinde. 8 GB kartlarda 0x887A0005 hatasıyla aygıt sıfırlanabilir.\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"NVIDIA profilini uygulamak için yönetici onayı gerekir. Gerçek shader heap boyutu doğrulanmadı.\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"NoMesh sürümleri\","
     ]
   ],
   "launcher/src/locales/zh-CN.ts": [
@@ -124,6 +164,10 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"驱动着色器堆仍为默认的 512 MB；8 GB 显卡可能遇到 0x887A0005 设备重置。\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"应用 NVIDIA 着色器堆配置需要管理员授权，实际堆容量未经验证。\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"NoMesh 发布版本\","
     ]
   ],
   "launcher/src/locales/zh-TW.ts": [
@@ -134,12 +178,92 @@ EDITS = {
     [
       "  \"The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.\": \"驅動著色器堆仍為預設的 512 MB；8 GB 顯示卡可能遇到 0x887A0005 裝置重設。\",",
       "  \"NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.\": \"套用 NVIDIA 著色器堆設定需要系統管理員授權，實際堆容量未經驗證。\","
+    ],
+    [
+      "export default {",
+      "export default {\n  \"NoMesh releases\": \"NoMesh 發布版本\","
     ]
   ],
   "crates/larp-gpu/src/dlss.rs": [
     [
       "    own_sizes_at(OWN_TAKEN.load(Relaxed), width, height)",
       "    if upscaler() != OWN {\n        return None;\n    }\n    own_sizes_at(OWN_TAKEN.load(Relaxed), width, height)"
+    ]
+  ],
+  "launcher/src/controls.ts": [
+    [
+      "  return nvidia && (upscaler === 'dlss' || upscaler === 'default')\n    && seriesSNative.has(outputSize(profile, resolution))",
+      "  return (upscaler === 'fsr' || upscaler === 'default' || (nvidia && upscaler === 'dlss'))\n    && seriesSNative.has(outputSize(profile, resolution))"
+    ]
+  ],
+  "launcher/src/main.ts": [
+    [
+      "function isSeriesS(): boolean {",
+      "const NOMESH_DIRECT_RELEASES = true\n\nfunction isSeriesS(): boolean {"
+    ],
+    [
+      "${icons.revert}<span>${tx('Previous versions')}</span>",
+      "${icons.revert}<span>${tx('NoMesh releases')}</span>"
+    ],
+    [
+      "    case 'previous-versions':\n      await showPreviousVersions()",
+      "    case 'previous-versions':\n      if (NOMESH_DIRECT_RELEASES) await invoke<void>('open_link', { name: 'nomesh-releases' })\n      else await showPreviousVersions()"
+    ],
+    [
+      "    case 'check-update':\n      await checkForUpdates(true)",
+      "    case 'check-update':\n      if (NOMESH_DIRECT_RELEASES) await invoke<void>('open_link', { name: 'nomesh-releases' })\n      else await checkForUpdates(true)"
+    ],
+    [
+      "title=\"${tx('Check for updates (GitHub, mirror git.gtahub.st)')}\"",
+      "title=\"${tx('NoMesh releases')}\""
+    ],
+    [
+      "    void checkForUpdates(false)",
+      "    if (!NOMESH_DIRECT_RELEASES) void checkForUpdates(false)"
+    ]
+  ],
+  "launcher/src-tauri/src/main.rs": [
+    [
+      "    (\"larpcity-releases\", \"https://github.com/larpcity/larp/releases\"),",
+      "    (\"larpcity-releases\", \"https://github.com/larpcity/larp/releases\"),\n    (\"nomesh-releases\", \"https://github.com/cgz12345/larp-nomesh-patch/releases\"),"
+    ]
+  ],
+  "launcher/src-tauri/src/updater.rs": [
+    [
+      "pub const REPO: &str = \"skuza-oss/vodka\";",
+      "pub const REPO: &str = \"skuza-oss/vodka\";\n\nfn require_upstream_updates() -> Result<()> {\n    bail!(\"NoMesh uses its own releases: https://github.com/cgz12345/larp-nomesh-patch/releases\")\n}\n\n#[test]\nfn nomesh_rejects_upstream_update_and_rollback() {\n    assert!(require_upstream_updates().is_err());\n}"
+    ],
+    [
+      "pub fn check() -> Result<UpdateInfo> {\n    match check_source(Source::GitHub) {",
+      "pub fn check() -> Result<UpdateInfo> {\n    require_upstream_updates()?;\n    match check_source(Source::GitHub) {"
+    ],
+    [
+      "    let mut info = match version {\n        Some(tag) => history::rollback(tag)?,",
+      "    require_upstream_updates()?;\n    let mut info = match version {\n        Some(tag) => history::rollback(tag)?,"
+    ]
+  ],
+  "launcher/src-tauri/src/updater/history.rs": [
+    [
+      "pub fn previous_releases() -> Result<Vec<UpdateInfo>> {\n    list(Source::GitHub)",
+      "pub fn previous_releases() -> Result<Vec<UpdateInfo>> {\n    require_upstream_updates()?;\n    list(Source::GitHub)"
+    ]
+  ],
+  "launcher/tests/localization.test.mjs": [
+    [
+      "Series S native mode matches supported DLSS output sizes",
+      "Series S native mode matches supported DLSS and FSR output sizes"
+    ],
+    [
+      "  for (const mode of ['dlss', 'default']) {",
+      "  for (const mode of ['dlss', 'fsr', 'default']) {"
+    ],
+    [
+      "  for (const mode of ['fsr', 'xess', 'off']) assert.ok(!allowsNative('series-s', '1280x720', mode, true))\n  assert.ok(!allowsNative('series-s', '1280x720', 'default', false))",
+      "  for (const mode of ['xess', 'off']) assert.ok(!allowsNative('series-s', '1280x720', mode, true))\n  for (const mode of ['default', 'fsr']) assert.ok(allowsNative('series-s', '1280x720', mode, false))\n  assert.ok(!allowsNative('series-s', '1280x720', 'dlss', false))\n  assert.ok(!allowsNative('series-s', '3440x1440', 'fsr', false))\n  assert.equal(renderDimensions('series-s', '1920x1080', 'native', 'fsr', false), '1920×1072')"
+    ],
+    [
+      "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).",
+      "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified."
     ]
   ]
 }

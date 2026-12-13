@@ -157,4 +157,8 @@ jobs:
           pnpm test
       - name: Launcher Rust
         working-directory: vodka-integration/launcher/src-tauri
-        run: cargo check --locked --tests
+        run: |
+          cargo check --locked --tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked nomesh_rejects_upstream_update_and_rollback
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
