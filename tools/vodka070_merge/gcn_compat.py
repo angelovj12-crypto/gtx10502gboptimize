@@ -118,6 +118,135 @@ def update_cardmem(text):
     return text
 
 
+def update_pressure_growth(text):
+    anchor = "fn stream_target(f: Figures, pct: u64) -> u64 {"
+    text = replace_once(text, anchor, """fn credit_texture_heap_room(f: Figures, pct: u64, nomesh: bool) -> bool {
+    !nomesh || f.budget == 0 || f.used < stream_target(f, pct)
+}
+
+""" + anchor)
+    text = replace_once(text, """        // #101: fragmented free space is not extra budget on an over-budget NoMesh card.
+        let room = if f.budget != 0 && f.used >= f.budget && larp_shader::emit::mesh_emulation() {""", """        let room = if !credit_texture_heap_room(f, margin_pct, larp_shader::emit::mesh_emulation()) {""")
+    anchor = "    fn early_pressure_margin_can_restore_the_previous_policy() {"
+    return replace_once(text, anchor, """    fn nomesh_elastic_growth_does_not_credit_heap_slack_at_stream_target() {
+        let budget = 8u64 << 30;
+        let mut figures = Figures { budget, system: budget, used: 0 };
+        let target = stream_target(figures, 5);
+        figures.used = target - 1;
+        assert!(credit_texture_heap_room(figures, 5, true));
+        figures.used = target;
+        assert!(!credit_texture_heap_room(figures, 5, true));
+        assert!(credit_texture_heap_room(figures, 5, false));
+        figures.used = budget;
+        assert!(!credit_texture_heap_room(figures, 5, true));
+        assert!(credit_texture_heap_room(Figures { budget: 0, system: 0, used: 0 }, 5, true));
+    }
+
+    #[test]
+""" + anchor)
+
+
+def update_rounded_point(text):
+    text = replace_once(text, """                    let last = self.s.m.bin(c, Bin::Sub, levels, one);
+                    self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[mip, last])""", """                    let levels = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 39, &[levels, one]);
+                    let last = self.s.m.bin(c, Bin::Sub, levels, one);
+                    self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[mip, last])""")
+    return replace_once(text, """                    let n = self.s.m.extract(c, d, k as u32);
+                    let n = self.s.m.cast(c, Cast::UiToFp, n, f32t);
+                    let by = self.s.m.bin(c, Bin::SDiv, step, n);
+                    *slot = self.s.m.bin(c, Bin::Add, *slot, by);""", """                    let n = self.s.m.extract(c, d, k as u32);
+                    let one = self.s.m.i32(1);
+                    let safe = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 39, &[n, one]);
+                    let nonzero = self.s.m.cmp(c, pred::NE, n, zero);
+                    let denom = self.s.m.cast(c, Cast::UiToFp, safe, f32t);
+                    let by = self.s.m.bin(c, Bin::SDiv, step, denom);
+                    let zero_f = self.s.m.f32(0);
+                    let by = self.s.m.select(c, nonzero, by, zero_f);
+                    *slot = self.s.m.bin(c, Bin::Add, *slot, by);""")
+
+
+def update_gcn_fast(text):
+    text = replace_once(text, """fn fast_enabled_for(value: Option<&str>, wine: bool, clear: bool) -> bool {
+    value == Some("1") && !wine && !clear
+}
+
+pub(crate) fn fast_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| fast_enabled_for(
+        std::env::var("LARP_MESH_FAST").ok().as_deref(),
+        crate::host::on_wine(),
+        std::env::var_os("LARP_MESH_EMU_CLEAR").is_some_and(|v| v == "1"),
+    ))
+}""", """fn gcn_fast_default(amd: bool, wave64: bool, dedicated: u64) -> bool {
+    amd && wave64 && dedicated >= 7 << 30
+}
+
+fn fast_enabled_for(value: Option<&str>, wine: bool, clear: bool, auto: bool) -> bool {
+    !wine && !clear && match value {
+        Some("1") => true,
+        None => auto,
+        _ => false,
+    }
+}
+
+pub(crate) fn fast_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let value = std::env::var("LARP_MESH_FAST").ok();
+        let amd = larp_shader::emit::host_is_amd();
+        let wave64 = larp_shader::emit::host_wave64_only();
+        let dedicated = if amd && wave64 { host().map_or(0, |h| h.adapter_memory()) } else { 0 };
+        let auto = gcn_fast_default(amd, wave64, dedicated);
+        let enabled = fast_enabled_for(value.as_deref(), crate::host::on_wine(),
+            std::env::var_os("LARP_MESH_EMU_CLEAR").is_some_and(|v| v == "1"), auto);
+        tracing::info!(enabled, auto = enabled && value.is_none(), dedicated_mb = dedicated >> 20,
+            "mesh fast: indexed vertex recomputation profile");
+        enabled
+    })
+}
+
+pub(crate) fn fast_requires_minimal() -> bool {
+    std::env::var_os("LARP_MESH_FAST").is_none()
+}""")
+    text = replace_once(text,
+        'assert_eq!(fast_enabled_for(value, wine, clear), value == Some("1") && !wine && !clear);',
+        """for auto in [false, true] {
+                        assert_eq!(fast_enabled_for(value, wine, clear, auto),
+                            !wine && !clear && (value == Some("1") || (value.is_none() && auto)));
+                    }""")
+    anchor = "    fn mesh_switch_matrix() {"
+    text = replace_once(text, anchor, """    fn gcn_fast_profile_preserves_low_memory_and_non_gcn_defaults() {
+        assert!(gcn_fast_default(true, true, 8 << 30));
+        assert!(gcn_fast_default(true, true, 16 << 30));
+        assert!(!gcn_fast_default(true, true, 4 << 30));
+        assert!(!gcn_fast_default(true, true, 0));
+        assert!(!gcn_fast_default(true, false, 16 << 30));
+        assert!(!gcn_fast_default(false, true, 16 << 30));
+        assert!(!fast_enabled_for(Some("0"), false, false, true));
+        assert!(!fast_enabled_for(None, true, false, true));
+        assert!(!fast_enabled_for(None, false, true, true));
+        assert!(fast_enabled_for(Some("1"), false, false, false));
+    }
+
+    #[test]
+""" + anchor)
+    return text
+
+
+def update_fast_pipeline(text):
+    text = replace_once(text,
+        "                    Err(_) => (crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, false).ok()?, false),",
+        """                    Err(_) if crate::mesh_emu::fast_requires_minimal() => return None,
+                    Err(_) => (crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, false).ok()?, false),""")
+    text = replace_once(text, """                let indices_only = minimal.is_some();
+                let cs = match minimal {""", """                let indices_only = minimal.is_some();
+                if crate::mesh_emu::fast_requires_minimal() && !indices_only {
+                    return None;
+                }
+                let cs = match minimal {""")
+    return text
+
+
 def main(root):
     gpu = "crates/larp-gpu/src/"
     shader = "crates/larp-shader/src/emit/"
@@ -125,9 +254,11 @@ def main(root):
         (gpu + "host.rs", update_host),
         (gpu + "shader_cache.rs", update_cache),
         (gpu + "pipeline.rs", update_pipeline),
-        (gpu + "pipeline/host.rs", update_mesh_pipeline),
+        (gpu + "pipeline/host.rs", lambda text: update_fast_pipeline(update_mesh_pipeline(text))),
+        (gpu + "mesh_emu.rs", update_gcn_fast),
         (shader + "mesh_emu.rs", update_mesh_tests),
-        (gpu + "cardmem.rs", update_cardmem),
+        (gpu + "cardmem.rs", lambda text: update_pressure_growth(update_cardmem(text))),
+        (shader + "lower.rs", update_rounded_point),
     ]
     pending = [(root / path, change((root / path).read_text(encoding="utf-8"))) for path, change in edits]
     for path, result in pending:
