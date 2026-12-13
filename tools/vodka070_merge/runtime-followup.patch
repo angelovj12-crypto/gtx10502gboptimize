@@ -357,7 +357,20 @@ diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
      }
  }
  
-@@ -465,6 +498,8 @@
+@@ -459,12 +492,21 @@
+         .collect::<Vec<_>>()
+         .join(", ");
+     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
++    let (slab_live, slab_kept) = crate::ownedslab::card_counts();
++    let [packed_copies, packed_heaps, packed_refused] = crate::copyheaps::counts();
+     tracing::info!(
+         pools = %pools,
+         free_in_layer_heaps_mb = free,
++        slab_live_mb = mb(slab_live),
++        slab_kept_mb = mb(slab_kept),
++        packed_copies,
++        packed_heaps,
++        packed_refused,
          card_mb = mb(f.used),
          budget_mb = mb(f.budget),
          target_mb = mb(f.target()),
@@ -366,7 +379,7 @@ diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
          heaps_mb = mb(heaps),
          taken_mb = mb(taken),
          kept_mb = mb(crate::mips::kept_bytes()),
-@@ -722,8 +757,8 @@
+@@ -722,8 +764,8 @@
      }
  
      // LarpCity PR #5691: the streaming pressure.
@@ -377,7 +390,7 @@ diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
  
      fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
          (0..frames).filter_map(|_| p.step(s)).collect()
-@@ -750,7 +785,7 @@
+@@ -750,7 +792,7 @@
      fn a_card_with_room_is_never_thinned() {
          let mut p = Pressure::default();
          assert!(run(&mut p, CALM, 10_000).is_empty());
@@ -386,7 +399,7 @@ diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
          assert_eq!(p.level, 0);
      }
  
-@@ -761,12 +796,12 @@
+@@ -761,12 +803,12 @@
          // Held at the most.
          assert!(run(&mut p, PRESSED, 1000).is_empty());
          // A full pool that takes what it asks for holds the level.
@@ -401,7 +414,7 @@ diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
      }
  
      #[test]
-@@ -782,17 +817,58 @@
+@@ -782,17 +824,58 @@
  
      #[test]
      fn the_card_past_its_target_thins_far_bands_only_and_holds() {
@@ -462,3 +475,260 @@ diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
      }
  
      #[test]
+diff --git a/crates/larp-gpu/src/ownedslab.rs b/crates/larp-gpu/src/ownedslab.rs
+--- a/crates/larp-gpu/src/ownedslab.rs
++++ b/crates/larp-gpu/src/ownedslab.rs
+@@ -178,11 +178,37 @@
+ 
+ /// A fresh range for an owned copy, or None to commit on its own.
+ pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
++    if size == 0 || size > LARGEST || !shadow_slabs_enabled() {
++        return None;
++    }
+     SLABS.lock().unwrap_or_else(|e| e.into_inner()).place(size, || make(false))
+ }
+ 
+ fn shadow_slabs_default(dedicated_bytes: u64) -> bool {
+     dedicated_bytes >= (8u64 << 30)
++}
++
++fn shadow_slabs_policy(dedicated_bytes: u64, override_value: Option<&std::ffi::OsStr>) -> bool {
++    match override_value {
++        Some(value) => value.to_str().map(str::trim).is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off")),
++        None => shadow_slabs_default(dedicated_bytes),
++    }
++}
++
++fn shadow_slabs_enabled() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    let Some(host) = crate::host::host() else { return false };
++    *ON.get_or_init(|| {
++        let dedicated = host.adapter_memory();
++        let override_value = std::env::var_os("LARP_SHADOW_SLABS");
++        let on = shadow_slabs_policy(dedicated, override_value.as_deref());
++        tracing::info!(on, dedicated_mb = dedicated >> 20, explicit_override = override_value.is_some(), "perf: pool small shadow buffers (LARP_SHADOW_SLABS)");
++        on
++    })
++}
++
++pub(crate) fn card_counts() -> (u64, u64) {
++    (COUNTS.live.load(Relaxed), COUNTS.kept.load(Relaxed))
+ }
+ 
+ #[test]
+@@ -194,26 +220,22 @@
+     assert!(shadow_slabs_default(16u64 << 30));
+ }
+ 
++#[test]
++fn all_shadow_slab_routes_use_the_same_override_policy() {
++    use std::ffi::OsStr;
++    for gib in [0, 4, 6, 8, 16] {
++        assert_eq!(shadow_slabs_policy(gib << 30, None), gib >= 8);
++        assert!(!shadow_slabs_policy(gib << 30, Some(OsStr::new(" off "))));
++        assert!(!shadow_slabs_policy(gib << 30, Some(OsStr::new("0"))));
++        assert!(shadow_slabs_policy(gib << 30, Some(OsStr::new("1"))));
++    }
++}
++
+ /// Adapted from larpcity/larp#5400. Retain the heap on the resource
+ /// itself before publishing it, including when it is a staging buffer
+ /// whose lifetime can extend past the shadow's.
+ pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Placed)> {
+-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    if size == 0 || size > LARGEST {
+-        return None;
+-    }
+-    let host = crate::host::host()?;
+-    let on = *ON.get_or_init(|| {
+-        let dedicated = host.adapter_memory();
+-        let override_value = std::env::var_os("LARP_SHADOW_SLABS");
+-        let on = match override_value.as_deref() {
+-            Some(value) => value.to_str().map(str::trim).is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off")),
+-            None => shadow_slabs_default(dedicated),
+-        };
+-        tracing::info!(on, dedicated_mb = dedicated >> 20, explicit_override = override_value.is_some(), "perf: pool small shadow buffers (LARP_SHADOW_SLABS)");
+-        on
+-    });
+-    if !on {
++    if size == 0 || size > LARGEST || !shadow_slabs_enabled() {
+         return None;
+     }
+     let (heap, offset, placed) = if shared {
+diff --git a/crates/larp-gpu/src/shadow.rs b/crates/larp-gpu/src/shadow.rs
+--- a/crates/larp-gpu/src/shadow.rs
++++ b/crates/larp-gpu/src/shadow.rs
+@@ -2593,8 +2593,9 @@
+             }
+             buffer
+         });
+-        // Else placed with other copies (`crate::ownedslab`), zeroed as a
+-        // committed buffer is.
++        let pooled = pooled.or_else(|| {
++            crate::copyheaps::buffer(size, |heap, offset| host()?.owned_title_buffer(size, Some((heap, offset))))
++        });
+         let mut slab = None;
+         let pooled = pooled.or_else(|| {
+             let (heap, offset, placed) = crate::ownedslab::place(size)?;
+@@ -2604,11 +2605,7 @@
+             slab = Some(placed);
+             Some(buffer)
+         });
+-        let buffer = match pooled {
+-            Some(buffer) => buffer,
+-            None => crate::copyheaps::buffer(size, |heap, offset| host()?.owned_title_buffer(size, Some((heap, offset))))
+-                .or_else(|| host()?.owned_title_buffer(size, None))?,
+-        };
++        let buffer = pooled.or_else(|| host()?.owned_title_buffer(size, None))?;
+         crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x}, the GPU's"));
+         // SAFETY: a live buffer.
+         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+@@ -2808,10 +2805,19 @@
+         };
+         let (buffer, object_direct, slab) = match direct {
+             Some((buffer, map)) => (buffer, Some(Box::new(objdirect::Direct::new(map))), None),
+-            None => match crate::ownedslab::shadow_buffer(size, false) {
+-                Some((buffer, placed)) => (buffer, None, Some(placed)),
+-                None => (host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?, None, None),
+-            },
++            None => {
++                let packed = crate::copyheaps::buffer(size, |heap, offset| host()?.uav_buffer_from(heap, offset, size));
++                match packed {
++                    Some(buffer) => {
++                        crate::host::note_buffer("unordered access", &buffer, size);
++                        (buffer, None, None)
++                    }
++                    None => match crate::ownedslab::shadow_buffer(size, false) {
++                        Some((buffer, placed)) => (buffer, None, Some(placed)),
++                        None => (host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?, None, None),
++                    },
++                }
++            }
+         };
+         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
+         // SAFETY: a live buffer.
+diff --git a/crates/larp-gpu/src/poolheap.rs b/crates/larp-gpu/src/poolheap.rs
+--- a/crates/larp-gpu/src/poolheap.rs
++++ b/crates/larp-gpu/src/poolheap.rs
+@@ -816,6 +816,18 @@
+                 ends.insert(spot, end);
+             }
+         }
++        let packed: Vec<Packed> = ones
++            .iter()
++            .map(|o| Packed { size: o.size, alignment: o.alignment, heap: o.heap, address: o.address })
++            .collect();
++        let candidate_bytes = bounded_candidate_bytes(&packed, heaps_n, |i, j| if shares[i][j] { allow(i, j) } else { 0 });
++        let current_bytes = placed_heap_bytes(&packed, &placed);
++        tracing::info!(
++            current_mb = current_bytes >> 20,
++            candidate_mb = candidate_bytes >> 20,
++            potential_mb = current_bytes.saturating_sub(candidate_bytes) >> 20,
++            "alias pool: bounded placement packing estimate (diagnostic only)"
++        );
+         (offsets, placed)
+     } else {
+         let packed: Vec<Packed> = ones
+@@ -1035,6 +1047,53 @@
+     address: usize,
+ }
+ 
++fn first_bounded_offset(size: u64, alignment: u64, constraints: &[(u64, u64, u64)]) -> u64 {
++    let mut forbidden = Vec::with_capacity(constraints.len());
++    for &(from, to, limit) in constraints {
++        if limit >= size.min(to - from) {
++            continue;
++        }
++        let lo = from.saturating_add(limit).saturating_add(1).saturating_sub(size);
++        let hi = to - limit;
++        if lo < hi {
++            forbidden.push((lo, hi));
++        }
++    }
++    forbidden.sort_unstable_by_key(|&(lo, _)| lo);
++    let mut at = 0;
++    for (lo, hi) in forbidden {
++        if at < lo {
++            break;
++        }
++        if at < hi {
++            at = hi.next_multiple_of(alignment);
++        }
++    }
++    at
++}
++
++fn placed_heap_bytes(ones: &[Packed], placed: &[Vec<(u64, u64, usize)>]) -> u64 {
++    placed.iter().map(|there| {
++        let top = there.iter().map(|p| p.1).max().unwrap_or(0).max(PAGE as u64).next_multiple_of(PAGE as u64);
++        let alignment = there.iter().map(|p| ones[p.2].alignment).max().unwrap_or(PAGE as u64);
++        top.next_multiple_of(alignment)
++    }).sum()
++}
++
++fn bounded_candidate_bytes(ones: &[Packed], heaps_n: usize, allow: impl Fn(usize, usize) -> u64) -> u64 {
++    let mut order: Vec<usize> = (0..ones.len()).filter(|&i| ones[i].size > 0).collect();
++    order.sort_by_key(|&i| (std::cmp::Reverse(ones[i].size), ones[i].address));
++    let mut placed: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); heaps_n];
++    for i in order {
++        let one = &ones[i];
++        let there = &mut placed[one.heap];
++        let constraints: Vec<_> = there.iter().map(|&(from, to, j)| (from, to, allow(i, j))).collect();
++        let at = first_bounded_offset(one.size, one.alignment, &constraints);
++        there.push((at, at + one.size, i));
++    }
++    placed_heap_bytes(ones, &placed)
++}
++
+ /// The offsets of `ones` in `heaps_n` heaps, and each heap's members (from,
+ /// to, member): largest first, each at the lowest offset (0, or the end of
+ /// one placed) where everything placed that it would overlap shares a page
+@@ -1279,6 +1338,48 @@
+ 
+ 
+     use super::{allowed_overlap, incompatible_float_alias, incompatible_tiled_2d_pair, tile_layout, PAGE};
++
++    #[test]
++    fn diagnostic_candidate_finds_aligned_partial_overlap_without_exceeding_the_limit() {
++        use super::{first_bounded_offset, bounded_candidate_bytes, Packed};
++        let k = PAGE as u64;
++        assert_eq!(first_bounded_offset(8 * k, k, &[(0, 8 * k, 4 * k)]), 4 * k);
++        assert_eq!(first_bounded_offset(8 * k, k, &[(0, 8 * k, 0)]), 8 * k);
++        assert_eq!(first_bounded_offset(8 * k, 4 * k, &[(0, 8 * k, 3 * k)]), 8 * k);
++        let ones = [
++            Packed { size: 8 * k, alignment: k, heap: 0, address: 0 },
++            Packed { size: 8 * k, alignment: k, heap: 0, address: 1 },
++        ];
++        assert_eq!(bounded_candidate_bytes(&ones, 1, |_, _| 4 * k), 12 * k);
++        assert_eq!(bounded_candidate_bytes(&ones, 1, |_, _| 0), 16 * k);
++    }
++
++    #[test]
++    fn diagnostic_candidate_matches_brute_force_for_two_existing_intervals() {
++        use super::first_bounded_offset;
++        for size in 1u64..=5 {
++            for alignment in [1, 2, 4] {
++                for from_a in 0..5 {
++                    for from_b in 0..5 {
++                        for size_a in 1..=5 {
++                            for size_b in 1..=5 {
++                                for limit_a in 0..=size.min(size_a) {
++                                    for limit_b in 0..=size.min(size_b) {
++                                        let constraints = [(from_a, from_a + size_a, limit_a), (from_b, from_b + size_b, limit_b)];
++                                        let expected = (0u64..=16).step_by(alignment as usize).find(|&at| {
++                                            constraints.iter().all(|&(from, to, limit)| (at + size).min(to).saturating_sub(at.max(from)) <= limit)
++                                        }).unwrap();
++                                        assert_eq!(first_bounded_offset(size, alignment, &constraints), expected);
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+ 
+     #[test]
+     fn shoreline_float_views_cannot_share_a_partial_allocation() {
