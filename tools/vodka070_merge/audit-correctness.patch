@@ -1,0 +1,476 @@
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index 352f92e..4d08d26 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -4164,13 +4164,15 @@ impl State {
+                     whole = false;
+                     continue;
+                 };
+-                shadow.refresh(list, v.address, u64::from(v.size), Ask::sized(Who::Vertex, u64::from(v.size)));
++                let size = u64::from(v.size).min(shadow.left(v.address)) as u32;
++                if size == 0 { whole = false; continue; }
++                shadow.refresh(list, v.address, u64::from(size), Ask::sized(Who::Vertex, u64::from(size)));
+                 *view = D3D12_VERTEX_BUFFER_VIEW {
+                     BufferLocation: shadow.gpu(v.address),
+-                    SizeInBytes: v.size,
++                    SizeInBytes: size,
+                     StrideInBytes: v.stride,
+                 };
+-                self.input_copies.push((false, shadow, v.address, u64::from(v.size)));
++                self.input_copies.push((false, shadow, v.address, u64::from(size)));
+             }
+             // SAFETY: an open list; the views name live host buffers.
+             unsafe {
+@@ -4189,15 +4191,20 @@ impl State {
+             let Some(shadow) = self.memo.find(v.address, u64::from(v.size), Asker::Index) else {
+                 return false;
+             };
+-            shadow.refresh(list, v.address, u64::from(v.size), Ask::sized(Who::Index, u64::from(v.size)));
++            let left = shadow.left(v.address);
++            if left == 0 { return false; }
++            let alignment = if v.format == 57 { 2 } else { 4 };
++            let size = (u64::from(v.size).min(left) as u32) / alignment * alignment;
++            if size == 0 { return false; }
++            shadow.refresh(list, v.address, u64::from(size), Ask::sized(Who::Index, u64::from(size)));
+             let view = D3D12_INDEX_BUFFER_VIEW {
+                 BufferLocation: shadow.gpu(v.address),
+-                SizeInBytes: v.size,
++                SizeInBytes: size,
+                 Format: DXGI_FORMAT(v.format as i32),
+             };
+             // SAFETY: an open list; the view names a live host buffer.
+             unsafe { l.IASetIndexBuffer(Some(&view)) };
+-            self.input_copies.push((true, shadow, v.address, u64::from(v.size)));
++            self.input_copies.push((true, shadow, v.address, u64::from(size)));
+             self.input_index = Some(index_key);
+         }
+         true
+@@ -4583,7 +4590,11 @@ impl State {
+                             // as the heap the list holds.
+                             Some(gpu) => unsafe { self.sent.set(list, compute_host, param, Arg::Srv, gpu) },
+                             None if p.mesh_emu.is_some() => return false,
+-                            None => once!("view heap: a shader picks buffers from one that is not set"),
++                            None => {
++                                once!("view heap: a shader picks buffers from one that is not set");
++                                let Some(gpu) = crate::shadow::heap_table_zeros() else { return false; };
++                                unsafe { self.sent.set(list, compute_host, param, Arg::Srv, gpu) };
++                            },
+                         }
+                         continue;
+                     }
+@@ -4595,7 +4606,11 @@ impl State {
+                             // SAFETY: an open list; the list holds the table.
+                             Some(gpu) => unsafe { self.sent.set(list, compute_host, param, Arg::Srv, gpu) },
+                             None if p.mesh_emu.is_some() => return false,
+-                            None => once!("view heap: a shader reads buffers through one that is not set"),
++                            None => {
++                                once!("view heap: a shader reads buffers through one that is not set");
++                                let Some(gpu) = crate::shadow::heap_table_zeros() else { return false; };
++                                unsafe { self.sent.set(list, compute_host, param, Arg::Srv, gpu) };
++                            },
+                         }
+                         continue;
+                     }
+@@ -4606,7 +4621,7 @@ impl State {
+                         if srv && !root_srv_at(&mut self.sent, list, None, param, compute_host) {
+                             return false;
+                         }
+-                        if !srv && p.mesh_emu.is_some() {
++                        if !srv {
+                             let Some(gpu) = crate::shadow::zeros() else { return false; };
+                             unsafe { self.sent.set(list, compute_host, param, Arg::Cbv, gpu) };
+                         }
+@@ -4632,13 +4647,7 @@ impl State {
+                         .map(|(_, gpu)| gpu)
+                         .filter(|gpu| gpu % 256 == 0);
+                     let gpu = block.or_else(|| root_view(list, &mut self.memo, address, size));
+-                    let gpu = if p.mesh_emu.is_some() { gpu.or_else(crate::shadow::zeros) } else { gpu };
+-                    let Some(gpu) = gpu else {
+-                        if p.mesh_emu.is_some() {
+-                            return false;
+-                        }
+-                        continue;
+-                    };
++                    let Some(gpu) = gpu.or_else(crate::shadow::zeros) else { return false; };
+                     // SAFETY: an open list; the address is in live memory.
+                     unsafe { self.sent.set(list, compute_host, param, Arg::Cbv, gpu) };
+                 }
+@@ -9393,11 +9402,14 @@ impl State {
+             }
+             let v = self.vertex[slot as usize];
+             let stride = u64::from(v.stride);
+-            let from = v.address + u64::from(first) * stride;
++            let Some(from) = v.address.checked_add(u64::from(first) * stride) else { return false; };
++            let Some(end_bytes) = (u64::from(first) + u64::from(count)).checked_mul(stride) else { return false; };
++            let Some(scratch_len) = rects.checked_mul(6).and_then(|n| n.checked_mul(stride)).filter(|&n| n <= u64::from(u32::MAX)) else { return false; };
+             if v.address == 0
+                 || stride == 0
+-                || u64::from(first + count) * stride > u64::from(v.size)
+-                || crate::shadow::find(from, rects * 3 * stride).is_none()
++                || scratch_len == 0
++                || end_bytes > u64::from(v.size)
++                || crate::shadow::find(from, scratch_len / 2).is_none()
+             {
+                 once!(slot, "rectangles: vertices outside their buffer, not drawn");
+                 return false;
+@@ -9408,23 +9420,16 @@ impl State {
+                 crate::regions::refused(crate::regions::Refused::Rects, from as usize, (rects * 3 * stride) as usize);
+                 return false;
+             }
+-            let Some((gpu, to)) = list.scratch(rects * 6 * stride) else {
++            let Some((gpu, to)) = list.scratch(scratch_len) else {
+                 return false;
+             };
+             // A piece's address is not memory: its system copy is read
+             // (`crate::pieces`).
+-            let address = from;
+-            let from = crate::pieces::readable(from, rects * 3 * stride, crate::pieces::Reader::Rects);
+-            // No live piece behind a piece's address: nothing to read.
++            let (from, piece) = crate::pieces::readable_piece(from, scratch_len / 2, crate::pieces::Reader::Rects);
+             if crate::pieces::holds(from, 1) {
+                 once!(slot, "rectangles: vertices at a piece's address with no piece, not drawn");
+                 return false;
+             }
+-            // A piece's system copy lies in the streaming allocator's arena,
+-            // whose blocks' pages are decommitted at their release
+-            // (`crate::pager`), which nothing orders with the submission
+-            // that reads them.
+-            let system_copy = from != address;
+             let (from, to, stride) = (from as usize, to as usize, stride as usize);
+             let n = rects as usize;
+             let inputs = p.inputs.clone();
+@@ -9436,14 +9441,15 @@ impl State {
+                 let _mapped = crate::watch::title_memory_reading(from, n * 3 * stride);
+                 // SAFETY: the scratch memory is the list's.
+                 let dst = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, n * 6 * stride) };
+-                if system_copy {
+-                    // A piece's system copy may be gone by now: copied with
+-                    // a read that fails instead of faulting. Gone, the
+-                    // vertices are zeros: every vertex the same, triangles
+-                    // of no area, nothing drawn (but by a vertex shader
+-                    // that places vertices by `SV_VertexID`).
+-                    let mut src = vec![0u8; n * 3 * stride];
+-                    if crate::safecopy::copy_known(from as *const u8, src.as_mut_ptr(), src.len()) {
++                if let Some(piece) = piece {
++                    let len = n * 3 * stride;
++                    if piece.with_source(from, len, || Some(())).is_none() {
++                        dst.fill(0);
++                        crate::pieces::rects_gone();
++                        return;
++                    }
++                    let mut src = vec![0u8; len];
++                    if piece.with_source(from, len, || crate::safecopy::copy_known(from as *const u8, src.as_mut_ptr(), len).then_some(())).is_some() {
+                         crate::primitive::expand_rects(&src, dst, stride, elements);
+                     } else {
+                         dst.fill(0);
+@@ -9458,7 +9464,7 @@ impl State {
+             });
+             let view = D3D12_VERTEX_BUFFER_VIEW {
+                 BufferLocation: gpu,
+-                SizeInBytes: (rects * 6 * stride as u64) as u32,
++                SizeInBytes: scratch_len as u32,
+                 StrideInBytes: v.stride,
+             };
+             // SAFETY: an open list; the view names live scratch memory.
+diff --git a/crates/larp-gpu/src/pager.rs b/crates/larp-gpu/src/pager.rs
+index 3f175d1..8371f77 100644
+--- a/crates/larp-gpu/src/pager.rs
++++ b/crates/larp-gpu/src/pager.rs
+@@ -1177,12 +1177,12 @@ impl State {
+             ));
+             return None;
+         }
++        crate::pieces::released(address, PAGE << b.order);
+         self.blocks.remove(&page);
+         self.give(page, b.order as usize, b.committed);
+         self.counted = self.counted.saturating_sub(round64k(bytes));
+         // The buffers whose memory lies in it have their pieces released, and the
+         // ray-tracing structures named in it end.
+-        crate::pieces::released(address, PAGE << b.order);
+         crate::rt::released(address, PAGE << b.order);
+         Some(b)
+     }
+@@ -1289,11 +1289,9 @@ impl State {
+             ));
+             return FreedSlots::default();
+         }
+-        s.used &= !mask;
+-        // The buffers whose memory lies in the slots have their pieces
+-        // released, and the ray-tracing structures named in them end.
+         crate::pieces::released(address, (n as usize) << 12);
+         crate::rt::released(address, (n as usize) << 12);
++        s.used &= !mask;
+         if s.used != 0 {
+             self.set_small(page, s);
+             return FreedSlots::single(s.gpu, longest_free(s.used).1);
+diff --git a/crates/larp-gpu/src/pieces.rs b/crates/larp-gpu/src/pieces.rs
+index ef08b56..9ffac8a 100644
+--- a/crates/larp-gpu/src/pieces.rs
++++ b/crates/larp-gpu/src/pieces.rs
+@@ -963,19 +963,55 @@ const READERS: [&str; 6] = ["fills", "constant views", "rectangles", "vertex hea
+ /// where a program was declared to write the piece: its bytes on the card
+ /// are not the system copy's), else `at`.
+ pub(crate) fn readable(at: u64, len: u64, reader: Reader) -> u64 {
++    readable_piece(at, len, reader).0
++}
++
++#[derive(Clone, Copy)]
++pub(crate) struct PieceRead {
++    base: u64,
++    id: u64,
++}
++
++impl PieceRead {
++    pub(crate) fn with_source<T>(self, from: usize, len: usize, copy: impl FnOnce() -> Option<T>) -> Option<T> {
++        let guard = state();
++        let p = guard.as_ref()?.pieces.get(&self.base)?;
++        if !piece_read_valid(self.id, p.id, p.system, p.used, from, len) {
++            return None;
++        }
++        let value = copy();
++        drop(guard);
++        value
++    }
++}
++
++fn piece_read_valid(recorded: u64, current: u64, system: usize, used: usize, from: usize, len: usize) -> bool {
++    recorded == current && from.checked_sub(system).and_then(|offset| offset.checked_add(len)).is_some_and(|end| end <= used)
++}
++
++#[test]
++fn recorded_piece_rejects_reuse_and_padding() {
++    assert!(piece_read_valid(4, 4, 100, 64, 116, 48));
++    assert!(!piece_read_valid(4, 5, 100, 64, 116, 48));
++    assert!(!piece_read_valid(4, 4, 100, 64, 116, 49));
++    assert!(!piece_read_valid(4, 4, 100, 64, 99, 1));
++    assert!(!piece_read_valid(4, 4, 100, 64, 101, usize::MAX));
++}
++
++pub(crate) fn readable_piece(at: u64, len: u64, reader: Reader) -> (u64, Option<PieceRead>) {
+     if !holds(at, len) {
+-        return at;
++        return (at, None);
+     }
+     let g = state();
+     let Some((a, p)) = g.as_ref().and_then(|s| s.at(at)) else {
+         add(READ_NO_PIECE, 1);
+-        return at;
++        return (at, None);
+     };
+     add(READS + reader as usize, 1);
+     if p.written {
+         add(READS_WRITTEN + reader as usize, 1);
+     }
+-    p.system as u64 + (at - a)
++    (p.system as u64 + (at - a), Some(PieceRead { base: *a, id: p.id }))
+ }
+ 
+ /// [`readable`] for a piece no program was declared to write: None for
+diff --git a/crates/larp-gpu/src/shadow.rs b/crates/larp-gpu/src/shadow.rs
+index 920526d..7e7ce28 100644
+--- a/crates/larp-gpu/src/shadow.rs
++++ b/crates/larp-gpu/src/shadow.rs
+@@ -5032,18 +5032,44 @@ pub(crate) fn in_null_page(address: u64) -> bool {
+ /// root view at a null address reads ([`NULL_PAGE`]). Its GPU address,
+ /// or `None` if it could not be made.
+ pub(crate) fn zeros() -> Option<u64> {
+-    static ZEROS: std::sync::OnceLock<Option<(ID3D12Resource, u64)>> = std::sync::OnceLock::new();
+-    ZEROS
+-        .get_or_init(|| {
+-            // A committed resource starts zeroed.
+-            let (buffer, _) = host()?.shared_buffer(crate::hostmem::Pool::Copies, NULL_PAGE)?;
+-            crate::host::name(&buffer, || "zeros for views at a null address".into());
+-            // SAFETY: a live buffer.
+-            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+-            Some((buffer, gpu))
+-        })
+-        .as_ref()
+-        .map(|z| z.1)
++    static ZEROS: std::sync::OnceLock<(ID3D12Resource, u64)> = std::sync::OnceLock::new();
++    static FAILED: AtomicU64 = AtomicU64::new(0);
++    kept_once(&ZEROS, &FAILED, crate::frame::current(), || {
++        zero_buffer(NULL_PAGE, crate::hostmem::Pool::Copies)
++    }).map(|z| z.1)
++}
++
++fn zero_buffer(bytes: u64, pool: crate::hostmem::Pool) -> Option<(ID3D12Resource, u64)> {
++    let (buffer, _) = host()?.shared_buffer(pool, bytes)?;
++    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
++    Some((buffer, gpu))
++}
++
++fn kept_once<'a, T>(cell: &'a std::sync::OnceLock<T>, failed: &AtomicU64, frame: u64, make: impl FnOnce() -> Option<T>) -> Option<&'a T> {
++    use std::sync::atomic::Ordering::Relaxed;
++    if let Some(value) = cell.get() { return Some(value); }
++    let tag = frame.saturating_add(1);
++    if failed.load(Relaxed) == tag { return None; }
++    let Some(value) = make() else { failed.fetch_max(tag, Relaxed); return cell.get(); };
++    Some(cell.get_or_init(|| value))
++}
++
++pub(crate) fn heap_table_zeros() -> Option<u64> {
++    static ZEROS: std::sync::OnceLock<(ID3D12Resource, u64)> = std::sync::OnceLock::new();
++    static FAILED: AtomicU64 = AtomicU64::new(0);
++    kept_once(&ZEROS, &FAILED, crate::frame::current(), || {
++        zero_buffer(u64::from(larp_shader::emit::SLOT_STRIDES_COUNT) * 4, crate::hostmem::Pool::Bind)
++    }).map(|z| z.1)
++}
++
++#[test]
++fn zero_buffer_failure_retries_next_frame() {
++    let cell = std::sync::OnceLock::new();
++    let failed = AtomicU64::new(0);
++    assert_eq!(kept_once(&cell, &failed, 0, || None::<u32>), None);
++    assert_eq!(kept_once(&cell, &failed, 0, || Some(1)), None);
++    assert_eq!(kept_once(&cell, &failed, 1, || Some(2)), Some(&2));
++    assert_eq!(kept_once(&cell, &failed, 2, || Some(3)), Some(&2));
+ }
+ 
+ /// Diagnostics: asks in the first 64 KiB outside any buffer, by where in
+diff --git a/crates/larp-shader/src/emit/bitcode.rs b/crates/larp-shader/src/emit/bitcode.rs
+index 14ae30c..d676fb2 100644
+--- a/crates/larp-shader/src/emit/bitcode.rs
++++ b/crates/larp-shader/src/emit/bitcode.rs
+@@ -300,6 +300,8 @@ pub(crate) struct Module {
+     mds: Vec<MdDef>,
+     named: Vec<(String, Vec<Md>)>,
+     fast_fp: bool,
++    keep_first_lane: bool,
++    keep_non_uniform: bool,
+     /// Output signature IDs whose arithmetic must stay strictly IEEE-exact
+     /// (`SV_Position`, `SV_Depth*`, `SV_ClipDistance`, `SV_CullDistance`) so
+     /// depth prepass and G-buffer passes match bit-for-bit (`DepthFunc = EQUAL`).
+@@ -477,6 +479,11 @@ impl Module {
+         }
+     }
+ 
++    pub fn preserve_heap_workarounds(&mut self, first_lane: bool, non_uniform: bool) {
++        self.keep_first_lane |= first_lane;
++        self.keep_non_uniform |= non_uniform;
++    }
++
+     /// Enables LLVM/DXIL `fast` math flags on non-position/non-depth f32 binary
+     /// instructions and fast-math algebraic folding in [`Module::optimise`].
+     pub fn set_fast_fp(&mut self, on: bool) {
+diff --git a/crates/larp-shader/src/emit/bitcode/opt.rs b/crates/larp-shader/src/emit/bitcode/opt.rs
+index 666db19..f134c26 100644
+--- a/crates/larp-shader/src/emit/bitcode/opt.rs
++++ b/crates/larp-shader/src/emit/bitcode/opt.rs
+@@ -1686,6 +1686,9 @@ impl Module {
+             let n = self.low_ones_width(bits)?;
+             return (self.unsigned_max(n, 32, 6) <= 31).then_some(n);
+         }
++        if self.keep_first_lane {
++            return None;
++        }
+         let x = self
+             .unary_arg(v, "dx.op.waveReadLaneFirst.i32", 118)
+             .or_else(|| {
+@@ -2886,6 +2889,7 @@ impl Module {
+                     return Some(self.k(ty, 32, u64::from((kx as u32).reverse_bits())));
+                 }
+                 if name == "dx.op.createHandleFromHeap"
++                    && !self.keep_non_uniform
+                     && let Some(&idx) = args.get(1)
+                     && let Some(&nu) = args.get(3)
+                     && self.int_k(nu) == Some((1, 1))
+@@ -6527,6 +6531,7 @@ impl Module {
+             if let Op::Call(f, args) = &inst.op {
+                 let name = self.funcs[*f as usize].name.as_str();
+                 if name.starts_with("dx.op.waveReadLaneFirst.")
++                    && !self.keep_first_lane
+                     && args
+                         .first()
+                         .is_some_and(|&op| self.int_k(op) == Some((32, 118)))
+@@ -6536,6 +6541,7 @@ impl Module {
+                     repl[id] = Some(arg);
+                     any_repl = true;
+                 } else if name == "dx.op.createHandleFromHeap"
++                    && !self.keep_non_uniform
+                     && !keep_nu[id]
+                     && let Some(&idx) = args.get(1)
+                     && let Some(&nu) = args.get(3)
+@@ -11705,7 +11711,17 @@ mod pr3145_tests {
+ 
+     #[test]
+     fn uniform_wave_read_lane_first_folds() {
++        check_uniform_wave_read(false);
++    }
++
++    #[test]
++    fn compatibility_wave_read_lane_first_stays() {
++        check_uniform_wave_read(true);
++    }
++
++    fn check_uniform_wave_read(keep: bool) {
+         let mut m = Module::default();
++        m.preserve_heap_workarounds(keep, keep);
+         let void = m.void();
+         let i32t = m.int(32);
+         let fty = m.func_ty(void, vec![]);
+@@ -11735,10 +11751,10 @@ mod pr3145_tests {
+         m.terminate(entry, Term::Ret);
+         m.optimise(ALL);
+         assert!(
+-            !m.blocks[entry].body.iter().any(|&id| {
++            m.blocks[entry].body.iter().any(|&id| {
+                 matches!(&m.insts[id as usize].op, Op::Call(f, _) if m.funcs[*f as usize].name == "dx.op.waveReadLaneFirst.i32")
+-            }),
+-            "uniform waveReadLaneFirst should fold away"
++            }) == keep,
++            "uniform waveReadLaneFirst should follow compatibility policy"
+         );
+     }
+ 
+@@ -11992,12 +12008,22 @@ mod pr3145_tests {
+ 
+     #[test]
+     fn folds_add_sub_shift_mask_bfrev_float_ops_and_uniform_heap_nu() {
++        check_uniform_heap_nu(false);
++    }
++
++    #[test]
++    fn compatibility_uniform_heap_nu_stays() {
++        check_uniform_heap_nu(true);
++    }
++
++    fn check_uniform_heap_nu(keep: bool) {
+         let Kit {
+             mut m,
+             b: entry,
+             writes,
+             ..
+         } = kit();
++        m.preserve_heap_workarounds(false, keep);
+         let i1t = m.int(1);
+         let i32t = m.int(32);
+         let f32t = m.float();
+@@ -12161,7 +12187,7 @@ mod pr3145_tests {
+         assert_eq!(fmin_count, 1, "redundant FMin should collapse to one");
+         assert_eq!(fmad_count, 0, "constant FMad should fold");
+         assert!(heap_calls >= 1);
+-        assert_eq!(heap_nu_true, 0, "wave-uniform heap handle should clear nonUniformIndex");
++        assert_eq!(heap_nu_true, if keep { 1 } else { 0 }, "wave-uniform heap handle should follow compatibility policy");
+     }
+ 
+     #[test]
+diff --git a/crates/larp-shader/src/emit/shader.rs b/crates/larp-shader/src/emit/shader.rs
+index 372f0ed..8638b88 100644
+--- a/crates/larp-shader/src/emit/shader.rs
++++ b/crates/larp-shader/src/emit/shader.rs
+@@ -1058,6 +1058,7 @@ impl Shader {
+             && nonuniform
+             && !is_raw_buffer;
+         let nonuniform = nonuniform && !forced_uniform;
++        self.m.preserve_heap_workarounds(first_lane || forced_uniform, first_lane || forced_uniform);
+         let index = if (first_lane || forced_uniform)
+             && (self.pixel || self.emu_uav.is_some())
+             && !nonuniform
+@@ -1185,6 +1186,7 @@ impl Shader {
+         // validator compares the flags with what the code uses).
+         let fast_fp = super::shader_opt() & super::FAST_FP != 0;
+         self.m.set_fast_fp(false);
++        self.m.preserve_heap_workarounds(false, super::lower::heap_first_lane_enabled());
+         let strict_outputs: Vec<u32> = self
+             .outputs
+             .iter()

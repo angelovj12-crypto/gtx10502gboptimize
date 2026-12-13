@@ -64,6 +64,32 @@ def compare(reference, candidate, limits=LIMITS):
     return {"status": "FAIL" if failed else "PASS", "failed": failed, "metrics": metrics}
 
 
+def compare_screen_halo(reference, candidate, bounds):
+    if reference.shape != candidate.shape:
+        raise ValueError("capture shape mismatch")
+    h, w = reference.shape[:2]
+    x0, y0, x1, y1 = bounds
+    dx, dy = (x1 - x0) * .5, (y1 - y0) * .5
+    yy, xx = np.mgrid[:h, :w]
+    xx, yy = (xx + .5) / w, (yy + .5) / h
+    outer = (xx >= x0-dx) & (xx < x1+dx) & (yy >= y0-dy) & (yy < y1+dy)
+    inside = (xx >= x0) & (xx < x1) & (yy >= y0) & (yy < y1)
+    ring = outer & ~inside
+    if not ring.any():
+        raise ValueError("screen halo region is empty")
+    r = (reference @ LUMA)[ring]
+    c = (candidate @ LUMA)[ring]
+    eligible = r < .85
+    metrics = {
+        "mean_positive_luma_error": float(np.maximum(c-r, 0).mean()),
+        "brightened_fraction": float(np.mean(c-r > .15)),
+        "new_clipped_fraction": float(np.mean(c[eligible] > .97)) if eligible.any() else 0.,
+    }
+    limits = {"mean_positive_luma_error": .045, "brightened_fraction": .05, "new_clipped_fraction": .025}
+    failed = [k for k, v in limits.items() if metrics[k] > v]
+    return {"status": "FAIL" if failed else "PASS", "failed": failed, "metrics": metrics}
+
+
 def report_capture(manifest_path, out):
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     root = manifest_path.parent
@@ -87,6 +113,8 @@ def report_capture(manifest_path, out):
         if not required <= set(regions):
             raise ValueError("missing required regions in "+name)
         checks = {k: compare(rect(ref, bounds), rect(cand, bounds)) for k, bounds in regions.items()}
+        if name.startswith("phone"):
+            checks["phone_bloom_halo"] = compare_screen_halo(ref, cand, regions["phone_screen"])
         image_rgb(out / (name+"-reference.png"), ref)
         image_rgb(out / (name+"-candidate.png"), cand)
         image_rgb(out / (name+"-difference.png"), np.abs(cand-ref)*4)
@@ -154,6 +182,15 @@ def selftest(out):
             rect(faulty, rois[key])[:] = modified
             image_rgb(out / f"{name}-{fault}.png", faulty)
             faults[fault] = result
+        if name.startswith("phone"):
+            bounds = rois["phone_screen"]
+            assert compare_screen_halo(image, image, bounds)["status"] == "PASS"
+            halo = np.clip(image + .45, 0, 1)
+            rect(halo, bounds)[:] = roi
+            assert compare(roi, rect(halo, bounds))["status"] == "PASS"
+            faults["bloom_outside_screen"] = compare_screen_halo(image, halo, bounds)
+            assert faults["bloom_outside_screen"]["status"] == "FAIL"
+            image_rgb(out / f"{name}-bloom-halo.png", halo)
         image_rgb(out / f"{name}-reference.png", image)
         scenes[name] = {"status":"PASS", "injected_faults":faults}
     manifest={"reference_build":"synthetic-reference","candidate_build":"synthetic-fault-injection",

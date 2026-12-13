@@ -74,6 +74,8 @@ def main():
         git(merge, "apply", str(RULES / "native-ci-fixes.patch"))
         git(merge, "apply", "--check", str(RULES / "runtime-followup.patch"))
         git(merge, "apply", str(RULES / "runtime-followup.patch"))
+        git(merge, "apply", "--check", str(RULES / "audit-correctness.patch"))
+        git(merge, "apply", str(RULES / "audit-correctness.patch"))
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
