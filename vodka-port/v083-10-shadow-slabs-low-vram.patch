@@ -1,0 +1,43 @@
+diff --git a/crates/larp-gpu/src/ownedslab.rs b/crates/larp-gpu/src/ownedslab.rs
+--- a/crates/larp-gpu/src/ownedslab.rs
++++ b/crates/larp-gpu/src/ownedslab.rs
+@@ -175,8 +175,35 @@
+-/// Adapted from larpcity/larp#5400. Retain the heap on the resource
+-/// itself before publishing it, including when it is a staging buffer
+-/// whose lifetime can extend past the shadow's.
++fn shadow_slabs_default(dedicated_bytes: u64) -> bool {
++    dedicated_bytes >= (8u64 << 30)
++}
++
++#[test]
++fn shadow_slab_defaults_follow_adapter_capacity() {
++    assert!(!shadow_slabs_default(0));
++    assert!(!shadow_slabs_default(4u64 << 30));
++    assert!(!shadow_slabs_default(6u64 << 30));
++    assert!(shadow_slabs_default(8u64 << 30));
++    assert!(shadow_slabs_default(16u64 << 30));
++}
++
++/// Adapted from larpcity/larp#5400. Retain the heap on the resource
++/// itself before publishing it, including when it is a staging buffer
++/// whose lifetime can extend past the shadow's.
+ pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Placed)> {
+     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    if size == 0 || size > LARGEST || !crate::perf_flags::env_bool(&ON, "LARP_SHADOW_SLABS", "pool small shadow buffers") {
++    if size == 0 || size > LARGEST {
++        return None;
++    }
++    let host = crate::host::host()?;
++    let on = *ON.get_or_init(|| {
++        let dedicated = host.adapter_memory();
++        let override_value = std::env::var_os("LARP_SHADOW_SLABS");
++        let on = match override_value.as_deref() {
++            Some(value) => value.to_str().map(str::trim).is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off")),
++            None => shadow_slabs_default(dedicated),
++        };
++        tracing::info!(on, dedicated_mb = dedicated >> 20, explicit_override = override_value.is_some(), "perf: pool small shadow buffers (LARP_SHADOW_SLABS)");
++        on
++    });
++    if !on {
+         return None;
+     }
