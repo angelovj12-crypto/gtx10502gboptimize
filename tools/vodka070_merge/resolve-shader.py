@@ -8,7 +8,7 @@ ch('by_hash.rs',['o','t','o','o'])
 ch('by_hash/reflection_tests.rs',['o'])
 ch('lower.rs',['o','t','t','o','o','t','t'])
 s=p('lower.rs').read_text(encoding="utf-8")
-u=subprocess.check_output(['git','-C',__import__('os').environ['VODKA_UPSTREAM'],'show','ad61e45:crates/larp-shader/src/emit/lower.rs'],text=True)
+u=subprocess.check_output(['git','-C',__import__('os').environ['VODKA_UPSTREAM'],'show','ad61e45:crates/larp-shader/src/emit/lower.rs'],text=True,encoding="utf-8")
 # vendor helpers that do not already exist in our source
 a=u.index('static HOST_RDNA2:');b=u.index('/// `LARP_COHERENT_VIEWS`',a)
 s=s.replace('static HOST_IS_AMD:',u[a:b]+'\nstatic HOST_IS_AMD:',1)
