@@ -47,7 +47,7 @@ def prepare(destination, reference):
         for name, text in includes.items():
             if is_no_ray and name == "trace_shadow_rays.hlsli":
                 text = clean_trace(text)
-            (out / name).write_text(wide(text) if is_wide else text, encoding="utf-8")
+            (out / name).write_text(wide(text) if is_wide else text, encoding="utf-8", newline="\n")
         if is_no_ray:
             shutil.copy2(reference / "no_ray_query.hlsli", out / "no_ray_query.hlsli")
         for name, text in shader.items():
@@ -55,5 +55,5 @@ def prepare(destination, reference):
                 continue
             if is_no_ray:
                 text = clean_shader(name, text)
-            (out / name).write_text(wide(text) if is_wide else text, encoding="utf-8")
+            (out / name).write_text(wide(text) if is_wide else text, encoding="utf-8", newline="\n")
     print(f"Prepared {len(shader)} wide and {len(NO_RAY)} no-ray shaders for each heap layout")

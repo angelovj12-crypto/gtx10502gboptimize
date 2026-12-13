@@ -1,0 +1,1973 @@
+diff --git a/apps/larp/build.rs b/apps/larp/build.rs
+index 5019c92..305e2d7 100644
+--- a/apps/larp/build.rs
++++ b/apps/larp/build.rs
+@@ -164,6 +164,13 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
+         true
+     };
+     if stage(&dir, built) {
++        for label in ["heap-2097152", "no-ray", "no-ray/heap-2097152", "nvidia-od/heap-2097152"] {
++            let source = out.join(label);
++            if let Ok(entries) = std::fs::read_dir(&source) {
++                let files: Vec<_> = entries.flatten().map(|entry| entry.path()).filter(|p| p.is_file()).collect();
++                stage(&dir.join(label), &files);
++            }
++        }
+         let sidecar = out.join("nvidia-od").join("191ecaed66eea3b1.compute.dxil");
+         if sidecar.is_file() {
+             stage(&dir.join("nvidia-od"), &[sidecar]);
+@@ -188,7 +195,7 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
+     let queue = std::sync::Mutex::new(jobs.into_iter());
+     let worker = || {
+         std::iter::from_fn(|| queue.lock().unwrap().next())
+-            .filter_map(|(from, to, profile, opt)| compile(&compiler, from, &to, profile, opt).err())
++            .filter_map(|(from, to, profile, opt)| compile(&compiler, from, &to, profile, false, opt == "-Od").err())
+             .collect::<Vec<_>>()
+     };
+     std::thread::scope(|scope| {
+@@ -256,10 +263,9 @@ fn replacements() {
+         if !fresh(&to) {
+             jobs.push((path.as_path(), to, profile, "-O3"));
+         }
+-        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile, false, false) {
+-            failed.push(e);
+-        }
+     }
++    compile_pending(jobs, &mut failed);
++    let mut compiler = None;
+     for (variant, no_ray) in [("heap-2097152", false), ("no-ray", true), ("no-ray/heap-2097152", true)] {
+         let input = shaders.join("nomesh-variants").join(variant);
+         let output = out.join(variant);
+diff --git a/apps/larp/src/hooks.rs b/apps/larp/src/hooks.rs
+index f59de68..0390449 100644
+--- a/apps/larp/src/hooks.rs
++++ b/apps/larp/src/hooks.rs
+@@ -280,13 +280,20 @@ pub fn capacities(blake3_hex: &str, base: usize) {
+         return;
+     };
+     larp_hle::title_wc_heap(base + c.wc_heap_allocator);
++    install_wc_demand(c, base);
++    let target = crate::mods::ultrawide_target();
++    // Native and oversized ini runs can write these same capacity sites.
++    // Settle those before touching any site. A rejected patch falls back
++    // to the ordinary title path, a successful one owns all three pools.
++    if target.is_some_and(|t| !t.hosted) && larp_ultrawide::settle() {
++        tracing::info!("hook: VI-Ultrawide owns the render pools and back-buffer budget");
++        return;
++    }
+     let enlarged = enlarge_render_pools(c, base);
+-    backbuffer_budget(c, base, enlarged);
++    backbuffer_budget(c, base, enlarged, target.filter(|t| t.hosted));
+ }
+ 
+-/// Only a complete set of checked patches qualifies for Series S DLAA.
+-/// Back buffers still need their own budget if any of these steps fail.
+-fn enlarge_render_pools(c: &larp_game::hooks::Capacities, base: usize) -> bool {
++fn install_wc_demand(c: &larp_game::hooks::Capacities, base: usize) {
+     // The heap committed as it is used: both entries hooked, or the heap
+     // stays the title's own commit (at the size patched below).
+     let entries = [
+@@ -423,27 +430,25 @@ fn enlarge_render_pools(c: &larp_game::hooks::Capacities, base: usize) -> bool {
+ /// off (issue: Series S with the 4K output a Series X run saved asserted
+ /// at title+0x247AF2D).
+ ///
+-/// The use here: two back buffers of the output's size and two of the UI
+-/// plane's, which `larp_hle::settings` `ui_layout` turns on at 4K for every
+-/// other output (at 4K: two back buffers only); each is this layer's own
+-/// footprint of an RGBA8 target (`larp_gpu` `resource.rs` `footprint`:
+-/// 64 KiB tiles of 128x128). 3840x2160 0x4000000, 1920x1080 0x5200000,
+-/// 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720 0x4800000. Patched now where the run's size is known (the environment)
+-/// and one the title lists ([`budget_now`]), else at the title's first
+-/// settings apply, which settles it and comes before the device is made.
+-// shortcut: two buffers a set (the title makes three with triple buffering
+-// on) of four bytes a pixel, at the size asked for (the title takes the
+-// nearest of its listed modes).
+-fn backbuffer_budget(c: &larp_game::hooks::Capacities, base: usize, enlarged: bool) {
++/// Each set has two RGBA8 buffers in 128x128 tiles of 64 KiB. The title
++/// uses a 4K UI plane below 4K and none at 4K. With VI-Ultrawide applied
++/// the UI can have its own scale, and the leftover check is disabled.
++fn backbuffer_budget(
++    c: &larp_game::hooks::Capacities,
++    base: usize,
++    enlarged: bool,
++    target: Option<crate::mods::UltrawideTarget>,
++) {
+     let sites = c.backbuffer_budget;
+-    let early = budget_now(larp_hle::settings::output_size())
+-        .map(|(w, h)| ((w, h), patch_backbuffer_budget(&sites, base, w, h)));
+-    // Only the first settings apply knows the actual output (including
+-    // fallback from an unsupported 16:10 size). Patch each site once.
++    let early = budget_now(larp_hle::settings::output_size(), target.is_some())
++        .map(|(w, h)| ((w, h), patch_backbuffer_budget(&sites, base, w, h, None)));
++    // The first settings apply settles any pending resolution. Patch each
++    // site once and only certify the actual output for Series S DLAA.
+     larp_hle::settings::on_output(move |w, h| {
++        let ((w, h), ui) = backbuffer_target((w, h), target, larp_ultrawide::settle);
+         let ready = match early {
+             Some((size, patched)) => patched && size == (w, h),
+-            None => patch_backbuffer_budget(&sites, base, w, h),
++            None => patch_backbuffer_budget(&sites, base, w, h, ui),
+         };
+         if enlarged && ready {
+             larp_hle::dlss::render_pools_ready(w, h);
+@@ -451,6 +456,11 @@ fn backbuffer_budget(c: &larp_game::hooks::Capacities, base: usize, enlarged: bo
+     });
+ }
+ 
++/// Even a listed mode can be superseded by the Ultrawide toggle.
++fn budget_now(output: Option<(u32, u32)>, pending: bool) -> Option<(u32, u32)> {
++    output.filter(|&(w, h)| !pending && larp_game::settings::title_lists(w, h))
++}
++
+ fn backbuffer_target(
+     title: (u32, u32),
+     pending: Option<crate::mods::UltrawideTarget>,
+@@ -477,8 +487,14 @@ fn backbuffer_budget_for(w: u32, h: u32, ui: Option<(u32, u32)>) -> Option<u32>
+ }
+ 
+ /// The back-buffer block's budget patched for a `w` x `h` output, once a run.
+-fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h: u32) -> bool {
+-    let Some(size) = backbuffer_budget_for(w, h) else { return false };
++fn patch_backbuffer_budget(
++    sites: &[(usize, u8, u32); 2],
++    base: usize,
++    w: u32,
++    h: u32,
++    ui: Option<(u32, u32)>,
++) -> bool {
++    let Some(size) = backbuffer_budget_for(w, h, ui) else { return false };
+     let mut patched = 0;
+     for &(rva, opcode, stock) in sites {
+         let code = |n: u32| {
+@@ -494,7 +510,7 @@ fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h
+             Err(e) => tracing::warn!("hook: back-buffer budget at title+{rva:#x} not patched: {e}"),
+         }
+     }
+-    tracing::info!("hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched");
++    tracing::info!(ultrawide_ui = ?ui, "hook: back-buffer block of {size:#x} bytes for a {w}x{h} output, {patched} of 2 budgets patched");
+     patched == sites.len()
+ }
+ 
+@@ -957,13 +973,13 @@ pub fn record_set_guard(blake3_hex: &str, base: usize, image_size: usize) {
+ #[cfg(test)]
+ mod record_set_guard_tests {
+     use super::{
+-        RECORD_SET_KEEP, RECORD_SET_PUSH_BYTES, RETAIL_BUILD, RecordSetHead, RecordSetTrimPlan,
++        RECORD_SET_KEEP, RECORD_SET_PUSH_BYTES, RecordSetHead, RecordSetTrimPlan,
+         oldest_live_to_kill, plan_record_set_trim, record_set_head_from, verify_image_bytes,
+         walk_record_set,
+     };
+ 
+     fn record_set_guard() -> larp_game::hooks::RecordSetGuard {
+-        larp_game::hooks::hooks(RETAIL_BUILD)
++        larp_game::hooks::hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+             .and_then(|h| h.record_set_guard)
+             .expect("the build's entry")
+     }
+diff --git a/apps/larp/src/translate.rs b/apps/larp/src/translate.rs
+index 893f657..1e3cf07 100644
+--- a/apps/larp/src/translate.rs
++++ b/apps/larp/src/translate.rs
+@@ -206,6 +206,7 @@ fn check_pipeline(
+     match shader.stage {
+         HwStage::Vs => h.pipeline(shader, stub_ps).map(drop),
+         HwStage::Cs => h.compute_pipeline(shader).map(drop),
++        HwStage::Ms if shader.mesh_emu.is_some() => larp_gpu::pipeline::warm_mesh_compute(shader),
+         HwStage::Ms => h.mesh_pipeline(shader, stub_ps).map(drop),
+         _ => h.pipeline(stubs.vertex(shader)?.as_ref(), shader).map(drop),
+     }
+diff --git a/crates/larp-game/src/hooks.rs b/crates/larp-game/src/hooks.rs
+index 8ce7924..b0599bb 100644
+--- a/crates/larp-game/src/hooks.rs
++++ b/crates/larp-game/src/hooks.rs
+@@ -371,31 +371,6 @@ pub struct RecordSetGuard {
+     pub checks: &'static [(usize, &'static [u8], &'static str)],
+ }
+ 
+-/// The title's 16-bit range allocator. Two workers can both pass a slot's
+-/// size check and overwrite a live node. A stale -1 link can then reach
+-/// the merge at `+0x2626911`, which scales the index by 20 bytes (#344).
+-#[derive(Debug, Clone, Copy)]
+-pub struct RangeAllocator {
+-    /// `slot_ensure(this, size: u32, slot) -> usize`. The size reads and
+-    /// tail call at `+0xBC0750` must share the helpers' critical section.
+-    pub slot_ensure: Function,
+-    /// The allocator has its own recursive lock object. Its entry points
+-    /// are shared with the stream pager.
+-    pub lock_object: usize,
+-    pub lock: Function,
+-    pub unlock: Function,
+-    /// After `cmp word [head_a], cx`, `jbe` rejects every unsigned index
+-    /// at or above the first reserved head, including 0xFFFF.
+-    pub is_free_node_head: Load,
+-    /// Capacity (u32), watermark and heads (u16). The initializer at
+-    /// `+0x5BA9270` reserves the last two nodes as the list heads.
+-    pub capacity: usize,
+-    pub watermark: usize,
+-    pub head_a: usize,
+-    pub head_b: usize,
+-}
+-
+-
+ /// The title's 16-bit range allocator. Two workers can both pass a slot's
+ /// size check and overwrite a live node. A stale -1 link can then reach
+ /// the merge at `+0x2626911`, which scales the index by 20 bytes (#344).
+@@ -2525,49 +2500,6 @@ mod tests {
+         assert_eq!(l.old, [0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]);
+     }
+ 
+-    fn retail() -> &'static Hooks {
+-        hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93").unwrap()
+-    }
+-
+-    #[test]
+-    fn range_allocator_rejects_indices_from_the_lower_head_through_ffff() {
+-        let r = retail().range_allocator.unwrap();
+-        let p = r.is_free_node_head;
+-        assert_eq!(p.rva + 7, 0xAD_52E2);
+-        assert_eq!(p.old[..3], [0x66, 0x39, 0x0D], "cmp word [rip+disp32], cx");
+-        let disp = i32::from_le_bytes(p.old[3..7].try_into().unwrap()) as isize;
+-        assert_eq!((p.rva + 7).wrapping_add_signed(disp), r.head_a);
+-        assert_eq!(p.new[..7], p.old[..7]);
+-        assert_eq!(p.old[7..], [0x74, 0x0A], "je short");
+-        assert_eq!(p.new[7..], [0x76, 0x0A], "jbe short to the same rejection path");
+-    }
+-
+-    #[test]
+-    fn range_allocator_uses_the_slot_entry_and_its_own_recursive_lock() {
+-        let r = retail().range_allocator.unwrap();
+-        let f = r.slot_ensure;
+-        assert_eq!(f.rva, 0xBC_0380);
+-        assert_eq!(
+-            f.entry,
+-            [0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x8B, 0x68, 0x04, 0x4C, 0x89, 0xC7]
+-        );
+-        assert!(f.rip_relative.is_empty());
+-        let pager = retail().stream_pager.unwrap();
+-        assert_eq!(r.lock_object, 0x76B_8E70);
+-        assert_ne!(r.lock_object, pager.lock);
+-        assert_eq!((r.lock.rva, r.unlock.rva), (pager.lock_fn, pager.unlock_fn));
+-    }
+-
+-    #[test]
+-    fn range_allocator_globals_match_the_retail_initializer() {
+-        let r = retail().range_allocator.unwrap();
+-        assert_eq!(r.capacity, 0x908_F01C);
+-        assert_eq!(r.watermark, r.capacity + 0x12);
+-        assert_eq!(r.head_a, r.capacity + 0x14);
+-        assert_eq!(r.head_b, r.capacity + 0x16);
+-    }
+-
+-
+     #[test]
+     fn the_audio_mix_unlock_is_a_je_to_the_unlocking_exit() {
+         let p = retail().audio_mix_unlock.expect("1.0.2.1 audio_mix_unlock entry");
+diff --git a/crates/larp-gpu/build.rs b/crates/larp-gpu/build.rs
+index 21abb66..7f8a7c9 100644
+--- a/crates/larp-gpu/build.rs
++++ b/crates/larp-gpu/build.rs
+@@ -32,6 +32,14 @@ fn main() {
+         build.flag("/EHsc");
+     }
+     build.compile("larp_d3d12ma");
++    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
++        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
++    {
++        cc::Build::new().file("d3d12ma/seh_guard.c").compile("larp_seh_guard");
++    }
++    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
++        println!("cargo:rustc-link-lib=uuid");
++    }
+ }
+ 
+ /// The same search as `apps/larp/build.rs`.
+diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
+index c09d621..aeeb60b 100644
+--- a/crates/larp-gpu/src/cardmem.rs
++++ b/crates/larp-gpu/src/cardmem.rs
+@@ -814,65 +814,9 @@ mod tests {
+         assert!(p.bounces <= MOST_BOUNCES);
+     }
+ 
+-    #[test]
+-    fn refusals_raise_fast_and_calm_lowers_slowly() {
+-        let mut p = Pressure::default();
+-        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
+-        // Held at the most.
+-        assert!(run(&mut p, PRESSED, 1000).is_empty());
+-        // A full pool that takes what it asks for holds the level.
+-        assert!(run(&mut p, Sample { refused: 0, pool_milli: 990, card_over: false }, 10_000).is_empty());
+-        assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
+-        assert_eq!(run(&mut p, CALM, 1), [3]);
+-        // The card past its target presses as refusals do.
+-        let mut q = Pressure::default();
+-        assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_over: true }, RAISE_FRAMES), [1]);
+-    }
+ 
+-    #[test]
+-    fn a_small_cards_target_leaves_a_thirty_second_of_its_budget() {
+-        let f = |budget: u64| Figures { budget, system: budget, used: 0 };
+-        // A 6 GB laptop's budget: 5226 MB, the target 163 MB under it.
+-        assert_eq!(f(5226 << 20).target() >> 20, 5226 - 5226 / 32 - 1);
+-        // A small budget keeps the least margin.
+-        assert_eq!(f(4096 << 20).target(), (4096 - 160) << 20);
+-        // A large one a thirty-second.
+-        assert_eq!(f(16 << 30).target(), (16 << 30) - (512 << 20));
+-    }
+ 
+-    #[test]
+-    fn the_card_past_its_target_thins_far_bands_only_and_holds() {
+-        const OVER: Sample = Sample { refused: 0, pool_milli: 500, card_over: true };
+-        let mut p = Pressure::default();
+-        // Raised to the card's most and held there, however long.
+-        assert_eq!(run(&mut p, OVER, 100_000), (1..=CARD_OVER_MOST).collect::<Vec<_>>());
+-        // Refusals raise past it; the card past its target alone then
+-        // lowers back to its most, not below.
+-        let hot = Sample { refused: 5, pool_milli: 1000, card_over: true };
+-        assert_eq!(run(&mut p, hot, RAISE_FRAMES * 2), [3, 4]);
+-        let levels = run(&mut p, OVER, 1_000_000);
+-        assert_eq!(levels.last(), Some(&CARD_OVER_MOST));
+-        assert!(levels.iter().all(|&l| l >= CARD_OVER_MOST));
+-    }
+ 
+-    #[test]
+-    fn a_lowering_undone_soon_after_asks_for_a_longer_calm() {
+-        let mut p = Pressure::default();
+-        run(&mut p, PRESSED, RAISE_FRAMES * 2);
+-        assert_eq!(p.level, 2);
+-        assert_eq!(run(&mut p, CALM, LOWER_FRAMES), [1]);
+-        // Pressed again at once: a bounce.
+-        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES), [2]);
+-        assert_eq!(p.bounces, 1);
+-        assert!(run(&mut p, CALM, LOWER_FRAMES * 2 - 1).is_empty());
+-        assert_eq!(run(&mut p, CALM, 1), [1]);
+-        // Bounces are bounded.
+-        for _ in 0..10 {
+-            run(&mut p, PRESSED, RAISE_FRAMES);
+-            run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
+-        }
+-        assert!(p.bounces <= MOST_BOUNCES);
+-    }
+ }
+ 
+ fn small_streaming_card(physical: u64) -> bool {
+diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
+index c16da56..4f64799 100644
+--- a/crates/larp-gpu/src/descriptor.rs
++++ b/crates/larp-gpu/src/descriptor.rs
+@@ -1561,9 +1561,9 @@ impl Views {
+             .into_iter()
+             .flatten()
+             .filter_map(|&i| {
+-                let (view, generation) = &self.list[i as usize];
++                let (view, generation) = self.list.get(i)?;
+                 (view.resources()[0] == resource && self.index.get(view) == Some(&i))
+-                    .then_some(u64::from(*generation) << 32 | u64::from(i))
++                    .then_some(u64::from(generation) << 32 | u64::from(i))
+             })
+             .collect()
+     }
+@@ -2170,7 +2170,7 @@ mod placed_view_tests {
+ 
+     fn empty_views() -> Views {
+         Views {
+-            list: Default::default(),
++            list: entries::Entries::new(),
+             index: Default::default(),
+             by_resource: Default::default(),
+             shapes: 0,
+@@ -2192,8 +2192,7 @@ mod placed_view_tests {
+         // As in forget, an entry released through its counter remains in
+         // the primary object's reverse index after the entry is reused.
+         views.index.remove(&view);
+-        views.list[index as usize].1 += 1;
+-        views.free.push(index);
++        assert!(views.list.release(index, generation));
+         let [reused, next] = views.entry(View::Shader(300, None));
+         assert_eq!(index, reused);
+         assert_ne!(generation, next);
+diff --git a/crates/larp-gpu/src/descriptor/host.rs b/crates/larp-gpu/src/descriptor/host.rs
+index e569b96..8d030e8 100644
+--- a/crates/larp-gpu/src/descriptor/host.rs
++++ b/crates/larp-gpu/src/descriptor/host.rs
+@@ -4509,15 +4509,11 @@ fn portable_layout_on_wine_and_radeon() {
+     assert!(!probe_large_heap(true, true, Some("1")));
+ 
+ 
+-    #[test]
+-    fn portable_layout_on_wine_and_radeon() {
+-        assert!(super::probe_large_heap(false, false, None));
+-        assert!(!super::probe_large_heap(false, true, None));
+-        assert!(super::probe_large_heap(false, true, Some("1")));
+-        assert!(!super::probe_large_heap(true, false, None));
+-        assert!(!super::probe_large_heap(true, true, Some("1")));
+-    }
++}
+ 
++#[cfg(test)]
++mod upstream_dynamic_tests {
++    use super::*;
+     #[test]
+     fn dynamic_slots_find_a_run_across_next() {
+         let mut s = DynamicSlots::new(128, 0);
+diff --git a/crates/larp-gpu/src/dlss.rs b/crates/larp-gpu/src/dlss.rs
+index 5e7e584..596e125 100644
+--- a/crates/larp-gpu/src/dlss.rs
++++ b/crates/larp-gpu/src/dlss.rs
+@@ -384,7 +384,7 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
+     }
+     let render = scaled_size(width, height, scale, upscaler_of(selected));
+     if width > 0 {
+-        RENDER_RATIO.store((render.0 as f32 / width as f32).to_bits(), Relaxed);
++        crate::mip_bias::set_scale(Some(render.0 as f32 / width as f32));
+     }
+     render
+ }
+@@ -1449,12 +1449,6 @@ struct FeatureSlot {
+     refused: Option<FeatureRequest>,
+ }
+ 
+-impl<T> Default for FeatureSlot<T> {
+-    fn default() -> Self {
+-        Self { feature: None, refused: None }
+-    }
+-}
+-
+ fn ensure_feature(
+     ngx: &Ngx,
+     ctx: &Context,
+@@ -1482,8 +1476,6 @@ fn ensure_feature(
+     let feature = {
+         let _held = lock();
+         make_feature(ngx, ctx, raw, request).map(Arc::new)
+-    } else {
+-        None
+     };
+     slot.refused = feature.is_none().then_some(request);
+     let old = std::mem::replace(&mut slot.feature, feature.clone());
+diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
+index 95565b3..44d3f99 100644
+--- a/crates/larp-gpu/src/dlssfg.rs
++++ b/crates/larp-gpu/src/dlssfg.rs
+@@ -932,30 +932,6 @@ pub(crate) fn take_streamline_warped() -> Option<ID3D12Resource> {
+ }
+ 
+ 
+-/// Takes the submitted upscaler depth + camera inputs for Reflex 2 Frame Warp
+-/// when frame generation is not consuming them.
+-pub(crate) fn take_for_framewarp() -> Option<crate::framewarp::WarpFrameInputs> {
+-    let i = held(&SUBMITTED).take()?;
+-    let view = i.camera.as_ref().and_then(|c| View::of(c, &i))?;
+-    Some(crate::framewarp::WarpFrameInputs {
+-        depth: i.copies.depth.clone(),
+-        depth_size: i.render,
+-        depth_inverted: i.depth_inverted,
+-        reset: i.reset,
+-        view,
+-        consumed: i.consumed,
+-    })
+-}
+-
+-/// Warped HUDless texture produced inside `streamline_frame` when Frame Warp is
+-/// active alongside DLSS FG / MFG-Unlocker, consumed immediately by `host::present`
+-/// so Streamline's `HUDLessColor` tag and the swapchain backbuffer stay identical.
+-static SL_WARPED: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
+-
+-pub(crate) fn take_streamline_warped() -> Option<ID3D12Resource> {
+-    held(&SL_WARPED).take()
+-}
+-
+ /// The state our input copies rest in between lists.
+ pub(crate) const XEFG_INPUT_STATE: D3D12_RESOURCE_STATES = INPUT_REST;
+ 
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index cbd8683..67c66b8 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -2709,7 +2709,7 @@ impl<T> Picks<T> {
+     #[cfg(test)]
+     fn name_changed(&self, slots: &mut Vec<u32>, changes: Vec<(u64, u64)>) {
+         let changes = joined(changes);
+-        for (watch, at) in &self.by_watch { if meets(&changes, *watch) { slots.extend(at.iter().copied()); } }
++        for (watch, at) in &self.by_watch { if meets(&changes, *watch) { at.append_to(slots); } }
+     }
+ 
+     fn defer_taken(
+@@ -8057,7 +8057,7 @@ impl State {
+                     continue;
+                 }
+             }
+-            let reads = Reads { named: &table_plan.named, bits: &table_plan.named_bits, picks };
++            let reads = Reads { named: &table_plan.named, bits: &table_plan.named_bits, picks, slot_bits: (!table_plan.every_slot).then_some(table_plan.slot_bits.as_slice()) };
+             let lent = self.lent.take().unwrap_or_default();
+             let mut built = std::mem::replace(self.built_mut(compute, at), lent);
+             let stood = self.stand(
+@@ -10665,7 +10665,7 @@ mod tests {
+             entries: vec![2 | (crate::tablefill::UAV << crate::tablefill::CLASS_SHIFT), 0, 3],
+             ..Default::default()
+         };
+-        let reads = Reads { named: &[], bits: &[], picks: &[] };
++        let reads = Reads { named: &[], bits: &[], picks: &[], slot_bits: None };
+         let mut snapshot = TableSnapshot::default();
+         let capture = |snapshot: &mut TableSnapshot, table: &[[u64; 4]]| {
+             snapshot.capture(&built, true, 0, reads, &[8, 24], |k| {
+@@ -10696,7 +10696,7 @@ mod tests {
+         built.owe();
+         let mut named = vec![None; 66];
+         named[65] = Some(ResourceType::Srv);
+-        let reads = Reads { named: &named, bits: &[0, 2], picks: &[1, 3, 7, 65, 100] };
++        let reads = Reads { named: &named, bits: &[0, 2], picks: &[1, 3, 7, 65, 100], slot_bits: None };
+         let mut snapshot = TableSnapshot::default();
+         snapshot.capture(&built, true, 0, reads, &[8], |_| [42; 4]);
+         let mut visited = Vec::new();
+@@ -10799,69 +10799,7 @@ mod tests {
+         assert!(!same_target_views(complete.len(), &surviving, &[1, 2, 4, 3, 5, 6], resolve));
+     }
+ 
+-    #[test]
+-    fn persistent_snapshot_keeps_whole_records_and_out_of_layout_halves_across_rewrites() {
+-        let mut table = [[1u64, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]];
+-        let built = Built {
+-            entries: vec![2 | (crate::tablefill::UAV << crate::tablefill::CLASS_SHIFT), 0, 3],
+-            ..Default::default()
+-        };
+-        let reads = Reads { named: &[], bits: &[], picks: &[], slot_bits: None };
+-        let mut snapshot = TableSnapshot::default();
+-        let capture = |snapshot: &mut TableSnapshot, table: &[[u64; 4]]| {
+-            snapshot.capture(&built, true, 0, reads, &[8, 24], |k| {
+-                table_record(table.as_ptr() as u64, table.len() as u32, k)
+-            });
+-        };
+-        capture(&mut snapshot, &table);
+-        table.fill([99; 4]);
+-        let address = table.as_ptr() as u64;
+-        assert_eq!(bind_record(Some(&snapshot.entries), address, 3, 0, 2), [9, 10, 11, 12]);
+-        assert_eq!(bind_record(None, address, 3, 0, 2), [99; 4]);
+-        assert_eq!(bind_record(None, address, 3, 0, 3), [0; 4]);
+-        assert_eq!(snapshot.entries, [[9, 10, 11, 12], [1, 2, 3, 4], [0; 4]]);
+-        assert_eq!(snapshot.halves, [[5, 6, 7, 8], [0; 4]]);
+-        capture(&mut snapshot, &table);
+-        assert_eq!(snapshot.entries, [[99; 4], [99; 4], [0; 4]]);
+-        assert_eq!(snapshot.halves, [[99; 4], [0; 4]]);
+-        assert!(built.records.is_empty());
+-    }
+ 
+-    #[test]
+-    fn standing_snapshot_refreshes_named_and_picked_entries_in_layout_order() {
+-        let mut built = Built {
+-            entries: vec![65 | OWED, 1 | OWED, 7],
+-            at: vec![0; 66],
+-            words: vec![0; 66],
+-            ..Default::default()
+-        };
+-        built.at[65] = 1;
+-        built.at[1] = 2;
+-        built.at[7] = 3;
+-        built.owe();
+-        let mut named = vec![None; 66];
+-        named[65] = Some(ResourceType::Srv);
+-        let reads = Reads { named: &named, bits: &[0, 2], picks: &[1, 3, 7, 65, 100], slot_bits: None };
+-        let mut snapshot = TableSnapshot::default();
+-        snapshot.capture(&built, true, 0, reads, &[8], |_| [42; 4]);
+-        let mut visited = Vec::new();
+-        snapshot.capture(&built, false, 0, reads, &[], |k| {
+-            visited.push(k);
+-            [u64::from(k); 4]
+-        });
+-        assert_eq!(visited, [65, 1]);
+-        assert_eq!(snapshot.entries[..2], [[65; 4], [1; 4]]);
+-        assert!(snapshot.halves.is_empty());
+-
+-        // A buffer invalidation makes slot 7 owed again. It also needs
+-        // its record when the stage takes a byte view without owed work.
+-        let dirty = built.counts.dirty_mask(Counts { buffers: 1, ..Default::default() });
+-        snapshot.capture(&built, false, dirty, reads, &[], |k| [100 + u64::from(k); 4]);
+-        assert_eq!(snapshot.entries[2], [107; 4]);
+-        built.bytes.push(7);
+-        snapshot.capture(&built, false, 0, reads, &[], |k| [200 + u64::from(k); 4]);
+-        assert_eq!(snapshot.entries[2], [207; 4]);
+-    }
+ 
+     #[test]
+     fn standing_snapshot_limits_guarded_reads_to_owed_and_slot_views() {
+@@ -10916,73 +10854,7 @@ mod tests {
+         }
+     }
+ 
+-    #[test]
+-    fn table_scratch_survives_a_failed_bind_and_drops_oversized_storage_on_reset() {
+-        let mut state = State::default();
+-        state.clear();
+-        assert!(state.scratch.tables.is_none());
+-        let failed = state.with_table_scratch(|_, scratch| {
+-            scratch.words.push(7);
+-            scratch.starts.push(Placed { slot: 0, source: Source::Own(0), len: 1, chunk: 0, offset: 0 });
+-            scratch.twins.push((0, View::Constant(1, 8), View::Constant(2, 8)));
+-            None::<()>
+-        });
+-        assert!(failed.is_none());
+-        let saved = state.scratch.tables.as_deref().unwrap();
+-        assert!(saved.twins.is_empty());
+-        let ptr = std::ptr::from_ref(saved);
+-        state.with_table_scratch(|_, scratch| {
+-            assert_eq!(std::ptr::from_ref(scratch), ptr);
+-            assert!(scratch.words.is_empty() && scratch.starts.is_empty());
+-            scratch.words.reserve(crate::host::KEEP_BYTES / size_of::<u32>() + 1);
+-            scratch.snapshot.entries.reserve(crate::host::KEEP_BYTES / size_of::<[u64; 4]>() + 1);
+-            scratch.snapshot.halves.push([1; 4]);
+-            scratch.selected.push(2);
+-            scratch.twins.push((2, View::Constant(3, 8), View::Constant(4, 8)));
+-            scratch.viewed.push((2, ResourceType::Srv, 0));
+-            scratch.kinds.push(Some(ResourceType::Srv));
+-        });
+-        assert!(state.scratch.tables.as_deref().unwrap().twins.is_empty());
+-        state.clear();
+-        let saved = state.scratch.tables.as_deref().unwrap();
+-        assert_eq!(saved.words.capacity(), 0);
+-        assert_eq!(saved.snapshot.entries.capacity(), 0);
+-        assert!(saved.snapshot.halves.is_empty());
+-        assert!(saved.selected.is_empty() && saved.viewed.is_empty() && saved.kinds.is_empty());
+-    }
+-
+-    #[test]
+-    fn descriptor_rebuild_updates_the_binding_and_owed_work_with_or_without_snapshots() {
+-        // Entry zero names slot 65, in the second word of the owed mask.
+-        let mut built = Built::default();
+-        built.entries.push(65);
+-        built.words.resize(66, 0);
+-        built.at.resize(66, 0);
+-        built.prepare_snapshots(0);
+-        let pending = Entry { word: 17, owed: true, lasts: Lasts::Textures, own: Own::None };
+-        assert!(built.write_entry(0, 0, [1; 4], &pending));
+-        built.owe();
+-        assert_eq!((built.words[65], built.at[65]), (17, 1));
+-        assert!(built.owes(65) && !built.owes(0));
+-        assert_eq!(built.records.capacity(), 0);
+ 
+-        // A transient fill can resolve to the same slot with different work.
+-        built.prepare_snapshots(1);
+-        let ready = Entry { word: 17, owed: false, lasts: Lasts::List, own: Own::Place };
+-        assert!(!built.write_entry(0, 1, [2; 4], &ready));
+-        built.owe();
+-        assert!(!built.owes(65));
+-        assert_eq!(Lasts::of(built.entries[0]), Lasts::List);
+-        assert_eq!(built.records[0], [2; 4]);
+-
+-        built.prepare_snapshots(0);
+-        let replacement = Entry { word: 19, ..pending };
+-        assert!(built.write_entry(0, 0, [3; 4], &replacement));
+-        built.owe();
+-        assert_eq!(built.words[65], 19);
+-        assert!(built.owes(65));
+-        assert!(built.records.is_empty());
+-    }
+ 
+     #[test]
+     fn forgetting_a_heap_drops_only_that_heaps_picks() {
+diff --git a/crates/larp-gpu/src/fsrfg.rs b/crates/larp-gpu/src/fsrfg.rs
+index 6c93f10..e2245cf 100644
+--- a/crates/larp-gpu/src/fsrfg.rs
++++ b/crates/larp-gpu/src/fsrfg.rs
+@@ -379,7 +379,7 @@ impl Context {
+                 tracing::warn!(provider, ?wanted, ?swapped, "FSR frame generation fixes: AMD's passes not found; off");
+             }
+         }
+-        Ok(Context { library, handle, next: AtomicU64::new(0), provider, memory, patched: swapped })
++        Ok(Context { library, size, max_render: render, handle, next: AtomicU64::new(0), provider, memory, patched: swapped })
+     }
+ 
+     /// Records the generation of the frame before `f`'s picture on `list`;
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index f640a46..b34fdad 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -1933,7 +1933,7 @@ fn vkd3d_reports_faults() -> Option<String> {
+         .then_some(config)
+ }
+ 
+-static HOST: OnceLock<Option<Host>> = OnceLock::new();
++
+ 
+ /// Offline translation may apply replacements without ever creating a GPU.
+ pub(crate) fn shadow_od() -> bool {
+@@ -2272,8 +2272,7 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
+         let adapter = selected.cast::<IDXGIAdapter3>().ok();
+         let nvidia = desc.VendorId == 0x10de;
+         let amd = desc.VendorId == 0x1002;
+-        let rdna2 = amd && (larp_shader::emit::rdna2_device(desc.DeviceId)
+-            || mesh_shaders_supported(&device) == Some(false));
++        let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
+         // Set these before any worker, heap probe, or translation cache key
+         // is made (vodka-rdna 830c64b, 48f5910). The console DXGI shim
+         // always reports AMD and is not the host's adapter.
+@@ -2403,7 +2402,7 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
+                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
+                 heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
+                 coherent_views = larp_shader::emit::coherent_views_enabled(),
+-                no_live_quads = larp_shader::emit::no_live_quads(),
++                no_live_quads = larp_shader::emit::no_live_quads_key().as_deref().unwrap_or("off"),
+                 kills_go_on = larp_shader::emit::kills_go_on_key().as_deref().unwrap_or("off"),
+                 "host device: AMD card, its workarounds are on"
+             );
+@@ -17029,9 +17028,7 @@ impl Host {
+     /// Whether the host adapter is an AMD one (VendorId 0x1002): the alias
+     /// pool's tiled copies are measured on other cards so far
+     /// (larpcity/larp#5693).
+-    pub(crate) fn is_amd(&self) -> bool {
+-        larp_shader::emit::host_is_amd()
+-    }
++
+ 
+     /// The host adapter's dedicated video memory in bytes (its physical
+     /// size), or 0 where it cannot be asked. Unlike [`Self::video_memory`]'s
+diff --git a/crates/larp-gpu/src/pipeline.rs b/crates/larp-gpu/src/pipeline.rs
+index ad192e3..847c34e 100644
+--- a/crates/larp-gpu/src/pipeline.rs
++++ b/crates/larp-gpu/src/pipeline.rs
+@@ -216,62 +216,6 @@ pub(crate) fn cache_counts() -> (u64, u64) {
+     make::cache_counts()
+ }
+ 
+-/// Whether translated DXIL blobs are shed once warmup finishes (default on;
+-/// `LARP_SHED_DXIL=0` disables). Ported from DarlingLucia `03ad2d8`.
+-fn shed_dxil_enabled_from(val: Option<&str>) -> bool {
+-    !val.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+-}
+-fn shed_dxil_enabled() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| shed_dxil_enabled_from(std::env::var("LARP_SHED_DXIL").ok().as_deref()))
+-}
+-/// Reloads translated DXIL from the on-disk shader cache for `container`.
+-fn reload_dxil(container: &[u8], quad: bool) -> Option<Arc<[u8]>> {
+-    let reloaded = if quad {
+-        crate::shader_cache::host_shader_quad_masked(container)
+-    } else {
+-        crate::shader_cache::host_shader(container)
+-    };
+-    match reloaded {
+-        Ok(host) => Some(Arc::from(host.dxil)),
+-        Err(e) => {
+-            tracing::warn!(error = %e, quad, "shader: shed DXIL could not be reloaded from shader cache");
+-            None
+-        }
+-    }
+-}
+-/// Drops translated DXIL bytecodes from non-replaced shaders once warmup has
+-/// finished, keeping `Shader::container` and binding metadata resident. Late
+-/// pipelines reload DXIL on demand via `Shader::dxil_bytes` without re-pinning.
+-/// Only sheds a slot whose reload probe returns the held bytes, so a shed
+-/// entry is always persisted/reproducible from the shader cache.
+-pub(crate) fn shed_dxil() {
+-    if !shed_dxil_enabled() {
+-        return;
+-    }
+-    let snapshot: Vec<Arc<Shader>> = {
+-        let guard = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
+-        guard.as_ref().map(|m| m.values().cloned().collect()).unwrap_or_default()
+-    };
+-    let mut count = 0u64;
+-    let mut freed = 0u64;
+-    for s in &snapshot {
+-        for quad in [false, true] {
+-            if let Some(bytes) = s.shed_dxil_if_safe(quad) {
+-                count += 1;
+-                freed += bytes;
+-            }
+-        }
+-        if let Some(bytes) = s.shed_unreplaced_if_safe() {
+-            count += 1;
+-            freed += bytes;
+-        }
+-    }
+-    if count > 0 {
+-        tracing::info!(count, freed_mb = format_args!("{:.1}", freed as f64 / (1024.0 * 1024.0)), "shader translations: shed DXIL blobs after warmup (reloaded from shader cache on demand)");
+-    }
+-}
+-
+ /// Whether translated DXIL blobs are shed once warmup finishes (default on;
+ /// `LARP_SHED_DXIL=0` disables). Ported from DarlingLucia `03ad2d8`.
+ fn shed_dxil_enabled_from(val: Option<&str>) -> bool {
+@@ -345,6 +289,7 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>)
+                 stage,
+                 hash: full.to_hex()[..16].to_owned(),
+                 cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, &bytes),
++                ambient_role: OnceLock::new(),
+                 container: bytes.into_owned(),
+                 builder_spilled: OnceLock::new(),
+                 translated: OnceLock::new(),
+@@ -1585,7 +1530,7 @@ mod shed_tests {
+         let _ = translated.set(normal);
+         let quad_lock = OnceLock::new();
+         let _ = quad_lock.set(quad);
+-        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), builder_spilled: OnceLock::new(), ambient_role: OnceLock::new(), translated, unreplaced: OnceLock::new(), quad: quad_lock }
++        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), builder_spilled: OnceLock::new(), ambient_role: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
+     }
+     fn rebalance(t: &Translated) {
+         if let Some(bytes) = t.dxil.lock().unwrap().take() {
+@@ -1672,6 +1617,7 @@ mod ambient_hook_tests {
+                 hash: String::new(),
+                 cull: false,
+                 ambient_role: OnceLock::new(),
++                compile_started: Default::default(),
+                 container: name.to_vec(),
+                 builder_spilled: OnceLock::new(),
+                 translated: OnceLock::new(),
+diff --git a/crates/larp-gpu/src/pipeline/created.rs b/crates/larp-gpu/src/pipeline/created.rs
+index 1bb32c2..48e479a 100644
+--- a/crates/larp-gpu/src/pipeline/created.rs
++++ b/crates/larp-gpu/src/pipeline/created.rs
+@@ -713,12 +713,6 @@ pub(crate) fn drawn() -> HashSet<String> {
+     read_keys(&dir.join(DRAWN_FILE))
+ }
+ 
+-/// The keys of the graphics pipelines actually drawn in earlier runs.
+-pub(crate) fn drawn() -> HashSet<String> {
+-    let Some(dir) = super::blobs::dir() else { return HashSet::new() };
+-    read_keys(&dir.join(DRAWN_FILE))
+-}
+-
+ type Shaders = Vec<(&'static str, String)>;
+ 
+ /// One creation read back from the file.
+diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
+index 95895af..ea3c856 100644
+--- a/crates/larp-gpu/src/pipeline/host.rs
++++ b/crates/larp-gpu/src/pipeline/host.rs
+@@ -1077,7 +1077,7 @@ fn warm_mesh_compute_on(device: &ID3D12Device, shader: &larp_shader::emit::HostS
+     };
+     let name = super::blobs::name("mesh-emu-cs", &blob, &[&shader.dxil], "");
+     super::blobs::pipeline(&name, "mesh-emu-cs", |cached| unsafe {
+-        device.CreateComputePipelineState(&*with_cached(&desc, cached, |d, c| d.CachedPSO = c))
++        device.CreateComputePipelineState(&*with_cached(&desc, cached.cached, |d, c| d.CachedPSO = c))
+     }).map(drop).map_err(|e| e.to_string())
+ }
+ 
+@@ -1102,7 +1102,7 @@ fn native_mesh_prepare_reproduces_stage_mismatch_on_warp() {
+         D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut device).expect("WARP device");
+         device.expect("WARP device")
+     };
+-    let old = larp_shader::emit::host::Host { device: device.clone() };
++    let old = unsafe { larp_shader::emit::host::Host::with_creator(device.clone(), larp_shader::emit::host::create_pipeline) };
+     let fixture = std::path::PathBuf::from(std::env::var_os("LARP_MESH_PREPARE_FIXTURE").expect("fixture path"));
+     for reads_group_id in [false, true] {
+         let path = fixture.join(if reads_group_id { "mesh-group.dxil" } else { "mesh-basic.dxil" });
+@@ -1356,7 +1356,7 @@ impl HostPipeline {
+                 };
+                 let cs_name = super::blobs::name("mesh-emu-cs", &cs_root_blob, &[dxil], "");
+                 super::blobs::pipeline(&cs_name, "mesh-emu-cs", |cached| unsafe {
+-                    host.device.CreateComputePipelineState(&*with_cached(&cs_desc, cached, |d, c| d.CachedPSO = c))
++                    host.device.CreateComputePipelineState(&*with_cached(&cs_desc, cached.cached, |d, c| d.CachedPSO = c))
+                 })
+             };
+             let pruned = (|| {
+@@ -1502,7 +1502,7 @@ impl HostPipeline {
+                 &state,
+             );
+             let gfx_pso = match super::blobs::pipeline(&gfx_name, "mesh-emu-gfx", |cached| unsafe {
+-                host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached, |d, c| d.CachedPSO = c))
++                host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached.cached, |d, c| d.CachedPSO = c))
+             }) {
+                 Ok(pso) => pso,
+                 Err(e) => {
+@@ -1533,7 +1533,7 @@ impl HostPipeline {
+                 gfx_desc.VS = D3D12_SHADER_BYTECODE { pShaderBytecode: vs.as_ptr().cast(), BytecodeLength: vs.len() };
+                 let name = super::blobs::name("mesh-emu-depth-packed-gfx", &gfx_root_blob, &[&vs], &state);
+                 let result = super::blobs::pipeline(&name, "mesh-emu-depth-packed-gfx", |cached| unsafe {
+-                    host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached, |d, c| d.CachedPSO = c))
++                    host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached.cached, |d, c| d.CachedPSO = c))
+                 });
+                 gfx_desc.VS = vs_code;
+                 let packed_gfx = result.ok()?;
+@@ -1562,7 +1562,7 @@ impl HostPipeline {
+                 };
+                 let name = super::blobs::name("mesh-emu-indexed-gfx", &gfx_root_blob, &[&vs, ps_dxil.unwrap_or(&[])], &state);
+                 let pso = super::blobs::pipeline(&name, "mesh-emu-indexed-gfx", |cached| unsafe {
+-                    host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached, |d, c| d.CachedPSO = c))
++                    host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached.cached, |d, c| d.CachedPSO = c))
+                 });
+                 gfx_desc.VS = vs_code;
+                 let pso = pso.ok()?;
+@@ -1607,7 +1607,7 @@ impl HostPipeline {
+                 };
+                 let name = super::blobs::name("mesh-fused-index-cs", &cs_blob, &[&cs.dxil], "");
+                 let cs_pso = super::blobs::pipeline(&name, "mesh-fused-index-cs", |cached| unsafe {
+-                    host.device.CreateComputePipelineState(&*with_cached(&cs_desc, cached, |d, c| d.CachedPSO = c))
++                    host.device.CreateComputePipelineState(&*with_cached(&cs_desc, cached.cached, |d, c| d.CachedPSO = c))
+                 }).ok()?;
+                 tracing::info!(shader = %ms_shader.hash, "mesh fused direct index accepted");
+                 Some(FusedMeshPipeline { cs_pso, cs_root, cs_ib_param })
+@@ -1682,7 +1682,7 @@ impl HostPipeline {
+                 };
+                 let name = super::blobs::name("mesh-fast-cs", &cs_blob, &[&cs.dxil], "");
+                 let cs_pso = super::blobs::pipeline(&name, "mesh-fast-cs", |cached| unsafe {
+-                    host.device.CreateComputePipelineState(&*with_cached(&cs_desc, cached, |d, c| d.CachedPSO = c))
++                    host.device.CreateComputePipelineState(&*with_cached(&cs_desc, cached.cached, |d, c| d.CachedPSO = c))
+                 }).ok()?;
+                 let mut params = Vec::new();
+                 let mut ranges = Vec::new();
+@@ -1734,7 +1734,7 @@ impl HostPipeline {
+                 };
+                 let name = super::blobs::name("mesh-fast-gfx", &gfx_blob, &[&vs.dxil, ps_dxil.unwrap_or(&[]), guard_gs.as_deref().unwrap_or(&[])], &state);
+                 let gfx_pso = super::blobs::pipeline(&name, "mesh-fast-gfx", |cached| unsafe {
+-                    host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached, |d, c| d.CachedPSO = c))
++                    host.device.CreateGraphicsPipelineState(&*with_cached(&gfx_desc, cached.cached, |d, c| d.CachedPSO = c))
+                 }).ok()?;
+                 tracing::info!(shader = %ms_shader.hash, indexed, indices_only, guarded = guard_positions, "mesh fast pipeline accepted");
+                 Some(FastMeshPipeline {
+@@ -1751,6 +1751,7 @@ impl HostPipeline {
+                 pso_unk: gfx_pso.cast::<windows::core::IUnknown>().ok(),
+                 root_unk: gfx_root.cast::<windows::core::IUnknown>().ok(),
+                 pso: gfx_pso,
++                bind_trace: None,
+                 root: gfx_root,
+                 stages: gfx_bound,
+                 name: format!("{shaders:?}").into(),
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+index 0668f1c..70a3368 100644
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -154,64 +154,128 @@ fn retention(raw: &str) -> Retention {
+     }
+ }
+ 
++// Tequila v0.2.0's recovery band applies only to opt-in extra PSOs. Keep
++// the preview's 4 GiB default and never go below the drawn-pipeline floor.
++fn retention_floor(raw: Option<&str>) -> u64 {
++    raw.and_then(|s| s.trim().parse::<u64>().ok())
++        .and_then(|mb| mb.checked_mul(1 << 20))
++        .filter(|&bytes| bytes >= PRELOAD_DRAWN_FLOOR_BYTES)
++        .unwrap_or(PRELOAD_UNSEEN_FLOOR_BYTES)
++}
++
++#[derive(Default)]
++struct RetentionChecks {
++    paused: bool,
++    remaining: u8,
++}
++
++impl RetentionChecks {
++    fn allows(&mut self, floor: u64, sample: impl FnOnce() -> Option<(u64, u64)>) -> bool {
++        if self.remaining != 0 {
++            self.remaining -= 1;
++            return !self.paused;
++        }
++        let resume = floor.saturating_add(512 << 20);
++        let needed = if self.paused { resume } else { floor };
++        let free = sample().map(|(commit, physical)| commit.min(physical));
++        let paused = free.is_none_or(|bytes| bytes < needed);
++        if self.paused != paused {
++            tracing::info!(
++                paused, floor_mb = floor >> 20, free_mb = ?free.map(|n| n >> 20),
++                "pipelines: extra graphics retention changed"
++            );
++            self.paused = paused;
++        }
++        // When close to the floor, check every admission. A paused group
++        // only polls for recovery and cannot admit on a missed sample.
++        self.remaining = if paused {
++            63
++        } else if free.is_some_and(|n| n >= resume) {
++            31
++        } else {
++            0
++        };
++        !paused
++    }
++}
++
+ fn extra_retention(variant: bool) -> bool {
+     static MODE: OnceLock<Retention> = OnceLock::new();
+     let mode = *MODE.get_or_init(|| retention(&std::env::var("LARP_KEEP_GRAPHICS_PIPELINES").unwrap_or_default()));
+     if mode == Retention::Default || (variant && mode != Retention::All) {
+         return false;
+     }
+-    static EXHAUSTED: AtomicBool = AtomicBool::new(false);
+-    if EXHAUSTED.load(Ordering::Relaxed) { return false; }
+-    if !avail_memory_headroom().is_some_and(|(commit, physical)| commit.min(physical) >= PRELOAD_UNSEEN_FLOOR_BYTES) {
+-        if !EXHAUSTED.swap(true, Ordering::Relaxed) {
+-            tracing::info!("pipelines: stopped extra graphics retention at the 4 GiB memory floor");
++    static FLOOR: OnceLock<u64> = OnceLock::new();
++    let floor = *FLOOR.get_or_init(|| retention_floor(std::env::var("LARP_KEEP_MIN_FREE_MB").ok().as_deref()));
++    // Serialize the sample with the admission count so a slow worker cannot
++    // overwrite a newer low-memory decision. PSO creation stays outside.
++    static CHECKS: Mutex<RetentionChecks> = Mutex::new(RetentionChecks { paused: false, remaining: 0 });
++    CHECKS.lock().unwrap_or_else(|e| e.into_inner()).allows(floor, avail_memory_headroom)
++}
++
++// Drawn and unseen pipelines can have different memory floors. Give
++// each group its own sampling interval so neither can use the other's
++// check. Count admissions across intervals so a delayed sample cannot
++// authorize a later interval.
++struct PreloadChecks {
++    drawn: AtomicU64,
++    unseen: AtomicU64,
++}
++
++impl PreloadChecks {
++    const fn new() -> Self {
++        Self { drawn: AtomicU64::new(0), unseen: AtomicU64::new(0) }
++    }
++
++    fn allows(&self, tier: u8, floor: u64, sample: impl Fn() -> Option<(u64, u64)>) -> bool {
++        const SAMPLE_STRIDE: u64 = 32;
++        const STOPPED: u64 = u64::MAX;
++        let group = if tier == TIER_DRAWN { &self.drawn } else { &self.unseen };
++        let mut admitted = group.load(Ordering::Relaxed);
++        while admitted != STOPPED {
++            if admitted.is_multiple_of(SAMPLE_STRIDE) {
++                let headroom = sample();
++                if !headroom_allows_preload(headroom, floor) {
++                    if group.swap(STOPPED, Ordering::Relaxed) != STOPPED {
++                        let (commit_mb, phys_mb) = headroom.map_or((0, 0), |(c, p)| (c >> 20, p >> 20));
++                        tracing::info!(
++                            tier,
++                            floor_mb = floor >> 20,
++                            avail_commit_mb = commit_mb,
++                            avail_phys_mb = phys_mb,
++                            "pipelines: memory floor reached for this preload group, remaining pipelines will load on demand"
++                        );
++                    }
++                    return false;
++                }
++            }
++            // Workers can sample concurrently, but only one starts the
++            // interval. A late sample cannot reopen a stopped group.
++            match group.compare_exchange(admitted, admitted + 1, Ordering::Relaxed, Ordering::Relaxed) {
++                Ok(_) => return true,
++                Err(current) => admitted = current,
++            }
+         }
+-        return false;
++        false
+     }
+-    true
+ }
+ 
+-static PRELOAD_RAM_CHECKS: AtomicU64 = AtomicU64::new(0);
+-static PRELOAD_UNSEEN_EXHAUSTED: AtomicBool = AtomicBool::new(false);
+-static PRELOAD_DRAWN_EXHAUSTED: AtomicBool = AtomicBool::new(false);
+ static PRELOAD_RAM_SKIPPED: AtomicU64 = AtomicU64::new(0);
+ 
+ fn preload_allowed_for(tier: u8) -> bool {
+-    let mode = preload_no_depth_mode();
+-    let Some(floor) = preload_floor_for(mode, tier) else {
++    static CHECKS: PreloadChecks = PreloadChecks::new();
++    let Some(floor) = preload_floor_for(preload_no_depth_mode(), tier) else {
+         return false;
+     };
+-    let exhausted = if tier == TIER_DRAWN {
+-        &PRELOAD_DRAWN_EXHAUSTED
+-    } else {
+-        &PRELOAD_UNSEEN_EXHAUSTED
+-    };
+-    if exhausted.load(Ordering::Relaxed) {
++    let allowed = CHECKS.allows(tier, floor, avail_memory_headroom);
++    if !allowed {
+         PRELOAD_RAM_SKIPPED.fetch_add(1, Ordering::Relaxed);
+-        return false;
+-    }
+-    const SAMPLE_STRIDE: u64 = 32;
+-    if PRELOAD_RAM_CHECKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(SAMPLE_STRIDE) {
+-        let headroom = avail_memory_headroom();
+-        if !headroom_allows_preload(headroom, floor) {
+-            if !exhausted.swap(true, Ordering::Relaxed) {
+-                let (commit_mb, phys_mb) = headroom.map_or((0, 0), |(c, p)| (c >> 20, p >> 20));
+-                tracing::info!(
+-                    tier,
+-                    floor_mb = floor >> 20,
+-                    avail_commit_mb = commit_mb,
+-                    avail_phys_mb = phys_mb,
+-                    "pipelines: RAM headroom reached preload safety floor; remaining unseen graphics_no_depth PSOs will load on demand"
+-                );
+-            }
+-            PRELOAD_RAM_SKIPPED.fetch_add(1, Ordering::Relaxed);
+-            return false;
+-        }
+     }
+-    true
++    allowed
+ }
+ 
+ pub(super) mod compiler_guard;
++mod prebind;
+ 
+ /// What a host pipeline is made from, and the host pipeline once made.
+ pub(crate) struct Pending {
+@@ -246,6 +310,12 @@ unsafe impl Send for Pending {}
+ unsafe impl Sync for Pending {}
+ 
+ impl Pending {
++    fn unavailable(&self) {
++        let _ = self.made.set(None);
++        std::sync::atomic::fence(Ordering::SeqCst);
++        notify_done();
++    }
++
+     pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Arc<GraphicsState>>) -> Pending {
+         let key = key_of(shaders.iter().map(|s| (s.stage, s.hash.as_str())), graphics.as_deref());
+         let is_compute = matches!(shaders.as_slice(), [only] if only.stage == "compute");
+@@ -1366,7 +1436,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
+     let lazy = lazy_pipelines();
+     START.call_once(|| {
+         if lazy {
+-            set_worker_phase(&HOLD, true);
++            if !no_hold() { set_worker_phase(&HOLD, true); }
+             LISTED_QUEUED.store(true, Ordering::Relaxed);
+             tracing::info!(drawn = prior_draws().len(), "pipelines: selective startup for lazy compilation");
+             progress();
+@@ -1422,7 +1492,7 @@ fn no_hold() -> bool {
+ }
+ 
+ fn listed() {
+-    set_worker_phase(&HOLD, true);
++    if !no_hold() { set_worker_phase(&HOLD, true); }
+     let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(|| {
+         let began = Instant::now();
+         // Before any listed pipeline is queued: those it names with a blob on
+@@ -1459,16 +1529,20 @@ fn listed() {
+                 p.mark_preload_drawn();
+                 drawn_marked += 1;
+             }
+-            queue(&p);
+-            queued += 1;
++            if !no_hold() || drawn_keys.contains(p.key()) {
++                queue(&p);
++                queued += 1;
++            }
+             if variant {
+                 let q = shared(Pending::quad_of(&p));
+                 if drawn_keys.contains(q.key()) {
+                     q.mark_preload_drawn();
+                     drawn_marked += 1;
+                 }
+-                queue(&q);
+-                variants += 1;
++                if !no_hold() || drawn_keys.contains(q.key()) {
++                    queue(&q);
++                    variants += 1;
++                }
+             }
+         }
+         tracing::info!(
+@@ -1999,7 +2073,7 @@ fn leaves(index: usize, steady: usize, holding: bool) -> bool {
+ 
+ fn next(worker: usize, steady: usize) -> Option<Arc<Pending>> {
+     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+-    let caps = in_world_caps_current();
++    let (cap, req_cap) = in_world_caps_current();
+     loop {
+         if leaves(worker, steady, startup_active()) {
+             queue.done(worker);
+@@ -2498,60 +2572,65 @@ fn sync_driver_compiler_priority(bulk: bool) {
+     }
+ }
+ 
+-/// Starts the workers ([`worker_count`]) on first use.
++pub(super) const MAX_WORKERS: usize = 32;
++static STEADY: AtomicUsize = AtomicUsize::new(1);
++
++fn preload_asked(value: Option<&str>) -> bool {
++    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
++}
++
+ fn workers() -> bool {
+     static RUNNING: OnceLock<bool> = OnceLock::new();
+     *RUNNING.get_or_init(|| {
+-        let mut started = 0;
+-        // A cold, lazy run can queue its first pipeline before translation
+-        // or manifest loading has probed the adapter.
+         let _ = crate::host::host();
+         let (steady, while_held) = worker_count();
+-        let prebind_on_worker = prebind::enabled();
+-        for _ in 0..while_held {
+-            // Failed spawns must not leave a hole at worker zero, the only
+-            // worker guaranteed to drain under critical memory pressure.
+-            let i = started;
+-            WORKERS.fetch_add(1, Ordering::Relaxed);
+-            let spawned = super::worker_builder()
+-                .name(format!("larp-pipelines-{i}"))
+-                .spawn(move || {
+-                    crate::host::disable_thread_power_throttling();
+-                    // Its blobs wait for room in the writers' queue; a
+-                    // title thread's do not (`super::blobs::queue`).
+-                    super::blobs::waits_for_room();
+-                    let mut current_bulk = None;
+-                    sync_worker_priority(bulk_building(), &mut current_bulk);
+-                    loop {
+-                        if leaves(i, steady, startup_active()) {
+-                            QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
+-                            WORKERS.fetch_sub(1, Ordering::Relaxed);
+-                            return;
+-                        }
+-                        let bulk = bulk_building();
+-                        sync_worker_priority(bulk, &mut current_bulk);
+-                        if !bulk {
+-                            sync_driver_compiler_priority(false);
+-                        }
+-                        let asked = Instant::now();
+-                        let Some(p) = next(i, steady) else {
+-                            WORKERS.fetch_sub(1, Ordering::Relaxed);
+-                            return;
+-                        };
+-                        worker_makes(&p, asked, |p| p.make(prebind_on_worker));
+-                    }
+-                });
+-            if let Err(e) = spawned {
+-                WORKERS.fetch_sub(1, Ordering::Relaxed);
+-                tracing::warn!(error = %e, "host pipeline workers: one not started");
+-            } else {
+-                started += 1;
+-            }
++        STEADY.store(steady, Ordering::Relaxed);
++        compiler_guard::start();
++        let mut started = 0;
++        for i in 0..while_held.min(MAX_WORKERS) {
++            if spawn_worker(i) { started += 1; } else { break; }
+         }
+         started != 0
+     })
+ }
+ 
++pub(super) fn spawn_worker(i: usize) -> bool {
++    let steady = STEADY.load(Ordering::Relaxed);
++    let prebind_on_worker = prebind::enabled();
++    WORKERS.fetch_add(1, Ordering::Relaxed);
++    let spawned = super::worker_builder().name(format!("larp-pipelines-{i}")).spawn(move || {
++        crate::host::disable_thread_power_throttling();
++        super::blobs::waits_for_room();
++        let mut current_bulk = None;
++        sync_worker_priority(bulk_building(), &mut current_bulk);
++        loop {
++            if leaves(i, steady, startup_active()) {
++                QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
++                WORKERS.fetch_sub(1, Ordering::Relaxed);
++                return;
++            }
++            let bulk = bulk_building();
++            sync_worker_priority(bulk, &mut current_bulk);
++            if !bulk { sync_driver_compiler_priority(false); }
++            let asked = Instant::now();
++            let Some(p) = next(i, steady) else {
++                WORKERS.fetch_sub(1, Ordering::Relaxed);
++                return;
++            };
++            worker_makes(&p, asked, |pending| {
++                let _job = compiler_guard::Job::begin(i, &p);
++                pending.make(prebind_on_worker);
++            });
++        }
++    });
++    if let Err(e) = spawned {
++        WORKERS.fetch_sub(1, Ordering::Relaxed);
++        tracing::warn!(error = %e, "host pipeline workers: one not started");
++        return false;
++    }
++    true
++}
++
+ /// A worker makes `p`, which it asked for at `asked` ([`next`]), and counts
+ /// it: also when `make` ([`Pending::make`]; a parameter for the tests)
+ /// panics, so that the worker goes on to the next one with nothing left
+@@ -2805,24 +2884,7 @@ mod tests {
+         }
+     }
+ 
+-    #[test]
+-    fn selective_startup_keeps_blocking_dispatches_and_draw_history() {
+-        assert!(preload_on_creation(true, true, TIER_NONE));
+-        assert!(preload_on_creation(true, false, TIER_DRAWN));
+-        for tier in [TIER_NONE, TIER_NO_DEPTH_SHADOW, TIER_NO_DEPTH_OTHER] {
+-            assert!(!preload_on_creation(true, false, tier));
+-            assert!(preload_on_creation(false, false, tier));
+-        }
+-    }
+ 
+-    #[test]
+-    fn broad_graphics_retention_requires_an_explicit_request() {
+-        for raw in ["", "auto", "off", "0", "unknown"] {
+-            assert!(retention(raw) == Retention::Default);
+-        }
+-        assert!(retention(" BASE ") == Retention::Base);
+-        assert!(retention("all") == Retention::All);
+-    }
+ 
+     #[test]
+     fn offline_compile_slots_follow_the_bulk_throttle() {
+@@ -2847,6 +2909,7 @@ mod tests {
+             Arc::new(Shader {
+                 stage,
+                 hash: stage.to_owned(),
++                ambient_role: OnceLock::new(),
+                 cull: false,
+                 container: Vec::new(),
+                 builder_spilled: OnceLock::new(),
+@@ -2965,56 +3028,6 @@ mod tests {
+         assert!(!leaves(11, 12, false));
+     }
+ 
+-    #[test]
+-    fn preload_no_depth_mode_parsing_and_ram_floors() {
+-        assert_eq!(parse_preload_no_depth_mode(None, false), PreloadNoDepthMode::Auto);
+-        assert_eq!(parse_preload_no_depth_mode(None, true), PreloadNoDepthMode::Drawn);
+-        assert_eq!(parse_preload_no_depth_mode(Some("all"), true), PreloadNoDepthMode::All);
+-        assert_eq!(parse_preload_no_depth_mode(Some("force"), false), PreloadNoDepthMode::Force);
+-        assert_eq!(parse_preload_no_depth_mode(Some("shadows"), false), PreloadNoDepthMode::Auto);
+-        assert_eq!(parse_preload_no_depth_mode(Some("drawn"), false), PreloadNoDepthMode::Drawn);
+-        assert_eq!(parse_preload_no_depth_mode(Some("0"), false), PreloadNoDepthMode::Off);
+-        assert_eq!(parse_preload_no_depth_mode(Some("off"), false), PreloadNoDepthMode::Off);
+-
+-        // Auto preloads drawn and rts=0 shadow casters, skipping unseen non-shadow and graphics_depth.
+-        assert_eq!(preload_floor_for(PreloadNoDepthMode::Auto, TIER_NONE), None);
+-        assert_eq!(
+-            preload_floor_for(PreloadNoDepthMode::Auto, TIER_DRAWN),
+-            Some(PRELOAD_DRAWN_FLOOR_BYTES)
+-        );
+-        assert_eq!(
+-            preload_floor_for(PreloadNoDepthMode::Auto, TIER_NO_DEPTH_SHADOW),
+-            Some(PRELOAD_UNSEEN_FLOOR_BYTES)
+-        );
+-        assert_eq!(preload_floor_for(PreloadNoDepthMode::Auto, TIER_NO_DEPTH_OTHER), None);
+-
+-        // All includes TIER_NO_DEPTH_OTHER at 4 GiB floor; Force lowers floor to 1.5 GiB.
+-        assert_eq!(
+-            preload_floor_for(PreloadNoDepthMode::All, TIER_NO_DEPTH_OTHER),
+-            Some(PRELOAD_UNSEEN_FLOOR_BYTES)
+-        );
+-        assert_eq!(
+-            preload_floor_for(PreloadNoDepthMode::Force, TIER_NO_DEPTH_OTHER),
+-            Some(PRELOAD_ALL_FLOOR_BYTES)
+-        );
+-
+-        // Drawn skips both unseen tiers; Off skips all.
+-        assert_eq!(preload_floor_for(PreloadNoDepthMode::Drawn, TIER_NO_DEPTH_SHADOW), None);
+-        assert!(preload_floor_for(PreloadNoDepthMode::Drawn, TIER_DRAWN).is_some());
+-        assert_eq!(preload_floor_for(PreloadNoDepthMode::Off, TIER_DRAWN), None);
+-
+-        // RAM headroom check enforces both commit and physical free RAM floors.
+-        assert!(headroom_allows_preload(Some((8 * GIB, 8 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
+-        assert!(!headroom_allows_preload(Some((3 * GIB, 8 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
+-        assert!(!headroom_allows_preload(Some((8 * GIB, 3 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
+-        assert!(headroom_allows_preload(None, PRELOAD_UNSEEN_FLOOR_BYTES));
+-    }
+-}
+-
+-fn preload_asked(value: Option<&str>) -> bool {
+-    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+-
+-
+     #[test]
+     fn drawn_samples_do_not_allow_unseen_preloads_below_their_floor() {
+         for headroom in [(3 * GIB, 8 * GIB), (8 * GIB, 3 * GIB)] {
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+index c17b9c9..fe98dd4 100644
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -55,23 +55,6 @@ const RECORD: usize = 32;
+ /// Variables of these names change nothing a blob's name follows from:
+ /// runtime knobs, logging, UI/presentation toggles, stall and crash
+ /// diagnostics, and this switch itself.
+-const RUNTIME_ONLY: &[&str] = &[
+-    "LARP_UPLOAD_ARENA_SHARED",
+-    "LARP_UPLOAD_ARENA_AHEAD",
+-    "LARP_HEAP_GROW_ONE",
+-    "LARP_UPLOAD_HEAP_RETAIN",
+-    "LARP_ASYNC_RESIDENT",
+-    "LARP_MIPS_READ_POOL",
+-    "LARP_TEXTURE_ALLOC_INFO_CACHE",
+-    "LARP_TEXHEAP_FAST_SEARCH",
+-    "LARP_THIN_PRIORITY",
+-    "LARP_THIN_CORES",
+-    "LARP_BG_ECORES",
+-    "LARP_PIPELINE_BANNER",
+-    "LARP_IN_WORLD_PIPELINE_WORKERS",
+-    "LARP_HITCH_MS",
+-    "LARP_RR_PREWARM_SR",
+-
+ const RUNTIME_ONLY: &[&str] = &[
+     // Profile storage is independent of pipeline descriptions. The actual
+     // post-processing settings are hashed separately in identity_now.
+diff --git a/crates/larp-gpu/src/poolheap.rs b/crates/larp-gpu/src/poolheap.rs
+index a403a0a..ba5789d 100644
+--- a/crates/larp-gpu/src/poolheap.rs
++++ b/crates/larp-gpu/src/poolheap.rs
+@@ -708,9 +708,14 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement:
+             if !shares[i][j] {
+                 continue;
+             }
+-            if is_shoreline_float_pair(&ones[i].desc, &ones[j].desc) {
+-                let common = common_bytes(&ones[i], &ones[j]);
+-                if incompatible_float_alias((&ones[i].desc, ones[i].bytes), (&ones[j].desc, ones[j].bytes), common) {
++            let a = &ones[i];
++            let b = &ones[j];
++            let incompatible = if tiled {
++                incompatible_tiled_2d_pair((&a.desc, a.bytes), (&b.desc, b.bytes), || common_bytes(a, b))
++            } else {
++                is_shoreline_float_pair(&a.desc, &b.desc) && incompatible_float_alias((&a.desc, a.bytes), (&b.desc, b.bytes), common_bytes(a, b))
++            };
++            if incompatible {
+                     shares[i][j] = false;
+                     shares[j][i] = false;
+                     if tiled {
+@@ -723,7 +728,6 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement:
+                         }
+                     }
+                 }
+-            }
+         }
+     }
+     for i in isolate_tiled {
+@@ -1190,6 +1194,37 @@ fn incompatible_float_alias(
+     is_shoreline_float_pair(a, b)
+ }
+ 
++fn incompatible_tiled_2d_pair(
++    (a, bytes_a): (&D3D12_RESOURCE_DESC, u64),
++    (b, bytes_b): (&D3D12_RESOURCE_DESC, u64),
++    common: impl FnOnce() -> u64,
++) -> bool {
++    use windows::Win32::Graphics::Direct3D12::{
++        D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
++    };
++    use windows::Win32::Graphics::Dxgi::Common::{
++        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
++    };
++    if a.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || b.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D {
++        return false;
++    }
++    if a.Format == b.Format {
++        return false;
++    }
++    let rw = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++    let is_hdr_float_rw = |d: &D3D12_RESOURCE_DESC| {
++        (d.Flags & rw).0 != 0
++            && matches!(
++                d.Format,
++                DXGI_FORMAT_R11G11B10_FLOAT
++                    | DXGI_FORMAT_R16G16B16A16_FLOAT
++                    | DXGI_FORMAT_R32G32B32A32_FLOAT
++            )
++    };
++    is_hdr_float_rw(a) && is_hdr_float_rw(b) && (bytes_a != bytes_b || common() < bytes_a)
++}
++
+ /// Maximum host byte overlap allowed between two alias-pool members that share `common`
+ /// console bytes, scaled to the smaller of each member's host size fraction.
+ fn allowed_overlap(common: u64, bytes_a: u64, size_a: u64, bytes_b: u64, size_b: u64) -> u64 {
+@@ -1240,50 +1275,8 @@ mod reset_tests {
+ 
+ #[cfg(test)]
+ mod overlap_tests {
+-    use super::{allowed_overlap, incompatible_float_alias, tile_layout, PAGE};
+ 
+-    #[test]
+-    fn shoreline_float_views_cannot_share_a_partial_allocation() {
+-        use windows::Win32::Graphics::Direct3D12::*;
+-        use windows::Win32::Graphics::Dxgi::Common::*;
+-        let storage = D3D12_RESOURCE_DESC {
+-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+-            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+-            ..Default::default()
+-        };
+-        let target = D3D12_RESOURCE_DESC {
+-            Format: DXGI_FORMAT_R11G11B10_FLOAT,
+-            Flags: storage.Flags | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+-            ..storage
+-        };
+-        let full = 4 << 20;
+-        let part = 960 << 10;
+-        assert!(incompatible_float_alias((&storage, full), (&target, part), part));
+-        assert!(incompatible_float_alias((&target, part), (&storage, full), part));
+-        assert!(!incompatible_float_alias((&storage, full), (&target, full), full));
+-        let mask = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT_R8_UNORM, ..target };
+-        assert!(!incompatible_float_alias((&storage, full), (&mask, part), part));
+-        let sampled = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..target };
+-        assert!(!incompatible_float_alias((&storage, full), (&sampled, part), part));
+-    }
+ 
+-    #[test]
+-    fn detached_tiled_partner_gets_disjoint_tiles_when_shares_cleared() {
+-        let p = PAGE as u64;
+-        let sizes = [(4 * p, p), (2 * p, p)];
+-        let whole = [false, false];
+-        // Member 1 detached from shared guest page indices and `shares` cleared.
+-        let pages_of = vec![vec![[0, 0], [0, 1], [0, 2], [0, 3]], Vec::new()];
+-        let shares = vec![vec![false; 2]; 2];
+-        let (_offsets, maps, top) = tile_layout(&sizes, &whole, &pages_of, &shares);
+-        let a = maps[0].as_ref().unwrap();
+-        let b = maps[1].as_ref().unwrap();
+-        assert_eq!(a.len(), 4);
+-        assert_eq!(b.len(), 2);
+-        assert!(b.iter().all(|t| !a.contains(t)), "incompatible pair must not share tiles: {a:?} vs {b:?}");
+-        assert_eq!(top, 6);
+-    }
+ 
+     use super::{allowed_overlap, incompatible_float_alias, incompatible_tiled_2d_pair, tile_layout, PAGE};
+ 
+diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
+index 4349559..6dbfe6a 100644
+--- a/crates/larp-gpu/src/shader_replace.rs
++++ b/crates/larp-gpu/src/shader_replace.rs
+@@ -1186,6 +1186,7 @@ mod tests {
+                 .join(format!("missing-shadow-{}", std::process::id()))
+                 .join("191ecaed66eea3b1.compute.dxil"),
+             bytes: vec![byte],
++            fixed_wave: None, requires_ray: false, wide: None, no_ray: None, no_ray_wide: None,
+             digest_set: false,
+             bindings: vec![],
+             views: vec![],
+diff --git a/crates/larp-gpu/src/shadow.rs b/crates/larp-gpu/src/shadow.rs
+index 3fe2649..e9831b1 100644
+--- a/crates/larp-gpu/src/shadow.rs
++++ b/crates/larp-gpu/src/shadow.rs
+@@ -5652,28 +5652,16 @@ fn mirrored(start: u64, len: u64, card_only: bool) -> Option<Shadow> {
+     let size = len.next_multiple_of(1 << 16);
+     let host = host()?;
+     let mut spilled = false;
+-    let mut on_card = None;
+-    if card_only {
+-        // If placement fails, the caller still has a usable system shadow.
+-        on_card = Some(card_for(size, &mut spilled)?);
+-    }
+     let mut slab = None;
+-    let placed = crate::ownedslab::shadow_buffer(size, true).and_then(|(buffer, place)| {
+-        let mut data = std::ptr::null_mut();
+-        // SAFETY: a fresh resource placed in the CPU-visible WRITE_BACK
+-        // pool. A failed mapping drops the resource and its slab charge.
+-        unsafe { buffer.Map(0, None, Some(&mut data)) }.ok()?;
+-        if data.is_null() {
+-            return None;
+-        }
+-        slab = Some(place);
+-        Some((buffer, data.cast::<u8>()))
+-    });
+-    let Some((buffer, data)) = placed.or_else(|| host.shared_buffer(crate::hostmem::Pool::Copies, size)) else {
+-        if on_card.is_some() {
+-            CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+-        }
+-        return None;
++    let mut make_host = || {
++        let placed = crate::ownedslab::shadow_buffer(size, true).and_then(|(buffer, place)| {
++            let mut data = std::ptr::null_mut();
++            unsafe { buffer.Map(0, None, Some(&mut data)) }.ok()?;
++            if data.is_null() { return None; }
++            slab = Some(place);
++            Some((buffer, data.cast::<u8>()))
++        });
++        placed.or_else(|| host.shared_buffer(crate::hostmem::Pool::Copies, size))
+     };
+     let ((buffer, data), on_card) = mirror_buffers(
+         card_only,
+diff --git a/crates/larp-gpu/src/texheap.rs b/crates/larp-gpu/src/texheap.rs
+index 0bc949e..5b08cc2 100644
+--- a/crates/larp-gpu/src/texheap.rs
++++ b/crates/larp-gpu/src/texheap.rs
+@@ -83,17 +83,6 @@ fn info_cache() -> bool {
+     crate::perf_flags::env_bool(&ON, "LARP_TEXTURE_ALLOC_INFO_CACHE", "placed textures' allocation info asked once")
+ }
+ 
+-/// `larp_d3d12ma_create`'s flags (`d3d12ma/shim.cpp`).
+-const INFO_CACHE: u32 = 1;
+-const NARROW_SEARCH: u32 = 2;
+-
+-/// Whether the device's answers for a description are kept, and a
+-/// texture's bytes taken from its placing.
+-fn info_cache() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    crate::perf_flags::env_bool(&ON, "LARP_TEXTURE_ALLOC_INFO_CACHE", "placed textures' allocation info asked once")
+-}
+-
+ /// Whether the allocator's search of a heap looks only where a texture could fit.
+ fn narrow_search() -> bool {
+     static ON: OnceLock<bool> = OnceLock::new();
+@@ -536,38 +525,7 @@ mod tests {
+         assert!(!compaction_wanted(1408 << 20, 1033 << 20, BLOCK_STREAMING, true));
+     }
+ 
+-    #[test]
+-    fn streaming_blocks_require_budget_and_headroom() {
+-        const GIB: u64 = 1 << 30;
+-        let card = |budget, used| Some(crate::cardmem::Figures { budget, used, system: 16 * GIB });
+-        assert_eq!(select_block_size(None, None), BLOCK);
+-        assert_eq!(select_block_size(None, card(7 * GIB, GIB)), BLOCK_COMPACT);
+-        assert_eq!(select_block_size(None, card(10 * GIB - 1, 0)), BLOCK_COMPACT);
+-        assert_eq!(select_block_size(None, card(10 * GIB, 0)), BLOCK);
+-        assert_eq!(select_block_size(None, card(12 * GIB, 0)), BLOCK);
+-        assert_eq!(select_block_size(None, card(12 * GIB + 1, 0)), BLOCK_STREAMING);
+-        for (budget, expected) in [(11 * GIB, BLOCK), (16 * GIB, BLOCK_STREAMING)] {
+-            let used = card(budget, 0).unwrap().target() - 4 * GIB;
+-            assert_eq!(select_block_size(None, card(budget, used)), expected);
+-            assert_eq!(select_block_size(None, card(budget, used + 1)), BLOCK_COMPACT);
+-            assert_eq!(select_block_size(None, card(budget, budget + 1)), BLOCK_COMPACT);
+-        }
+-    }
+ 
+-    #[test]
+-    fn launch_block_allows_compaction_after_a_budget_drop() {
+-        // #871: the budget fell to 9864 MiB with 10195 MiB in use. The
+-        // original 128 MiB blocks left 375 MiB just below the slack gate.
+-        let launch = crate::cardmem::Figures {
+-            budget: 11175 << 20,
+-            system: 11175 << 20,
+-            used: 1295 << 20,
+-        };
+-        let block = select_block_size(None, Some(launch));
+-        assert_eq!(block, BLOCK);
+-        assert!(compaction_wanted(1408 << 20, 1033 << 20, block, true));
+-        assert!(!compaction_wanted(1408 << 20, 1033 << 20, BLOCK_STREAMING, true));
+-    }
+ 
+     #[test]
+     fn explicit_block_size_takes_precedence_over_budget() {
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+index cb3012f..e1230f9 100644
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -3394,9 +3394,7 @@ pub(super) fn with_lane_pairs<R>(f: impl FnOnce() -> R) -> R {
+     r
+ }
+ 
+-pub(super) fn in_lane_pairs() -> bool {
+-    LANE_PAIRS.get()
+-}
++
+ 
+ /// Whether an instruction of this name samples with implicit derivatives, which the console
+ /// takes from the lanes of a quad (in a compute program: [`Lower::quad_lanes`]).
+diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
+index 453c85f..79d8d37 100644
+--- a/crates/larp-shader/src/emit/mod.rs
++++ b/crates/larp-shader/src/emit/mod.rs
+@@ -1014,6 +1014,7 @@ fn kills_go_on_takes(asked: &KillsGoOn, host: bool, default: bool, hash: u64) ->
+ /// the host device is made), not kept.
+ fn kills_go_on_default() -> bool {
+     kills_go_on_default_for(lower::host_is_amd(), lower::host_is_rdna2())
++        && !AMD_NO_MESH.load(std::sync::atomic::Ordering::Relaxed)
+ }
+ 
+ /// [`kills_go_on_default`] of a host by its vendor and whether it is an RX 6000 card: on for
+@@ -1044,7 +1045,7 @@ pub fn kills_go_on_unread() -> &'static [String] {
+ /// no translation ([`kills_go_on_key_of`]), so the keys of the hosts and runs it changes
+ /// nothing for stay as they were.
+ pub fn kills_go_on_key() -> Option<String> {
+-    kills_go_on_key_of(no_live_quads() != &NoLiveQuads::Off, kills_go_on(), lower::host_is_amd(), kills_go_on_default())
++    kills_go_on_key_of(no_live_quads() != &NoLiveQuads::None, kills_go_on(), lower::host_is_amd(), kills_go_on_default())
+ }
+ 
+ /// [`kills_go_on_key`] of the switches as read (`no_live`: [`no_live_quads`], `asked`:
+diff --git a/crates/larp-shader/src/emit/rayquery.rs b/crates/larp-shader/src/emit/rayquery.rs
+index ca57a8a..639500e 100644
+--- a/crates/larp-shader/src/emit/rayquery.rs
++++ b/crates/larp-shader/src/emit/rayquery.rs
+@@ -240,11 +240,10 @@ impl<'a> Lower<'a> {
+             bits.push(self.i32_of(v)?);
+         }
+         let tmin_bits = match site.tmin {
+-            Tmin::Const(f) => self.s.m.i32(if f <= 0.0 { 0 } else { f.to_bits() }),
++            Tmin::Const(f) => self.s.m.i32(f.to_bits()),
+             Tmin::Reg { reg, .. } => {
+                 let v = inst.read(Reg::V(reg)).ok_or("an unread t min register")?;
+-                let bits = self.i32_of(v)?;
+-                clamp_tmin(&mut self.s, self.cur, bits)
++                self.i32_of(v)?
+             }
+         };
+         let clamp_tmin = !matches!(site.tmin, Tmin::Const(f) if !f.is_nan() && f >= 0.0 && !f.is_sign_negative());
+@@ -646,6 +645,19 @@ fn emit_trace_ray_inline(
+ /// Emits DXIL ray-validity checks (`origin`, `direction` ordered, and when `clamp_tmin`
+ /// is set `tmin` ordered and `select(tmin > 0.0, tmin, 0.0) <= tmax`; otherwise
+ /// `tmin <= tmax` directly) in block `c`, returning `(valid, non_negative_tmin)`.
++fn ordered_ray_key(s: &mut crate::emit::shader::Shader, c: usize, v: V) -> V {
++    let bits = s.m.cast(c, Cast::Bitcast, v, s.t.i32);
++    let neg_zero = s.m.i32(0x80000000);
++    let zero = s.m.i32(0);
++    let is_neg_zero = s.m.cmp(c, pred::EQ, bits, neg_zero);
++    let bits = s.m.select(c, is_neg_zero, zero, bits);
++    let k31 = s.m.i32(31);
++    let sign = s.m.bin(c, Bin::AShr, bits, k31);
++    let low = s.m.i32(0x7fffffff);
++    let flip = s.m.bin(c, Bin::And, sign, low);
++    s.m.bin(c, Bin::Xor, bits, flip)
++}
++
+ fn emit_ray_valid(
+     s: &mut crate::emit::shader::Shader,
+     c: usize,
+@@ -663,10 +675,14 @@ fn emit_ray_valid(
+         // drivers implement DXIL `FMax(0.0, -0.0)` using `maxss` and return `-0.0`).
+         let tmin_pos = s.m.cmp(c, pred::OGT, tmin, zero_f);
+         let clamped_tmin = s.m.select(c, tmin_pos, tmin, zero_f);
+-        let in_order = s.m.cmp(c, pred::OLE, clamped_tmin, tmax);
++        let lo = ordered_ray_key(s, c, clamped_tmin);
++        let hi = ordered_ray_key(s, c, tmax);
++        let in_order = s.m.cmp(c, pred::SLE, lo, hi);
++        let ord = s.m.cmp(c, pred::ORD, clamped_tmin, tmax);
++        let in_order = s.m.bin(c, Bin::And, in_order, ord);
+         (s.m.bin(c, Bin::And, tmin_ord, in_order), clamped_tmin)
+     } else {
+-        (s.m.cmp(c, pred::OLE, tmin, tmax), tmin)
++        { let lo = ordered_ray_key(s, c, tmin); let hi = ordered_ray_key(s, c, tmax); let order = s.m.cmp(c, pred::SLE, lo, hi); let ord = s.m.cmp(c, pred::ORD, tmin, tmax); (s.m.bin(c, Bin::And, order, ord), tmin) }
+     };
+     for &v in origin.iter().chain(&direction) {
+         let ordered = s.m.cmp(c, pred::ORD, v, v);
+diff --git a/crates/larp-shader/src/lib.rs b/crates/larp-shader/src/lib.rs
+index 77f9fde..ca6357a 100644
+--- a/crates/larp-shader/src/lib.rs
++++ b/crates/larp-shader/src/lib.rs
+@@ -116,9 +116,7 @@ pub const SWITCHES: &[&str] = &[
+ 
+     "LARP_BVH_FENCES",
+     "LARP_CLASSIFIER_UINT",
+-    "LARP_COHERENT_VIEWS",
+     "LARP_F16_NATIVE",
+-    "LARP_HEAP_FIRST_LANE",
+     "LARP_INTERP_HIGH_HALF",
+     "LARP_LOOP_REPORT",
+     "LARP_LOOP_SHAPE",
+diff --git a/launcher/src-tauri/src/config.rs b/launcher/src-tauri/src/config.rs
+index 983a1ef..4e7cdcd 100644
+--- a/launcher/src-tauri/src/config.rs
++++ b/launcher/src-tauri/src/config.rs
+@@ -132,7 +132,7 @@ impl Default for LaunchOptions {
+             mip_bias: None,
+             subrender_workers: 8,
+             lazy_pipelines: false,
+-            prepare_mode: "full".into(),
++            prepare_mode: "fast".into(),
+             perf_overlay: false,
+             hide_pipeline_banner: false,
+             auto_minimize: true,
+@@ -592,7 +592,7 @@ mod tests {
+     #[test]
+     fn old_configs_keep_full_preparation_and_modes_round_trip() {
+         let mut config: Config = serde_json::from_str(r#"{"launch": {"lazyPipelines": true}}"#).unwrap();
+-        assert_eq!(config.launch.prepare_mode, "full");
++        assert_eq!(config.launch.prepare_mode, "fast");
+         for mode in ["fast", "balanced", "full"] {
+             config.launch.prepare_mode = mode.into();
+             config.validate().unwrap();
+diff --git a/launcher/src-tauri/src/process.rs b/launcher/src-tauri/src/process.rs
+index cf7a61a..f311a2a 100644
+--- a/launcher/src-tauri/src/process.rs
++++ b/launcher/src-tauri/src/process.rs
+@@ -636,6 +636,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command>
+ // Older runtimes accept these Full and Fast spellings too. Balanced needs
+ // a newer runtime and must never silently run a different preparation mode.
+ fn prepare_args(mode: &str) -> &'static [&'static str] {
++    if mode == "fast" && std::env::var_os("LARP_PREPARE_NATIVE").is_some_and(|v| v == "1") { return &["--pipelines"]; }
+     match mode {
+         "fast" => &[],
+         "balanced" => &["--prepare-mode", "balanced"],
+diff --git a/launcher/src/locales/ar.ts b/launcher/src/locales/ar.ts
+index bdb3af9..5d96e03 100644
+--- a/launcher/src/locales/ar.ts
++++ b/launcher/src/locales/ar.ts
+@@ -1,4 +1,12 @@
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "إخراج HDR10",
++  "HDR paper white (nits)": "أبيض الورق HDR (نت)",
++  "HDR peak brightness (nits)": "ذروة سطوع HDR (نت)",
+   "Aircraft Pitch Forward": "خفض مقدمة الطائرة",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "اخفض مقدمة الطائرة. عيّن مفتاحين للتحكم في الميل لاستخدام مفتاحي التقدم والتراجع للتحكم في الدفع.",
+   "Aircraft Pitch Back": "رفع مقدمة الطائرة",
+diff --git a/launcher/src/locales/de.ts b/launcher/src/locales/de.ts
+index 8637dcd..d76e19c 100644
+--- a/launcher/src/locales/de.ts
++++ b/launcher/src/locales/de.ts
+@@ -1,4 +1,12 @@
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "HDR10-Ausgabe",
++  "HDR paper white (nits)": "HDR-Papierweiß (Nits)",
++  "HDR peak brightness (nits)": "HDR-Spitzenhelligkeit (Nits)",
+   "Aircraft Pitch Forward": "Flugzeugnase senken",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Senkt die Nase. Belege beide Nickrichtungen, um den Schub mit Vorwärts/Rückwärts zu steuern.",
+   "Aircraft Pitch Back": "Flugzeugnase heben",
+diff --git a/launcher/src/locales/es.ts b/launcher/src/locales/es.ts
+index 7268e03..9d020a6 100644
+--- a/launcher/src/locales/es.ts
++++ b/launcher/src/locales/es.ts
+@@ -1,4 +1,12 @@
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "Salida HDR10",
++  "HDR paper white (nits)": "Blanco de referencia HDR (nits)",
++  "HDR peak brightness (nits)": "Brillo máximo HDR (nits)",
+   "Aircraft Pitch Forward": "Bajar el morro",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Baja el morro. Asigna ambas direcciones de cabeceo para controlar el empuje con las teclas de avance y retroceso.",
+   "Aircraft Pitch Back": "Subir el morro",
+diff --git a/launcher/src/locales/fr.ts b/launcher/src/locales/fr.ts
+index b2427c5..0f41281 100644
+--- a/launcher/src/locales/fr.ts
++++ b/launcher/src/locales/fr.ts
+@@ -1,6 +1,14 @@
+ // Traduction française du lanceur VODKA.
+ // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "Sortie HDR10",
++  "HDR paper white (nits)": "Blanc de référence HDR (nits)",
++  "HDR peak brightness (nits)": "Luminosité maximale HDR (nits)",
+   "Aircraft Pitch Forward": "Piquer",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Baisse le nez de l’appareil. Assignez les deux sens du tangage pour régler la poussée avec les touches avancer et reculer.",
+   "Aircraft Pitch Back": "Cabrer",
+diff --git a/launcher/src/locales/it.ts b/launcher/src/locales/it.ts
+index 5a957db..00b9ace 100644
+--- a/launcher/src/locales/it.ts
++++ b/launcher/src/locales/it.ts
+@@ -1,4 +1,12 @@
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "Uscita HDR10",
++  "HDR paper white (nits)": "Bianco di riferimento HDR (nit)",
++  "HDR peak brightness (nits)": "Luminosità di picco HDR (nit)",
+   "Aircraft Pitch Forward": "Picchiata",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Abbassa il muso. Assegna entrambi i comandi di beccheggio per regolare la spinta con i tasti avanti e indietro.",
+   "Aircraft Pitch Back": "Cabrata",
+diff --git a/launcher/src/locales/ko.ts b/launcher/src/locales/ko.ts
+index 5d0ec1a..8632bf1 100644
+--- a/launcher/src/locales/ko.ts
++++ b/launcher/src/locales/ko.ts
+@@ -1,6 +1,14 @@
+ // Full Korean (ko) launcher translations for VODKA.
+ // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "HDR10 출력",
++  "HDR paper white (nits)": "HDR 기준 백색 밝기 (니트)",
++  "HDR peak brightness (nits)": "HDR 최대 밝기 (니트)",
+   "Aircraft Pitch Forward": "기수 내리기",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "기수를 내립니다. 두 피치 방향에 모두 키를 지정하면 전진과 후진 키로 추력을 조절합니다.",
+   "Aircraft Pitch Back": "기수 올리기",
+diff --git a/launcher/src/locales/pl.ts b/launcher/src/locales/pl.ts
+index b9b37ed..1560b30 100644
+--- a/launcher/src/locales/pl.ts
++++ b/launcher/src/locales/pl.ts
+@@ -1,4 +1,12 @@
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "Wyjście HDR10",
++  "HDR paper white (nits)": "Biel odniesienia HDR (nity)",
++  "HDR peak brightness (nits)": "Szczytowa jasność HDR (nity)",
+   "Aircraft Pitch Forward": "Opuść dziób",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Opuszcza dziób. Przypisz oba kierunki pochylenia, aby sterować ciągiem za pomocą klawiszy ruchu do przodu i do tyłu.",
+   "Aircraft Pitch Back": "Unieś dziób",
+diff --git a/launcher/src/locales/pt-BR.ts b/launcher/src/locales/pt-BR.ts
+index 23b8818..d91f202 100644
+--- a/launcher/src/locales/pt-BR.ts
++++ b/launcher/src/locales/pt-BR.ts
+@@ -1,4 +1,12 @@
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "Saída HDR10",
++  "HDR paper white (nits)": "Branco de referência HDR (nits)",
++  "HDR peak brightness (nits)": "Brilho máximo HDR (nits)",
+   "Aircraft Pitch Forward": "Baixar o nariz",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Baixa o nariz da aeronave. Atribua os dois sentidos de arfagem para controlar a potência com as teclas de avançar e recuar.",
+   "Aircraft Pitch Back": "Levantar o nariz",
+diff --git a/launcher/src/locales/ru.ts b/launcher/src/locales/ru.ts
+index 37f9643..20c6b81 100644
+--- a/launcher/src/locales/ru.ts
++++ b/launcher/src/locales/ru.ts
+@@ -1,5 +1,13 @@
+ // English keys are also the fallback strings used by the launcher.
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "Вывод HDR10",
++  "HDR paper white (nits)": "Опорный белый HDR (нит)",
++  "HDR peak brightness (nits)": "Пиковая яркость HDR (нит)",
+   "Aircraft Pitch Forward": "Опустить нос",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Опускает нос. Назначьте обе клавиши тангажа, чтобы управлять тягой клавишами движения вперёд и назад.",
+   "Aircraft Pitch Back": "Поднять нос",
+diff --git a/launcher/src/locales/tr.ts b/launcher/src/locales/tr.ts
+index 2358a9d..374f8cf 100644
+--- a/launcher/src/locales/tr.ts
++++ b/launcher/src/locales/tr.ts
+@@ -1,4 +1,12 @@
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "HDR10 çıkışı",
++  "HDR paper white (nits)": "HDR referans beyazı (nit)",
++  "HDR peak brightness (nits)": "HDR tepe parlaklığı (nit)",
+   "Aircraft Pitch Forward": "Burnu aşağı indir",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Burnu aşağı indirir. İleri ve geri tuşlarıyla gazı ayarlamak için her iki yunuslama yönüne de tuş atayın.",
+   "Aircraft Pitch Back": "Burnu yukarı kaldır",
+diff --git a/launcher/src/locales/zh-CN.ts b/launcher/src/locales/zh-CN.ts
+index faffa6e..32b7b3c 100644
+--- a/launcher/src/locales/zh-CN.ts
++++ b/launcher/src/locales/zh-CN.ts
+@@ -1,5 +1,13 @@
+ // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "HDR10 输出",
++  "HDR paper white (nits)": "HDR 参考白亮度（尼特）",
++  "HDR peak brightness (nits)": "HDR 峰值亮度（尼特）",
+   "Aircraft Pitch Forward": "机头下俯",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "压低机头。为两个俯仰方向都绑定按键后，即可用前进和后退键控制油门。",
+   "Aircraft Pitch Back": "机头上仰",
+diff --git a/launcher/src/locales/zh-TW.ts b/launcher/src/locales/zh-TW.ts
+index 1672555..211e08e 100644
+--- a/launcher/src/locales/zh-TW.ts
++++ b/launcher/src/locales/zh-TW.ts
+@@ -1,6 +1,14 @@
+ // Traditional Chinese launcher translations.
+ // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
+ export default {
++  "Dittosr": "DittoSR",
++  "Mvfg": "MVFG",
++  "Ditto": "Ditto",
++  "DittoSR": "DittoSR",
++  "MVFG": "MVFG",
++  "HDR10 output": "HDR10 輸出",
++  "HDR paper white (nits)": "HDR 參考白亮度（尼特）",
++  "HDR peak brightness (nits)": "HDR 峰值亮度（尼特）",
+   "Aircraft Pitch Forward": "機頭下俯",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "壓低機頭。為兩個俯仰方向都綁定按鍵後，即可用前進和後退鍵控制油門。",
+   "Aircraft Pitch Back": "機頭上仰",

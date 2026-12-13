@@ -1,0 +1,45 @@
+import sys
+from resolve070 import *
+def ch(f,choices):resolve(f,choices)
+def allc(f,choice):
+ s=(Path('merge070')/f).read_text(encoding="utf-8");ch(f,[choice]*len(list(pat.finditer(s))))
+# metadata and package: take upstream version, preserve fork's ID and disabled updater/publishing
+allc('CHANGELOG.md','t');allc('README.md','t')
+for f in ['launcher/package.json','launcher/src-tauri/Cargo.lock','launcher/src-tauri/Cargo.toml']:allc(f,'t')
+ch('launcher/src-tauri/tauri.conf.json',['    "version": "0.7.0",\n    "identifier": "app.cgz12345.vodka-nomesh",\n'])
+ch('launcher/src-tauri/src/config.rs',['o'])
+ch('launcher/src-tauri/src/main.rs',['o','o'])
+ch('launcher/src-tauri/src/process.rs',['t','t','t'])
+ch('launcher/src-tauri/src/settings.rs',['+'])
+ch('launcher/src/controls.ts',['t','t'])
+ch('launcher/src/main.ts',['o','o','o'])
+allc('scripts/build-release.ps1','t');allc('scripts/publish-mirror.ps1','o');allc('scripts/vodka-setup.nsi','o')
+# settings: retain separately defined fork settings
+ch('crates/larp-game/src/settings.rs',['            Target::HdrPaperWhite => Some("150 nits"),\n            Target::HdrPeakNits => Some("the display\'s own"),\n            Target::Fov(_) => Some("the title\'s own"),\n            Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),\n','        about: "Game Default (TAAU) uses the game\'s upscaler. Select DLSS, FSR, XeSS or DittoSR to change the render scale.",\n'])
+ch('crates/larp-hle/src/settings.rs',['+'])
+# upstream storage archive recovery, background saves, event input
+for f in ['crates/larp-hle/src/modules/dstorage.rs','crates/larp-hle/src/modules/dstorage/inflate_cache.rs','crates/larp-hle/src/modules/xgamesave.rs','crates/larp-hle/src/modules/gameinput.rs','crates/larp-hle/src/mouselook.rs']:allc(f,'t')
+# common GPU modules
+g='crates/larp-gpu/src/'
+ch(g+'lib.rs',['o','t'])
+ch(g+'barriers.rs',['o','o'])
+ch(g+'sparse.rs',['t'])
+ch(g+'xess.rs',['o'])
+ch(g+'descriptor.rs',['t','t','t'])
+ch(g+'descriptor/stage.rs',['o','t'])
+ch(g+'descriptor/host.rs',['o','t','+'])
+ch(g+'cardmem.rs',['o','t','t'])
+ch(g+'list/thin.rs',['t','t','t'])
+ch(g+'list.rs',['t','t'])
+ch(g+'heapfeed.rs',['t'])
+ch(g+'overlay/perf.rs',['t'])
+ch(g+'heaps.rs',['t','t','t','t','t','o','t'])
+ch(g+'copyback/readbacks/tests.rs',['t'])
+ch(g+'queue.rs',['t'])
+ch(g+'residency.rs',['o'])
+ch(g+'resource.rs',['o','o'])
+ch(g+'rt.rs',['t'])
+# preserve release 0.8.4 memory default; complete ownedslab from local variant (other changes upstream outside exact overlap)
+ch(g+'ownedslab.rs',['o','o','o'])
+ch(g+'pager.rs',['o','t','t'])
+print('resolved')

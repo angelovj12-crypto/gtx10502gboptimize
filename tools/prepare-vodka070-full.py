@@ -1,0 +1,88 @@
+import argparse
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from prepare_vodka_shaders import prepare
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+TARGET = "ad61e45734ef790fe2de3f16e425eb566e48fc2d"
+SCAFFOLD = "8c65543e1b02bdb7c3c84e28a6f285f5685c7121"
+BASE_TREE = "71c8984e9eb91b4a2623b7efcdac05ad23925c31"
+RULES = HERE / "vodka070_merge"
+
+def git(at, *args, check=True, capture=False):
+    return subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-C", str(at), *map(str,args)], check=check, stdout=subprocess.PIPE if capture else None, text=True, encoding="utf-8")
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--vodka", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--ledger", type=Path, required=True)
+    args = parser.parse_args()
+    vodka, out, ledger = (p.resolve() for p in (args.vodka,args.out,args.ledger))
+    if out.exists():
+        raise SystemExit(f"destination already exists: {out}")
+    if git(vodka, "rev-parse", "HEAD", capture=True).stdout.strip() != SCAFFOLD:
+        raise SystemExit("check out the pinned replay scaffold before running")
+    if git(vodka, "merge-base", SCAFFOLD, TARGET, capture=True).stdout.strip() != SCAFFOLD:
+        raise SystemExit("fetch full 0.7.0 history; shallow or incorrect history")
+    with tempfile.TemporaryDirectory(prefix="vodka070-") as temporary:
+        work = Path(temporary)
+        replay = work / "replay"
+        base_ledger = work / "baseline.json"
+        subprocess.run([sys.executable, str(HERE / "prepare-vodka-port.py"), "--vodka", str(vodka), "--out", str(replay), "--ledger", str(base_ledger)], check=True)
+        git(replay, "init", "-q")
+        for name in ["v083-14-vodka070-shader-policy.patch", "v083-13-vodka070-shader-sync.patch"]:
+            git(replay, "apply", "--reverse", str(REPO / "vodka-port" / name))
+        shutil.rmtree(replay / ".git")
+        merge = work / "merge070"
+        git(work, "clone", "--no-checkout", "--no-hardlinks", "--quiet", str(vodka), str(merge))
+        git(merge, "checkout", "--detach", SCAFFOLD)
+        shutil.copytree(replay, merge, dirs_exist_ok=True)
+        git(merge, "add", "-A")
+        tree = git(merge, "write-tree", capture=True).stdout.strip()
+        if tree != BASE_TREE:
+            raise RuntimeError(f"replay base differs: {tree}, expected {BASE_TREE}")
+        git(merge, "-c", "user.name=NoMesh migration", "-c", "user.email=dev@localhost", "commit", "-qm", "Materialized 0.8.4 with first backports")
+        result = git(merge, "-c", "user.name=NoMesh migration", "-c", "user.email=dev@localhost", "merge", "--no-commit", "--no-ff", TARGET, check=False)
+        if result.returncode != 1:
+            raise RuntimeError(f"unexpected merge result {result.returncode}")
+        conflicts = git(merge, "diff", "--name-only", "--diff-filter=U", capture=True).stdout.splitlines()
+        if len(conflicts) != 71:
+            raise RuntimeError(f"expected 71 merge conflicts, got {len(conflicts)}")
+        git(merge, "checkout", "--conflict=diff3", "--", *conflicts)
+        before = Path.cwd()
+        os.environ["VODKA_UPSTREAM"] = str(vodka)
+        sys.path.insert(0, str(RULES))
+        try:
+            os.chdir(work)
+            for name in ["resolve-shader.py", "resolve-easy.py", "resolve-host.py", "resolve-rest.py"]:
+                runpy.run_path(str(RULES / name))
+        finally:
+            os.chdir(before)
+            sys.path.remove(str(RULES))
+        git(merge, "apply", "--check", str(RULES / "integration.patch"))
+        git(merge, "apply", str(RULES / "integration.patch"))
+        for name in conflicts:
+            path = merge / name
+            if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
+                raise RuntimeError(f"unresolved conflict in {name}")
+        shutil.rmtree(merge / "shaders" / "nomesh-variants")
+        prepare(merge, REPO / "larp" / "shaders" / "replace")
+        git(merge, "add", "-A")
+        source_tree = git(merge, "write-tree", capture=True).stdout.strip()
+        shutil.rmtree(merge / ".git")
+        shutil.copytree(merge, out)
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(json.dumps(dict(vodka_commit=TARGET, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), production_ready=False), indent=2)+"\n", encoding="utf-8")
+        print(f"Vodka 0.7.0 development tree: {source_tree}")
+
+if __name__ == "__main__":
+    main()

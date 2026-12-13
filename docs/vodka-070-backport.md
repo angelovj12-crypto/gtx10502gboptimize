@@ -16,3 +16,19 @@ The remaining upstream work includes the 4K lighting indirect dispatch change an
 ## Shader synchronization
 
 The next two patches merge the 0.7.0 shader translator changes against the existing NoMesh translator, including loop shaping, integer instruction semantics, packed operations, AMD quad policies, and host-dependent cache keys. They retain the fork's Mesh emulation, no-ray paths, phone-specific rule, and selective old-AMD quad policy. The new quad transformation remains conservative for adapters without Mesh support. The full local shader library test suite passed (233 passed, 7 ignored). Native Windows GPU and game validation remain required.
+
+## Full 0.7.0 development migration
+
+The development branch now carries a reproducible full-source migration path: `tools/prepare-vodka070-full.py`. It begins from the exact 0.8.4 replay plus the first 0.7.0 correctness backports, merges the pinned 0.7.0 upstream revision, resolves the 71 overlapping files with the compatibility rules under `tools/vodka070_merge/`, applies the reviewed integration corrections, and regenerates the wide-heap and no-ray replacement shader variants. The ordinary partial-backport path is intentionally left available until the full native validation passes.
+
+The full candidate includes upstream queue/list scheduling, PSO prebinding and memory pressure recovery, descriptor-page allocation, HDR tiled-alias isolation, storage retries, asynchronous saves, updated input handling, shadow replacement changes, and launcher/localization improvements. The existing mesh compute emulation, legacy barriers, automatic device capability selection, no-ray policy, AMD compiler guard, Ditto/FSR/XeSS integration and low-memory compatibility paths are retained. Native shader preparation uses the emulated compute PSO for legacy mesh programs; the launcher defaults to Fast as before and exposes Balanced/Full preparation explicitly. Upstream automatic updates are disabled for this fork.
+
+Local verification: full source reconstruction with no remaining merge markers; shader library 233 passed, 7 ignored; launcher frontend builds and all 52 Node tests pass. Windows GNU target Rust type-check of the runtime and test code passed with local check-only C/SDK build-script stubs, not a linked executable. Native MSVC/DXC, SDK, C/C++ and launcher Rust verification is delegated to the new development-only workflow. No release, GPU gameplay tests, or measured performance gain is claimed.
+
+To reproduce, fetch the full upstream history including both the replay scaffold and the 0.7.0 target (not two disjoint shallow commits), check out the scaffold, and run:
+
+```sh
+python tools/prepare-vodka070-full.py --vodka /path/to/vodka --out vodka-integration --ledger full070.json
+```
+
+The generated ledger identifies the merged source tree, target commit and number of resolved conflict files.

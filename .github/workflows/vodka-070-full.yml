@@ -1,0 +1,92 @@
+name: Vodka 0.7.0 full migration validation
+on:
+  push:
+    branches: [vodka-performance-dev]
+    paths:
+      - 'tools/prepare-vodka070-full.py'
+      - 'tools/prepare_vodka_shaders.py'
+      - 'tools/vodka070_merge/**'
+      - '.github/workflows/vodka-070-full.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vodka-070-full-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream history
+        shell: pwsh
+        run: |
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base checkout --detach refs/heads/replay-base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Rebuild full development source
+        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full070.json
+      - name: Fetch SDK
+        working-directory: vodka-integration
+        run: ./tools/fetch-ffx.ps1
+      - name: Shader regression tests
+        working-directory: vodka-integration
+        run: cargo test --locked -p larp-shader --lib
+      - name: Native Windows runtime and test code
+        working-directory: vodka-integration
+        run: cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests
+      - name: GPU regression tests
+        working-directory: vodka-integration
+        run: |
+          cargo test --locked -p larp-gpu --lib texheap::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib overlap_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib sync_none_is_kept
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib portable_layout_on_wine_and_radeon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib mip_bias::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shadow_slab_defaults_follow_adapter_capacity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  launcher:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream history
+        shell: pwsh
+        run: |
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base checkout --detach refs/heads/replay-base
+      - name: Rebuild full development source
+        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full070.json
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Launcher frontend
+        working-directory: vodka-integration/launcher
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test
+      - name: Launcher Rust
+        working-directory: vodka-integration/launcher/src-tauri
+        run: cargo check --locked --tests
