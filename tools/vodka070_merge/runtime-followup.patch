@@ -103,12 +103,10 @@ diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.
 diff --git a/crates/larp-gpu/src/ambient.rs b/crates/larp-gpu/src/ambient.rs
 --- a/crates/larp-gpu/src/ambient.rs
 +++ b/crates/larp-gpu/src/ambient.rs
-@@ -92,6 +92,58 @@
-     /// Gives the reflection rays that found nothing the sky's light
-     /// (`CS_RayMiss`, not `CS_RayMiss_Volumetrics` nor the screen probes').
+@@ -94,6 +94,58 @@
      Miss,
-+}
-+
+ }
+ 
 +pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width: u64, height: u32, slices: u16, samples: u32, view: Option<[u32; 10]>) -> bool {
 +    if width == 0 || width > u64::from(u32::MAX) || height == 0 || slices == 0 || samples != 1 {
 +        return false;
@@ -159,13 +157,154 @@ diff --git a/crates/larp-gpu/src/ambient.rs b/crates/larp-gpu/src/ambient.rs
 +    }
 +    assert!(!output_view_valid(Role::Miss, 3, 26, 0, 1080, 1, 1, None));
 +    assert!(!output_view_valid(Role::Miss, 3, 26, 1920, 1080, 1, 4, None));
- }
- 
++}
++
  /// The program's part in this, by its name in the container.
+ pub(crate) fn role(container: &[u8]) -> Option<Role> {
+     let has = |name: &[u8]| container.windows(name.len()).any(|w| w == name);
+@@ -1303,6 +1355,28 @@
+     uint3 m = min(uint3(c * scale + 0.5), 511u);
+     return m.r | (m.g << 9) | (m.b << 18) | (uint(e) << 27);
+ }
++
++[RootSignature(RS)]
++[numthreads(8, 8, 1)]
++void raise_without_depth(uint3 at : SV_DispatchThreadID) {
++    if (at.x >= width || at.y >= height || no_ray == 0) return;
++    float4 room = cells[CELLS], recent = cells[MEAN_META + 2];
++    float4 meta = cells[MEAN_META];
++    uint lo = asuint(meta.x), hi = asuint(meta.y);
++    bool same = frame_lo == lo && frame_hi == hi;
++    bool adjacent = lo == 0xffffffffu ? frame_lo == 0 && frame_hi == hi + 1
++                                        : frame_lo == lo + 1 && frame_hi == hi;
++    if (!(room.a > 0.0 && recent.a > 0.0) || !finite3(room.rgb) || !finite3(recent.rgb)
++        || !(same || adjacent) || time_ms - asuint(meta.w) > 1000u) return;
++    float3 observed = min(max(room.rgb, 0.0), max(recent.rgb, 0.0));
++    float luminance = dot(observed, LUMA);
++    float adaptive = FLOOR > 0.0 ? min(FLOOR, max(min(FLOOR, 0.01), luminance * 0.25)) : 0.0;
++    float3 estimate = cap_luma(max(observed * (0.35 * level), adaptive * float3(1.0, 0.96, 0.92)), 0.15);
++    int2 p = int2(at.xy);
++    float3 was = unpack(light[p]);
++    light[p] = pack(max(was, estimate));
++}
++
+ [RootSignature(RS)]
+ [numthreads(8, 8, 1)]
+ void raise(uint3 at : SV_DispatchThreadID) {
+@@ -1532,6 +1606,7 @@
+     hybrid: Option<HybridPass>,
+     world: Option<WorldPass>,
+     raise: ID3D12PipelineState,
++    raise_without_depth: Option<ID3D12PipelineState>,
+     air: ID3D12PipelineState,
+     reflect: Option<ID3D12PipelineState>,
+     /// `None`: it did not compile (the others stand all the same).
+@@ -1628,6 +1703,11 @@
+         })
+     })().inspect_err(|e| tracing::warn!(error = %e, "no history-aware diffuse light; keeping the spatial estimate")).ok() } else { None };
+     let raise = pipeline("RAISE", s!("raise"))?;
++    let raise_without_depth = if larp_shader::emit::host_is_amd() && larp_shader::emit::mesh_emulation() && !crate::rt::on() {
++        pipeline("RAISE", s!("raise_without_depth"))
++            .inspect_err(|error| tracing::warn!(%error, "depth-free diffuse recovery unavailable"))
++            .ok()
++    } else { None };
+     let air = pipeline(if air_room_asked() { "AIR\n#define AIR_ROOM" } else { "AIR" }, s!("clear_air"))?;
+     let reflect = if fill_asked() { None } else { pipeline("REFLECT", s!("reflect_light")).ok() };
+     let bound = if specular().is_some_and(|s| s.sky > 0.0) {
+@@ -1649,6 +1729,7 @@
+         hybrid,
+         world,
+         raise,
++        raise_without_depth,
+         air,
+         reflect,
+         bound,
+@@ -2099,6 +2180,62 @@
+ /// After the title's program of that role, in `list` with the program's view
+ /// heap set. Replaces the list's compute root signature and pipeline; false
+ /// if it recorded nothing.
++static DIFFUSE_DEPTH_FREE: AtomicU64 = AtomicU64::new(0);
++
++pub(crate) fn note_diffuse(role: Role, recorded: bool) {
++    use AtomicOrdering::Relaxed;
++    if crate::rt::on() || !larp_shader::emit::host_is_amd() || !larp_shader::emit::mesh_emulation()
++        || !matches!(role, Role::Resolve | Role::Radiance) { return; }
++    static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
++    static LAST: AtomicU64 = AtomicU64::new(0);
++    let i = usize::from(role == Role::Resolve) * 2 + usize::from(!recorded);
++    COUNTS[i].fetch_add(1, Relaxed);
++    let now = crate::host::now_ms();
++    let last = LAST.load(Relaxed);
++    if now.saturating_sub(last) < 10_000 || LAST.compare_exchange(last, now, Relaxed, Relaxed).is_err() { return; }
++    tracing::info!(
++        radiance_recorded = COUNTS[0].swap(0, Relaxed),
++        radiance_skipped = COUNTS[1].swap(0, Relaxed),
++        diffuse_recorded = COUNTS[2].swap(0, Relaxed),
++        diffuse_skipped = COUNTS[3].swap(0, Relaxed),
++        depth_free_recorded = DIFFUSE_DEPTH_FREE.swap(0, Relaxed),
++        "AMD NoMesh ambient dispatch coverage"
++    );
++}
++
++pub(crate) fn resolve_without_depth(list: &HostList, image: D3D12_GPU_DESCRIPTOR_HANDLE, size: [u32; 2]) -> bool {
++    if crate::rt::on() || !larp_shader::emit::host_is_amd() || !larp_shader::emit::mesh_emulation() {
++        return false;
++    }
++    let Set::Estimate(level) = set() else { return false };
++    let Some(pass) = pass() else { return false };
++    let Some(pipeline) = &pass.raise_without_depth else { return false };
++    let mut words = [0u32; WORDS];
++    words[0] = level.to_bits();
++    words[6] = size[0];
++    words[7] = size[1];
++    words[38] = 1;
++    camera_words(&mut words, size, crate::frame::current(), None);
++    list.ambient_used();
++    list.keep(&pass.cells);
++    crate::cardzones::own(list, "layer: ambient depth-free diffuse");
++    let l = &list.list;
++    unsafe {
++        uav_barrier(l);
++        l.SetComputeRootSignature(&pass.root);
++        l.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
++        l.SetComputeRootDescriptorTable(2, image);
++        l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
++        l.SetPipelineState(pipeline);
++        l.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
++        uav_barrier(l);
++    }
++    static SAID: std::sync::Once = std::sync::Once::new();
++    SAID.call_once(|| tracing::info!(?size, "ambient: depth-free diffuse recovery recorded (fresh radiance only)"));
++    DIFFUSE_DEPTH_FREE.fetch_add(1, AtomicOrdering::Relaxed);
++    true
++}
++
+ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
+     let Some(pass) = pass() else {
+         return false;
+@@ -2270,6 +2407,7 @@
+             ("LINK_HISTORY", s!("link_history")),
+             ("TRACE_DIFFUSE", s!("trace_diffuse")),
+             ("RAISE", s!("raise")),
++            ("RAISE", s!("raise_without_depth")),
+             ("AIR", s!("clear_air")),
+             ("AIR\n#define AIR_ROOM", s!("clear_air")),
+             ("REFLECT", s!("reflect_light")),
 diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
 --- a/crates/larp-gpu/src/draw.rs
 +++ b/crates/larp-gpu/src/draw.rs
-@@ -5475,24 +5475,18 @@
+@@ -5430,7 +5430,9 @@
+         if !crate::ambient::on(role) {
+             return;
+         }
+-        if self.ambient(list, p, role) {
++        let recorded = self.ambient(list, p, role);
++        crate::ambient::note_diffuse(role, recorded);
++        if recorded {
+             list.note_gpu_work();
+             list.bump_indirect_epoch();
+             self.host_roots[1] = 0;
+@@ -5475,24 +5477,18 @@
              let view = crate::descriptor::host::placed_texture(&view).unwrap_or(view);
              let resource = match (&view, kind) {
                  (View::Shader(r, _), ResourceType::Srv) => *r,
@@ -197,7 +336,7 @@ diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
              let slot_idx = (offset / 8) as usize;
              let described = self.table_slots[1]
                  .get(usize::from(slot))
-@@ -5515,7 +5509,7 @@
+@@ -5515,7 +5511,7 @@
                      }
                      host_heap.gpu_handle(index)
                  }
@@ -206,6 +345,16 @@ diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
              };
              Some((desc, handle))
          };
+@@ -5646,7 +5642,8 @@
+             Role::Radiance | Role::Air | Role::Alpha => Some((of, image)),
+         };
+         let Some((seen, depth)) = depth else {
+-            return false;
++            return role == Role::Resolve
++                && crate::ambient::resolve_without_depth(list, image, [of.Width as u32, of.Height]);
+         };
+         crate::ambient::after(list, role, &Views {
+             image,
 diff --git a/crates/larp-hle/src/modules/xgamesave.rs b/crates/larp-hle/src/modules/xgamesave.rs
 --- a/crates/larp-hle/src/modules/xgamesave.rs
 +++ b/crates/larp-hle/src/modules/xgamesave.rs
@@ -892,3 +1041,62 @@ diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline
      fn amd_pipeline_exceptions_are_narrow_and_overridable() {
          assert_eq!(worker_limits(32, Some(128), None, true), (8, 8));
          assert_eq!(worker_limits(32, Some(128), None, false), (24, 24));
+diff --git a/apps/larp/src/subrender.rs b/apps/larp/src/subrender.rs
+--- a/apps/larp/src/subrender.rs
++++ b/apps/larp/src/subrender.rs
+@@ -241,6 +241,19 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn explicit_async_keeps_title_context_count_with_no_worker_override() {
++        for raw in [Some("1"), Some("on"), Some(" TRUE "), Some("yes")] {
++            assert!(explicit_async(raw));
++            assert_eq!(default_workers(8, explicit_async(raw)), None);
++        }
++        for raw in [None, Some("0"), Some("off"), Some("junk")] {
++            assert!(!explicit_async(raw));
++            assert_eq!(default_workers(8, explicit_async(raw)), Some(8));
++        }
++        assert_eq!(default_workers(5, false), None);
++    }
+ 
+     #[test]
+     fn clearing_reused_record_preserves_cached_cells() {
+@@ -742,10 +755,25 @@
+ 
+ /// The recording threads to run, if more than the build's: what
+ /// `LARP_SUBRENDER_WORKERS` asks for, else `most`.
++fn explicit_async(value: Option<&str>) -> bool {
++    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
++}
++
++fn default_workers(most: usize, async_requested: bool) -> Option<usize> {
++    (!async_requested && most > BUILT).then_some(most)
++}
++
+ fn asked(most: usize) -> Option<usize> {
++    let async_requested = explicit_async(std::env::var("LARP_ASYNC_COMPUTE").ok().as_deref());
+     let Ok(text) = std::env::var("LARP_SUBRENDER_WORKERS") else {
+-        return (most > BUILT).then_some(most);
++        if async_requested {
++            tracing::info!("recording threads: keeping title's original five contexts for explicit async compute request");
++        }
++        return default_workers(most, async_requested);
+     };
++    if async_requested && text.trim().parse::<usize>().is_ok_and(|n| n > BUILT) {
++        tracing::warn!("recording threads: explicit worker expansion disables title async compute; host queue request remains separate");
++    }
+     match text.trim().parse::<usize>() {
+         Ok(n) if n <= BUILT => {
+             if n < BUILT {
+@@ -760,7 +788,7 @@
+         Ok(n) => Some(n),
+         Err(_) => {
+             tracing::warn!("recording threads: LARP_SUBRENDER_WORKERS={text} is not a number ({BUILT} to {most}); using {most}");
+-            (most > BUILT).then_some(most)
++            default_workers(most, async_requested)
+         }
+     }
+ }
