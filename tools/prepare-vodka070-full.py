@@ -78,6 +78,7 @@ def main():
         git(merge, "apply", str(RULES / "audit-correctness.patch"))
         git(merge, "apply", "--check", str(RULES / "lighting-mesh.patch"))
         git(merge, "apply", str(RULES / "lighting-mesh.patch"))
+        subprocess.run([sys.executable, str(RULES / "gcn_compat.py"), str(merge)], check=True)
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
