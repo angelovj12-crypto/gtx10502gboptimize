@@ -1,6 +1,6 @@
 # Vodka NoMesh
 
-> **Development branch:** full Vodka 0.7.0 migration, not a released build. Native Windows code validation has passed; gameplay testing is pending. Players should use the public release below.
+> **Development branch:** full Vodka 0.7.0 migration, not a released build. Initial V100 testing hit device removal during the intro; a follow-up candidate is under validation. Players should use the public release below.
 
 [**Download v0.8.4 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.4) · [Release notes](docs/releases/v0.8.4.md)
 
@@ -47,7 +47,7 @@ This is a temporary, session-only workaround, not a new release. To undo it, clo
 
 ## Development update — December 13
 
-The next version is moving to the full upstream **Vodka 0.7.0** on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). We have completed the source integration and the [native Windows validation workflow](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49068348813) passed. Actual in-game testing of the new integration is still pending; no new package has been released.
+The next version is moving to the full upstream **Vodka 0.7.0** on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). The initial [native Windows validation](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49068348813) passed, but the [V100 test report](tests/reports/vodka-070-v100/REPORT.md) found device removal before reaching gameplay. A follow-up candidate hardens tile/copy queue ordering and the ambient pass bindings without disabling asynchronous compute. See the [retest notes](docs/vodka-070-v100-retest.md) and [new Windows validation](https://github.com/cgz12345/larp-nomesh-patch/actions/runs/49076451984). Actual gameplay, including phone/map rendering and AMD stability, still needs validation; no new package has been released.
 
 Our current priorities:
 
