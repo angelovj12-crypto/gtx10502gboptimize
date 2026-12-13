@@ -2,12 +2,13 @@
 
 This development-only test is intended for the lighting and phone reports in #71, #73, #78, #79 and #91. It does not modify the shipping runtime, change GPU defaults, require game assets, or request additional testing from players.
 
-## Three distinct levels of evidence
+## Distinct levels of evidence
 
 | Level | What actually runs | What it can establish |
 | --- | --- | --- |
 | Detector self-test | Original CPU ray-traced box scenes and procedural phone screen | The image comparator rejects black regions, clipping, mosaics, washed colors and darkened screens; not a game or driver result |
 | GPU fixture | Exact ambient HLSL extracted from the two materialized source revisions, on D3D12 with the debug layer | Regressions in the offline ambient/reflection path as the camera moves through interior, outdoor day and outdoor night scenes; not the complete runtime or game pixel-shader translator |
+| Native final postprocess | Actual `7c649c422f6208e4.pixel.hlsl` from both materialized versions with D3D12 descriptor heap bindings, HDR inputs and CPU reference | Final color output, LUT, local exposure and deliberately nonfinite input handling; not the game's phone/map shader or complete exposure history |
 | Matched capture replay analysis | Reference and candidate screenshots/readbacks of real scenes, produced locally by a developer | Whether real indoor, outdoor and phone output matches a known-good reference on the tested hardware |
 
 WARP proves software execution and D3D12 API validation only. V100, Pascal and RDNA1 require native adapters to establish driver correctness. A result from one card does not imply correctness on another. A PASS comparing two builds does not prove either is correct; the GPU fixture also measures reflection against its synthetic analytic target, but that target shares the same diffuse ambient result. An intended visual improvement can be flagged REVIEW and needs inspection.
@@ -84,3 +85,11 @@ The test `python tools/test-replay-visual-shader.py` runs four mocked control-fl
 | Outdoor night | 32 | 0 | 0.70785 | 0.22024 |
 
 The measured red-contrast ratio is relative to the synthetic analytic reflection target and shares the same light geometry, so it is not a measurement of all game reflections. The fixture still loses about 29% of target contrast in aggregate in both versions; the identical ambient source explains why a migration alone does not change this result. No new regression was observed in this isolated pass, but neither the no-Mesh render pipeline nor the five pixel shaders or phone was exercised by this GPU fixture. Game-level conclusions remain open.
+
+## Native postprocess and exposure regression
+
+The D3D12 postprocess fixture from `scene-render-lab` is included in the main development laboratory. The workflow compiles the unmodified released and development versions of `7c649c422f6208e4.pixel.hlsl` as ps_6_6 with DXC. Both receive identical input: three actual ambient fixture outputs (indoor, day, night) and three original HDR patterns (phone indoors, phone outdoors, map). Each exercises fourteen cases: normal, dim, black, legacy tone mapping, 3D LUT, local exposure, and nonfinite red-channel fault injection. Finite inputs are compared against an independent CPU numeric reference. Nonfinite fault cases are reported as REVIEW if handling is incorrect; their presence must not be silently counted as a successful repair. The test uploads six contact sheets with numerical results, and logs. No game files or player captures are required.
+
+The UI-shaped inputs exercise only the real final postprocess shader. They are **not** a replacement for the original game UI shaders. A failure with these inputs helps isolate the final pass; a PASS does not establish that phone or map rendering is fixed. WARP cannot expose native RDNA or Pascal driver bugs.
+
+Local reporter validation: `python tools/native-postprocess-regression.py --selftest`.
