@@ -22,6 +22,11 @@
 `host GPU device removed (0x887A0005)`，进程退出码 `-2005270523`，从未进入可操控角色场景。
 这是阻断性缺陷，需要在移植侧定位（本报告只取证、不修改渲染算法）。
 
+> **更新（2026-12-13 14:55 起，新代码 7d33c52 重测）**：Load Game 已修复，可读取用户提供的存档并进入
+> 可操控场景（稳定 ≥8 分钟，30 fps / 4100–4700 draws/frame，未崩溃）；但 **New Game 路径仍 100% 闪退**
+> （2/2 次在确认新游戏后 33 s / 35 s 触发 `0x887A0005`）。手机测试因 New Game 崩溃 + 读档场景无手机入口
+> **未完成**。详见 §9。
+
 ## 1. 环境
 
 - GPU：Tesla V100-SXM2-16GB，驱动 582.78，VBIOS 88.00.4f.00.09
@@ -150,3 +155,68 @@ vodka.exe exited with code -2005270523
 - `telemetry-1280x720.csv`、`telemetry-1664x936-xess.csv`（窗口标题 FPS/帧时间 + nvidia-smi 采样）
 
 未包含游戏本体、存档、exe/DLL、着色器缓存。
+
+## 9. 新代码重测（2026-12-13 14:55–15:40，HEAD 7d33c52）
+
+### 9.1 被测版本
+
+- 分支 `vodka-performance-dev`，HEAD `7d33c5278c52ac6658d988f4b26211988c115fc2`（含
+  “Harden GPU tile ordering and ambient descriptor validation; log save inventory”、
+  “Apply runtime fixes to full Vodka 0.7.0 and exclude retired shaders”）
+- 新树 `vodka-integration-r2/`（ledger `full070-r2.json`），`vodka.exe` 29,089,280 字节，构建 14:54:11；
+  `shader-replace` 94 wide + 8 no-ray
+- 独立部署 `deploy2/`（新 exe + shader-replace；`cache` 为空冷启动，首启重建 3765→3845 entries、
+  首批 2653 pipelines，之后热缓存）；设置 `1280x720 / windowed / upscaler=taau / FG=off`
+- 启动：`-Adapter V100 -CardBudget 14848`，`LARP_LAZY_PIPELINES=1`、`LARP_NO_HOLD=1`、`LARP_LANGUAGE=zh-CN`
+
+### 9.2 测试 B：读取用户存档（通过）
+
+- 修复前（旧树）Load Game 显示 `NO SAVED GAMES`；**新代码已可枚举并读取**用户提供的存档
+- 读档后直接进入游戏内场景，出现 “Move around / Move the camera” 操控提示，可实际操作角色
+- 该会话（`runC`，15:14:58–15:23:30）连续运行 ≈8.5 分钟 **未崩溃**，30 fps / 4100–4700 draws/frame；
+  结束原因为测试流程误发 `WM_CLOSE` 正常关闭（`title: ending`），**不是崩溃**
+- 证据：`screenshots-retest/01..06`、`shot-G9.png`、`logs-retest/runC-loadsave-stable.log`
+
+### 9.3 测试 A：New Game → 闪退（未修复，2/2 复现）
+
+| 次数 | 确认 START NEW GAME | 崩溃（GPU 设备移除） | 存活 |
+| --- | --- | --- | --- |
+| 1 | 15:03:40 | 15:04:13 | 33 s |
+| 2 | 15:30:43 | 15:31:18 | 35 s |
+
+命中路径：暂停菜单 → GAME → New Game → 确认 “START NEW GAME?” → Enter。
+两次均先黑屏加载（`draws/frame` 骤降至 9），随后设备移除，未到达任何可操控场景。
+
+崩溃签名（`logs-retest/runD-newgame-crash.log`）：
+
+```
+host GPU failure: host GPU device removed after 1 submissions sent ahead of 33 lists
+  submission 87538 (graphics queue, fence 93748), lists 0..32
+device removed: GPU 设备实例已经暂停 (0x887A0005)
+exit code -2005270523
+```
+
+- DRED breadcrumbs 为空（未开启 GPU crash details 时无详情数据）；系统事件日志无 TDR 4101/4102
+- 同一会话中的上一帧列表已含 `[mesh …, pixel …]` 捆绑，说明崩在新场景（监狱/新游戏初始化）的
+  第一批 draw 提交上；`writer/title fence` 计数正常，无 order violation
+- 另有 1 次（`runB`，15:14:23）在「读档可玩状态 → 按 Esc 打开暂停 → 尝试手机」期间同样触发
+  `0x887A0005`，说明设备移除并非只发生在 New Game，暂停/UI 切换路径也存在风险
+
+### 9.4 手机测试：未完成（如实标注）
+
+- 本版 New Game 直接闪退，无法到达开放世界；读档进入的剧情/室内场景不开放手机入口，
+  因此**没有有效的手机测试样本**
+- 已从部署目录 `bindings.ini` 提取键位映射，供后续复测直接使用：
+  `Menu=Esc`、`View=V`、`DpadUp=Up`、`DpadDown=Down`、`A=Shift/Enter`、`B=R/Backspace`、
+  `X=Space/X`、`Y=F`、`LB=Tab`、`RB=Q`、`LS=Ctrl`、`RS=C`
+- 结论：手机渲染 **未测试**（原因：新存档路径崩溃 + 读档场景无手机）
+
+### 9.5 本轮结论
+
+1. 存档枚举/读取缺陷已修复 —— 用户存档可加载并进入可操控 gameplay，长时间运行稳定；
+2. **New Game 闪退是当前唯一阻断项**，签名与前轮片头过场崩溃一致（`0x887A0005`，33 lists 在飞）；
+3. 手机、开放世界 P0/P1 项仍无法验证，因为所有进入开放世界的路径（新游戏）在 35 s 内崩溃。
+
+证据文件：`screenshots-retest/`（10 张：读档场景 6 张 + New Game 确认/黑屏/剧情场景 4 张）、
+`logs-retest/`（`runA-crash.log` 15:04:13、`runB-crash.log` 15:14:23、`runD-newgame-crash.log` 15:31:18、
+`runC-loadsave-stable.log` 正常关闭）。
