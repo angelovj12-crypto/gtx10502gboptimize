@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -71,11 +72,22 @@ def main():
         git(merge, "apply", str(RULES / "integration.patch"))
         git(merge, "apply", "--check", str(RULES / "native-ci-fixes.patch"))
         git(merge, "apply", str(RULES / "native-ci-fixes.patch"))
+        git(merge, "apply", "--check", str(RULES / "runtime-followup.patch"))
+        git(merge, "apply", str(RULES / "runtime-followup.patch"))
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
                 raise RuntimeError(f"unresolved conflict in {name}")
         shutil.rmtree(merge / "shaders" / "nomesh-variants")
+        retired = set(re.findall(r'"([0-9a-f]{16}\.(?:mesh|pixel|vertex|compute))"', (merge / "crates/larp-gpu/src/retired_shaders.rs").read_text(encoding="utf-8")))
+        if not retired:
+            raise RuntimeError("missing upstream retired shader list")
+        removed = []
+        for path in (merge / "shaders" / "replace").iterdir():
+            if path.is_file() and path.stem in retired and path.suffix in (".hlsl", ".dxil", ".views", ".interface"):
+                removed.append(path.name)
+                path.unlink()
+        print(f"Removed {len(removed)} retired replacement files; runtime retirement list retained")
         prepare(merge, REPO / "larp" / "shaders" / "replace")
         git(merge, "add", "-A")
         source_tree = git(merge, "write-tree", capture=True).stdout.strip()
