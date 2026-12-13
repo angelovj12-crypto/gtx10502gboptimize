@@ -265,6 +265,12 @@ EDITS = {
       "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).",
       "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified."
     ]
+  ],
+  "crates/larp-gpu/src/ownedslab.rs": [
+    [
+      "/// A fresh range for an owned copy, or None to commit on its own.\npub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {\n    if size == 0 || size > LARGEST || !shadow_slabs_enabled() {",
+      "fn copy_slab_enabled() -> bool {\n    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();\n    crate::perf_flags::env_bool(&ON, \"LARP_COPY_SLAB\", \"owned-copy slab heaps\")\n}\n\n/// A fresh range for an owned copy, or None to commit on its own.\npub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {\n    if size == 0 || size > LARGEST || !shadow_slabs_enabled() || !copy_slab_enabled() {"
+    ]
   ]
 }
 
