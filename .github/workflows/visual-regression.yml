@@ -1,0 +1,83 @@
+name: Offline visual regression laboratory
+on:
+  workflow_dispatch:
+  push:
+    branches: [vodka-performance-dev]
+    paths:
+      - '.github/workflows/visual-regression.yml'
+      - 'tools/visual-regression.py'
+      - 'tests/d3d12-repro/frame_scene.hlsl'
+      - 'tests/d3d12-repro/frame_pipeline.inc'
+      - 'tools/vodka070_merge/**'
+      - 'tools/prepare-vodka070-full.py'
+permissions:
+  contents: read
+jobs:
+  detector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install numpy pillow
+      - run: python tools/visual-regression.py selftest --out visual-selftest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-detector-selftest
+          path: visual-selftest/
+  d3d12:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.8.4
+          path: release084
+      - name: Materialize the two source trees
+        shell: pwsh
+        run: |
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base checkout --detach refs/heads/replay-base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python release084/tools/prepare-vodka-port.py --vodka vodka-base --out baseline084 --ledger baseline084.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full070.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install numpy pillow
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build existing D3D12 fixture
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Direct3D.D3D12 -Version 1.620.2 -OutputDirectory packages -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = Resolve-Path packages/Microsoft.Direct3D.D3D12.1.620.2/build/native
+          New-Item -ItemType Directory -Force D3D12 | Out-Null
+          Copy-Item "$sdk/bin/x64/D3D12Core.dll", "$sdk/bin/x64/d3d12SDKLayers.dll" D3D12/
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC unavailable' }
+          $command = 'call "{0}\Common7\Tools\VsDevCmd.bat" -arch=x64 && cl /nologo /O2 /std:c++17 /EHsc /W4 /I"{1}\include" tests\d3d12-repro\render_compare.cpp /Fe:frame_pipeline.exe /link d3d12.lib dxgi.lib d3dcompiler.lib' -f $vs,$sdk
+          cmd /d /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run indoor and outdoor real ambient shader fixture
+        shell: pwsh
+        run: |
+          python tools/visual-regression.py gpu --exe frame_pipeline.exe --baseline baseline084/crates/larp-gpu/src/ambient.rs --candidate vodka-integration/crates/larp-gpu/src/ambient.rs --out visual-gpu --adapter warp --width 256 --height 144
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-render-scenes
+          path: |
+            visual-gpu/*.png
+            visual-gpu/*.csv
+            visual-gpu/*.log
+            visual-gpu/report.json
+            full070.json
+            baseline084.json
+          if-no-files-found: warn
