@@ -1,0 +1,359 @@
+diff --git a/crates/larp-gpu/src/barriers.rs b/crates/larp-gpu/src/barriers.rs
+index 1dc7637..0ea5996 100644
+--- a/crates/larp-gpu/src/barriers.rs
++++ b/crates/larp-gpu/src/barriers.rs
+@@ -245,7 +245,7 @@ fn written_layout(layout: u32) -> bool {
+ /// asks unordered access for.
+ fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32, u32) {
+     let with_copy = |sync: u32| if sync & SYNC_ALL != 0 || sync == SYNC_NONE { sync } else { sync | SYNC_COPY };
+-    match layout {
++    let (layout, access, sync) = match layout {
+         LAYOUT_DISPLAYED => (LAYOUT_COMMON, ACCESS_COMMON, SYNC_ALL),
+         LAYOUT_UNORDERED_ACCESS if depth_unordered => {
+             if access == ACCESS_NO_ACCESS {
+@@ -263,7 +263,9 @@ fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32
+             }
+         }
+         _ => (layout, access, sync),
+-    }
++    };
++    let sync = if sync & SYNC_ALL != 0 || (sync == SYNC_NONE && access != ACCESS_NO_ACCESS) { SYNC_ALL } else { sync };
++    (layout, access, sync)
+ }
+ 
+ /// The layout a title texture's host texture is made in for the layout the
+@@ -2376,6 +2378,32 @@ mod tests {
+         dedup_globals(&mut single);
+         assert_eq!(single, vec![a]);
+     }
++
++    #[test]
++    fn sync_none_is_kept_only_with_no_access() {
++        let cases = [
++            (LAYOUT_SHADER_RESOURCE, ACCESS_SHADER_RESOURCE, false),
++            (LAYOUT_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS, true),
++            (LAYOUT_COPY_DEST, ACCESS_COPY_DEST, false),
++            (LAYOUT_RENDER_TARGET, ACCESS_COMMON, false),
++        ];
++        for (layout, access, depth_unordered) in cases {
++            let (_, actual_access, sync) = side(layout, access, SYNC_NONE, depth_unordered);
++            assert_ne!(actual_access, ACCESS_NO_ACCESS);
++            assert_eq!(sync, SYNC_ALL);
++        }
++        assert_eq!(
++            side(LAYOUT_SHADER_RESOURCE, ACCESS_NO_ACCESS, SYNC_NONE, false),
++            (LAYOUT_GENERIC_READ, ACCESS_NO_ACCESS, SYNC_NONE)
++        );
++        assert_eq!(side(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE, false), (LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE));
++    }
++
++    #[test]
++    fn sync_all_is_never_combined_with_other_scopes() {
++        let (_, _, sync) = side(LAYOUT_SHADER_RESOURCE, ACCESS_SHADER_RESOURCE, SYNC_ALL | SYNC_COPY, false);
++        assert_eq!(sync, SYNC_ALL);
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/larp-gpu/src/descriptor/host.rs b/crates/larp-gpu/src/descriptor/host.rs
+index 15dae1b..8d6f30c 100644
+--- a/crates/larp-gpu/src/descriptor/host.rs
++++ b/crates/larp-gpu/src/descriptor/host.rs
+@@ -236,6 +236,12 @@ const PORTABLE_VIEWS: u32 = 1_000_000;
+ /// or past it reads.
+ const UNCAPPED_VIEWS: u32 = 1 << 21;
+ 
++// vkd3d can accept a larger heap even though replacement shaders still
++// require the portable layout (PR #204).
++fn probe_large_heap(wine: bool, amd: bool, uncapped: Option<&str>) -> bool {
++    !wine && (!amd || uncapped.is_some_and(|v| v.trim() == "1"))
++}
++
+ /// Picks, once, the null slot at the end of every host view heap and tells
+ /// the translator now (`set_view_heap_limit`) instead of when the title's
+ /// heap is made: a shader keeps the limit it was translated with, and the
+@@ -266,7 +272,15 @@ pub(crate) fn probe_view_limit() {
+             };
+             made.is_ok()
+         };
+-        let views = if fits(UNCAPPED_VIEWS) {
++        // The replacement lighting shaders use the portable heap's fixed slots.
++        // On Radeon, translating for the larger heap also crashes amdxc64
++        // on RT resolves (vodka-rdna 1e96b93). Other drivers keep the probe.
++        let probe = probe_large_heap(
++            crate::host::on_wine(),
++            larp_shader::emit::host_is_amd(),
++            std::env::var("LARP_UNCAPPED_VIEWS").ok().as_deref(),
++        );
++        let views = if probe && fits(UNCAPPED_VIEWS) {
+             UNCAPPED_VIEWS
+         } else {
+             PORTABLE_VIEWS
+@@ -4471,3 +4485,13 @@ mod free_run_tests {
+         assert_eq!(s.take(2), Some(6));
+     }
+ }
++
++#[cfg(test)]
++#[test]
++fn portable_layout_on_wine_and_radeon() {
++    assert!(probe_large_heap(false, false, None));
++    assert!(!probe_large_heap(false, true, None));
++    assert!(probe_large_heap(false, true, Some("1")));
++    assert!(!probe_large_heap(true, false, None));
++    assert!(!probe_large_heap(true, true, Some("1")));
++}
+diff --git a/crates/larp-gpu/src/mip_bias.rs b/crates/larp-gpu/src/mip_bias.rs
+index 02bdbb9..2dfa4b4 100644
+--- a/crates/larp-gpu/src/mip_bias.rs
++++ b/crates/larp-gpu/src/mip_bias.rs
+@@ -206,16 +206,8 @@ fn stats() -> &'static Mutex<Stats> {
+     STATS.get_or_init(Mutex::default)
+ }
+ 
+-/// The console decoder still applies its older DLSS-only offset. Recover
+-/// the incoming bias before applying this module's policy.
+-fn console_desc(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
+-    let mut desc = crate::sampler::console(words);
+-    desc.MipLODBias = f32::from_bits(words[11]);
+-    desc
+-}
+-
+ pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
+-    adjust(console_desc(words))
++    adjust(crate::sampler::console(words))
+ }
+ 
+ /// The sampler the title made, with the switch's offset on its bias. Off (the
+@@ -261,7 +253,7 @@ mod tests {
+         w[3] = 2; // linear mips
+         w[10] = 1000.0f32.to_bits();
+         words(&mut w);
+-        console_desc(&w)
++        crate::sampler::console(&w)
+     }
+ 
+     #[test]
+diff --git a/crates/larp-gpu/src/sampler.rs b/crates/larp-gpu/src/sampler.rs
+index 48b3804..86d68b6 100644
+--- a/crates/larp-gpu/src/sampler.rs
++++ b/crates/larp-gpu/src/sampler.rs
+@@ -3,43 +3,8 @@
+ //! fields. (Immediate samplers in shader code come decoded with the
+ //! translation.)
+ 
+-use std::sync::OnceLock;
+-
+ use windows::Win32::Graphics::Direct3D12::*;
+ 
+-enum MipBias {
+-    Auto,
+-    AutoSoft,
+-    Offset(f32),
+-    Off,
+-}
+-
+-fn mip_bias_offset() -> f32 {
+-    static MODE: OnceLock<MipBias> = OnceLock::new();
+-    let mode = MODE.get_or_init(|| {
+-        let value = std::env::var("LARP_MIP_BIAS").unwrap_or_default();
+-        match value.trim().to_ascii_lowercase().as_str() {
+-            "" | "auto" => MipBias::Auto,
+-            "auto-soft" => MipBias::AutoSoft,
+-            "off" => MipBias::Off,
+-            value => match value.parse::<f32>() {
+-                Ok(offset) if offset.is_finite() => MipBias::Offset(offset),
+-                _ => {
+-                    tracing::warn!(value, "sampler: invalid LARP_MIP_BIAS, using auto");
+-                    MipBias::Auto
+-                }
+-            },
+-        }
+-    });
+-    let Some(ratio) = crate::dlss::render_ratio() else { return 0.0 };
+-    match mode {
+-        MipBias::Auto => ratio.log2() - 1.0,
+-        MipBias::AutoSoft => ratio.log2(),
+-        MipBias::Offset(offset) => *offset,
+-        MipBias::Off => 0.0,
+-    }
+-}
+-
+ /// The fields both forms share.
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ struct Fields {
+@@ -62,7 +27,7 @@ struct Fields {
+ }
+ 
+ impl Fields {
+-    fn host(&self, mip_bias_offset: impl FnOnce() -> f32) -> D3D12_SAMPLER_DESC {
++    fn host(&self) -> D3D12_SAMPLER_DESC {
+         let linear = |f: u32| u32::from(f == 1 || f == 3);
+         let aniso = self.mag >= 2 || self.min >= 2;
+         // The console compares when the instruction says so, with the
+@@ -82,24 +47,13 @@ impl Fields {
+         } else {
+             linear(self.min) << 4 | linear(self.mag) << 2 | u32::from(self.mip == 2)
+         };
+-        let mut bias = self.bias;
+-        if reduction == 0
+-            && self.compare < LESS
+-            && self.mip != 0
+-            && self.min_lod < self.max_lod
+-            && (aniso || linear(self.min) != 0 || linear(self.mag) != 0)
+-        {
+-            let offset = mip_bias_offset();
+-            if offset != 0.0 {
+-                bias = (bias + offset).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+-            }
+-        }
+         D3D12_SAMPLER_DESC {
+             Filter: D3D12_FILTER((reduction << 7 | filter) as i32),
+             AddressU: D3D12_TEXTURE_ADDRESS_MODE(self.address[0] as i32),
+             AddressV: D3D12_TEXTURE_ADDRESS_MODE(self.address[1] as i32),
+             AddressW: D3D12_TEXTURE_ADDRESS_MODE(self.address[2] as i32),
+-            MipLODBias: bias,
++            // Tequila 94e3ef8: leave LARP_MIP_BIAS to the shared host policy.
++            MipLODBias: self.bias,
+             MaxAnisotropy: if aniso {
+                 self.anisotropy.clamp(1, 16)
+             } else {
+@@ -137,40 +91,23 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
+         compare: words[16],
+         border: [f(17), f(18), f(19), f(20)],
+     }
+-    .host(mip_bias_offset)
++    .host()
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::Fields;
++    use super::console;
+ 
+     #[test]
+-    fn bias_only_changes_mipmapped_texture_filters() {
+-        let linear = Fields {
+-            mag: 1,
+-            min: 1,
+-            mip: 2,
+-            mode: 0,
+-            address: [1; 3],
+-            anisotropy: 8,
+-            compare: 1,
+-            min_lod: 0.0,
+-            max_lod: 8.0,
+-            bias: 0.5,
+-            border: [0.0; 4],
+-        };
+-        let offset = || -1.5;
+-        assert_eq!(linear.host(offset).MipLODBias, -1.0);
+-        assert_eq!(Fields { min: 3, ..linear }.host(offset).MipLODBias, -1.0);
+-        for excluded in [
+-            Fields { compare: 2, ..linear },
+-            Fields { mode: 1, ..linear },
+-            Fields { mode: 2, ..linear },
+-            Fields { mip: 0, ..linear },
+-            Fields { max_lod: 0.0, ..linear },
+-            Fields { mag: 0, min: 0, ..linear },
+-        ] {
+-            assert_eq!(excluded.host(offset).MipLODBias, linear.bias);
++    fn console_passes_title_bias_to_the_shared_policy_unchanged() {
++        let mut words = [0; 27];
++        words[10] = 8.0f32.to_bits();
++        for filters in [[1, 1, 2], [3, 3, 2], [0, 0, 1], [1, 1, 0]] {
++            words[1..=3].copy_from_slice(&filters);
++            for bias in [-1.5f32, -0.0, 0.5] {
++                words[11] = bias.to_bits();
++                assert_eq!(console(&words).MipLODBias.to_bits(), words[11]);
++            }
+         }
+     }
+ }
+diff --git a/crates/larp-gpu/src/texheap.rs b/crates/larp-gpu/src/texheap.rs
+index 9eaa5f8..c59bc5c 100644
+--- a/crates/larp-gpu/src/texheap.rs
++++ b/crates/larp-gpu/src/texheap.rs
+@@ -93,9 +93,10 @@ fn allocator_flags() -> u32 {
+     u32::from(info_cache()) * INFO_CACHE | u32::from(narrow_search()) * NARROW_SEARCH
+ }
+ 
+-// Larger blocks amortize driver heap creation across bursts of streaming.
+-// The two busiest non-target pools each use half of this size. Keep small
+-// blocks for constrained cards and respect the launcher's VRAM limit.
++// Larger blocks amortize driver heap creation, but each size pool can
++// retain an empty block and compaction waits for three top blocks of slack.
++// The choice lasts for the run. Allow for a 10-12 GiB launch budget falling
++// below 10 GiB while streaming (#871), even with ample room at startup.
+ const BLOCK: u64 = 64 << 20;
+ const BLOCK_COMPACT: u64 = 32 << 20;
+ const BLOCK_STREAMING: u64 = 128 << 20;
+@@ -108,11 +109,11 @@ fn select_block_size(override_mb: Option<&str>, figures: Option<crate::cardmem::
+         return mb << 20;
+     }
+     match figures {
+-        Some(f) if f.budget >= 6 << 30 && f.target().saturating_sub(f.used) >= 4 << 30 => {
+-            BLOCK_STREAMING
++        Some(f) if f.budget < 10 << 30 || f.target().saturating_sub(f.used) < 4 << 30 => {
++            BLOCK_COMPACT
+         }
+-        Some(_) => BLOCK_COMPACT,
+-        None => BLOCK,
++        Some(f) if f.budget > 12 << 30 => BLOCK_STREAMING,
++        _ => BLOCK,
+     }
+ }
+ 
+@@ -499,16 +500,45 @@ mod tests {
+ 
+     #[test]
+     fn streaming_blocks_require_budget_and_headroom() {
+-        let card = |budget, used| Some(crate::cardmem::Figures { budget, used, system: 8 << 30 });
+-        let small = card(5 << 30, 0);
+-        let roomy = card(7 << 30, 1 << 30);
++        const GIB: u64 = 1 << 30;
++        let card = |budget, used| Some(crate::cardmem::Figures { budget, used, system: 16 * GIB });
+         assert_eq!(select_block_size(None, None), BLOCK);
+-        assert_eq!(select_block_size(None, small), BLOCK_COMPACT);
+-        assert_eq!(select_block_size(None, roomy), BLOCK_STREAMING);
+-        assert_eq!(select_block_size(None, card(7 << 30, 3 << 30)), BLOCK_COMPACT);
+-        assert_eq!(select_block_size(None, card(6 << 30, 8 << 30)), BLOCK_COMPACT);
++        assert_eq!(select_block_size(None, card(7 * GIB, GIB)), BLOCK_COMPACT);
++        assert_eq!(select_block_size(None, card(10 * GIB - 1, 0)), BLOCK_COMPACT);
++        assert_eq!(select_block_size(None, card(10 * GIB, 0)), BLOCK);
++        assert_eq!(select_block_size(None, card(12 * GIB, 0)), BLOCK);
++        assert_eq!(select_block_size(None, card(12 * GIB + 1, 0)), BLOCK_STREAMING);
++        for (budget, expected) in [(11 * GIB, BLOCK), (16 * GIB, BLOCK_STREAMING)] {
++            let used = card(budget, 0).unwrap().target() - 4 * GIB;
++            assert_eq!(select_block_size(None, card(budget, used)), expected);
++            assert_eq!(select_block_size(None, card(budget, used + 1)), BLOCK_COMPACT);
++            assert_eq!(select_block_size(None, card(budget, budget + 1)), BLOCK_COMPACT);
++        }
++    }
++
++    #[test]
++    fn launch_block_allows_compaction_after_a_budget_drop() {
++        // #871: the budget fell to 9864 MiB with 10195 MiB in use. The
++        // original 128 MiB blocks left 375 MiB just below the slack gate.
++        let launch = crate::cardmem::Figures {
++            budget: 11175 << 20,
++            system: 11175 << 20,
++            used: 1295 << 20,
++        };
++        let block = select_block_size(None, Some(launch));
++        assert_eq!(block, BLOCK);
++        assert!(compaction_wanted(1408 << 20, 1033 << 20, block, true));
++        assert!(!compaction_wanted(1408 << 20, 1033 << 20, BLOCK_STREAMING, true));
++    }
++
++    #[test]
++    fn explicit_block_size_takes_precedence_over_budget() {
++        let small = Some(crate::cardmem::Figures { budget: 5 << 30, used: 0, system: 16 << 30 });
++        let roomy = Some(crate::cardmem::Figures { budget: 16 << 30, used: 0, system: 16 << 30 });
+         assert_eq!(select_block_size(Some(" 8 "), roomy), 8 << 20);
+         assert_eq!(select_block_size(Some("256"), small), 256 << 20);
++        assert_eq!(select_block_size(Some("128"), None), BLOCK_STREAMING);
++        assert_eq!(select_block_size(Some("auto"), None), BLOCK);
+         assert_eq!(select_block_size(Some("7"), small), BLOCK_COMPACT);
+         assert_eq!(select_block_size(Some("257"), roomy), BLOCK_STREAMING);
+     }

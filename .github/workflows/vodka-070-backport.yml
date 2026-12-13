@@ -1,0 +1,67 @@
+name: Vodka 0.7.0 backport validation
+on:
+  push:
+    branches: [vodka-performance-dev]
+    paths:
+      - 'vodka-port/v083-11-vodka070-shader-correctness.patch'
+      - 'vodka-port/v083-12-vodka070-memory-barriers.patch'
+      - '.github/workflows/vodka-070-backport.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vodka-070-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Materialize exact source
+        shell: pwsh
+        run: |
+          git init vodka-base
+          git -C vodka-base fetch --depth=1 https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base checkout --detach FETCH_HEAD
+          python tools/prepare-vodka-port.py --vodka vodka-base --out vodka-integration --ledger migration.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch SDK
+        working-directory: vodka-integration
+        shell: pwsh
+        run: ./tools/fetch-ffx.ps1
+      - name: Shader translation regression tests
+        working-directory: vodka-integration
+        shell: pwsh
+        run: |
+          cargo test --locked -p larp-shader --lib reflection_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-shader --lib round_rpi_handles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-shader --lib move_and_select_modifiers
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-shader --lib modifiers_follow_sdwa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: GPU regression tests
+        working-directory: vodka-integration
+        shell: pwsh
+        run: |
+          cargo test --locked -p larp-gpu --lib texheap::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib sync_none_is_kept
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib sync_all_is_never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib portable_layout_on_wine_and_radeon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib sampler::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib mip_bias::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shadow_slab_defaults_follow_adapter_capacity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check Windows runtime
+        working-directory: vodka-integration
+        run: cargo check --locked -p larp
