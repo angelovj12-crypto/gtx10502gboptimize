@@ -1,7 +1,7 @@
 name: Vodka 0.7.0 full migration validation
 on:
   push:
-    branches: [vodka-performance-dev, gcn-compat-dev, peer-integration-dev, peer-rendering-dev]
+    branches: [vodka-performance-dev, gcn-compat-dev, peer-integration-dev, peer-rendering-dev, peer-performance-dev]
     paths:
       - 'tools/prepare-vodka070-full.py'
       - 'tools/prepare-vodka-port.py'
@@ -70,6 +70,12 @@ jobs:
           cargo test --locked -p larp-gpu --lib sync_none_is_kept
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib portable_layout_on_wine_and_radeon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib peer_secondary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib own_scale_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib peer_r16_typeless_uses_depth_interpretation_only_for_depth
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib mip_bias::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
