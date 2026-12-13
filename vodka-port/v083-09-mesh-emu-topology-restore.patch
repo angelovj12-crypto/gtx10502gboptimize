@@ -1,0 +1,36 @@
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index 78fcedd..afef1b3 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -4138,6 +4138,7 @@ impl State {
+                 self.host_pipeline = 0;
+                 self.host_roots = [0; 2];
+                 self.input_index = None;
++                self.host_topology = None;
+                 self.sent.begin(false);
+                 self.sent.begin(true);
+                 if self.topology_set && self.topology != 4 {
+@@ -6656,6 +6657,7 @@ impl State {
+                 windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+             );
+         }
++        self.host_topology = Some(4);
+         true
+     }
+ 
+@@ -6931,6 +6933,7 @@ impl State {
+                 l.SetGraphicsRoot32BitConstant(fast.gfx_base_param, base, 0);
+                 l.SetGraphicsRootShaderResourceView(fast.gfx_map_param, bufs.dummy_srv_va);
+                 l.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++                self.host_topology = Some(4);
+                 if !crate::mesh_emu::skip_draw() {
+                     crate::cardzones::own(list, "mesh fast direct raster");
+                     if fast.indexed {
+@@ -7063,6 +7066,7 @@ impl State {
+             l.SetGraphicsRoot32BitConstant(fast.gfx_base_param, base, 0);
+             l.SetGraphicsRootShaderResourceView(fast.gfx_map_param, map);
+             l.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++            self.host_topology = Some(4);
+             if !crate::mesh_emu::skip_draw() {
+                 crate::mesh_emu::note_dred(list, || format!("mesh fast indirect raster slot={} {}", slot.index, p.name));
+                 crate::cardzones::own(list, "mesh fast indirect raster");
