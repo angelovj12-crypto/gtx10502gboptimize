@@ -1,0 +1,239 @@
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -356,12 +356,12 @@
+ static COPIES_UNSIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ // Adapted from VGLALALA/vodka-rdna b6572d08, via iceboerg00/larp-amd
+-// be97eb5 (GPL-3.0). Keep the extra ordering opt-in on other adapters.
+-fn new_tiles_after_copies(amd: bool, setting: Option<&str>) -> bool {
++// be97eb5 (GPL-3.0). Resource-wide copy ordering is required on all adapters.
++fn new_tiles_after_copies(setting: Option<&str>) -> bool {
+     match setting.map(str::trim) {
+         Some("0") => false,
+         Some("1") => true,
+-        _ => amd,
++        _ => true,
+     }
+ }
+ 
+@@ -370,19 +370,16 @@
+     use super::new_tiles_after_copies;
+ 
+     #[test]
+-    fn new_mappings_default_to_copy_ordering_only_on_amd() {
++    fn new_mappings_default_to_copy_ordering_on_every_adapter() {
+         for setting in [None, Some(""), Some("unknown")] {
+-            assert!(new_tiles_after_copies(true, setting));
+-            assert!(!new_tiles_after_copies(false, setting));
++            assert!(new_tiles_after_copies(setting));
+         }
+     }
+ 
+     #[test]
+     fn new_mappings_allow_explicit_copy_ordering_overrides() {
+-        for amd in [false, true] {
+-            assert!(!new_tiles_after_copies(amd, Some(" 0 ")));
+-            assert!(new_tiles_after_copies(amd, Some(" 1 ")));
+-        }
++        assert!(!new_tiles_after_copies(Some(" 0 ")));
++        assert!(new_tiles_after_copies(Some(" 1 ")));
+     }
+ }
+ 
+@@ -10491,7 +10488,8 @@
+                 .collect();
+             if !flights.is_empty() {
+                 // SAFETY: a plain query.
+-                if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
++                if let Err(reason) = unsafe { self.device.GetDeviceRemovedReason() } {
++                    tracing::error!(code = format_args!("{:#010x}", reason.code().0 as u32), error = %reason, "GPU removal reason while landing flights");
+                     // A removed device's fences read as reached (vkd3d-proton
+                     // with its fault report and breadcrumbs off), so these are
+                     // every flight the line held, the ones the card finished
+@@ -10952,7 +10950,7 @@
+         static ON: OnceLock<bool> = OnceLock::new();
+         *ON.get_or_init(|| {
+             let setting = std::env::var("LARP_TILES_AFTER_COPIES").ok();
+-            new_tiles_after_copies(self.is_amd(), setting.as_deref())
++            new_tiles_after_copies(setting.as_deref())
+         })
+     }
+ 
+@@ -10963,7 +10961,7 @@
+     /// flight ([`Host::behind_copies`], [`Host::graphics_send`]): a list
+     /// that holds nothing of the tiles may still read or write them there.
+     /// Even a new mapping can race a copy to another chunk of the same
+-    /// resource (D3D12 message 1047). Order these on AMD by default, with
++    /// resource (D3D12 message 1047). Order these on every adapter by default, with
+     /// `LARP_TILES_AFTER_COPIES=0` or `1` overriding new mappings only.
+     /// Under the submission lock, publish prior copies before the graphics
+     /// wait. Only after the mapping can a later copy wait on its tile fence.
+@@ -12155,7 +12153,8 @@
+             tracing::warn!(ms = gpu.as_millis(), lists = runs.len(), ?pipelines, "host submission: slow, over 250 ms");
+         }
+         // SAFETY: a plain query.
+-        if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
++        if let Err(reason) = unsafe { self.device.GetDeviceRemovedReason() } {
++            tracing::error!(code = format_args!("{:#010x}", reason.code().0 as u32), error = %reason, "GPU removal reason after synchronous submission");
+             // Flights sent ahead were settled before this submission was
+             // sent: the card stood in one of these lists.
+             for (n, run) in runs.iter().enumerate() {
+diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
+--- a/crates/larp-gpu/src/descriptor.rs
++++ b/crates/larp-gpu/src/descriptor.rs
+@@ -206,10 +206,16 @@
+ 
+ pub(crate) fn host_gpu_handle(
+     handle: u64,
++    bound: &host::HostHeap,
+ ) -> Option<windows::Win32::Graphics::Direct3D12::D3D12_GPU_DESCRIPTOR_HANDLE> {
+     let (heap, index) = shader_slot(handle)?;
+     let host = heap.host.get()?.as_ref()?;
+-    Some(host.gpu_handle(index))
++    if !std::ptr::eq(host.as_ref(), bound) || index >= bound.count() || index == bound.title_null()
++        || heap.handle(index) != Some(handle)
++    {
++        return None;
++    }
++    Some(bound.gpu_handle(index))
+ }
+ 
+ /// Runs `f` on `handle`'s host heap slot once materialized, or queues `index`
+diff --git a/crates/larp-gpu/src/ambient.rs b/crates/larp-gpu/src/ambient.rs
+--- a/crates/larp-gpu/src/ambient.rs
++++ b/crates/larp-gpu/src/ambient.rs
+@@ -92,6 +92,58 @@
+     /// Gives the reflection rays that found nothing the sky's light
+     /// (`CS_RayMiss`, not `CS_RayMiss_Volumetrics` nor the screen probes').
+     Miss,
++}
++
++pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width: u64, height: u32, slices: u16, samples: u32, view: Option<[u32; 10]>) -> bool {
++    if width == 0 || width > u64::from(u32::MAX) || height == 0 || slices == 0 || samples != 1 {
++        return false;
++    }
++    let volume = matches!(role, Role::Air | Role::Alpha);
++    if dimension != (if volume { 4 } else { 3 }) || (!volume && slices != 1) {
++        return false;
++    }
++    let compatible = match role {
++        Role::Resolve => format == 42,
++        Role::Radiance => format == 26,
++        Role::Miss | Role::Air | Role::Alpha => matches!(format, 2 | 10 | 26),
++    };
++    if !compatible {
++        return false;
++    }
++    view.is_none_or(|v| {
++        crate::resource::pc_format(v[0]) == format && v[1] == (if volume { 8 } else { 4 }) && v[2] == 0 && v[3] == 0
++            && (!volume || v[4] == u32::MAX || v[4] == u32::from(slices))
++    })
++}
++
++#[cfg(test)]
++#[test]
++fn output_views_match_native_ambient_shader_types() {
++    let check = |role, dim, fmt, slices, v| output_view_valid(role, dim, fmt, 1920, 1080, slices, 1, v);
++    for (role, format) in [(Role::Resolve, 42), (Role::Radiance, 26), (Role::Miss, 26)] {
++        assert!(check(role, 3, format, 1, None));
++        assert!(!check(role, 4, format, 1, None));
++        assert!(!check(role, 3, format, 2, None));
++        assert!(!check(role, 3, 28, 1, None));
++        let mut v = [0; 10];
++        v[0] = format;
++        v[1] = 4;
++        assert!(check(role, 3, format, 1, Some(v)));
++        v[2] = 1;
++        assert!(!check(role, 3, format, 1, Some(v)));
++    }
++    for role in [Role::Air, Role::Alpha] {
++        let mut v = [0; 10];
++        v[0] = 26;
++        v[1] = 8;
++        v[4] = 16;
++        assert!(check(role, 4, 26, 16, Some(v)));
++        assert!(!check(role, 3, 26, 16, None));
++        v[4] = 8;
++        assert!(!check(role, 4, 26, 16, Some(v)));
++    }
++    assert!(!output_view_valid(Role::Miss, 3, 26, 0, 1080, 1, 1, None));
++    assert!(!output_view_valid(Role::Miss, 3, 26, 1920, 1080, 1, 4, None));
+ }
+ 
+ /// The program's part in this, by its name in the container.
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -5475,24 +5475,18 @@
+             let view = crate::descriptor::host::placed_texture(&view).unwrap_or(view);
+             let resource = match (&view, kind) {
+                 (View::Shader(r, _), ResourceType::Srv) => *r,
+-                (View::Unordered(r, _, words), ResourceType::Uav) => {
+-                    if role == Role::Resolve && words.as_ref().is_some_and(|d| {
+-                        crate::resource::pc_format(d[0]) != 42 || d[1] != 4 || d[2] != 0 || d[3] != 0
+-                    }) {
+-                        return None;
+-                    }
+-                    if role == Role::Radiance && words.as_ref().is_some_and(|d| {
+-                        crate::resource::pc_format(d[0]) != 26 || d[1] != 4 || d[2] != 0 || d[3] != 0
+-                    }) {
+-                        return None;
+-                    }
+-                    *r
+-                }
++                (View::Unordered(r, 0, _), ResourceType::Uav) => *r,
+                 _ => return None,
+             };
+             let host = crate::resource::host_resource(resource as This)?;
+             // SAFETY: a live resource.
+             let desc = unsafe { host.GetDesc() };
++            if let View::Unordered(_, _, words) = &view {
++                if !crate::ambient::output_view_valid(role, desc.Dimension.0 as u32, desc.Format.0 as u32,
++                    desc.Width, desc.Height, desc.DepthOrArraySize, desc.SampleDesc.Count, *words) {
++                    return None;
++                }
++            }
+             let slot_idx = (offset / 8) as usize;
+             let described = self.table_slots[1]
+                 .get(usize::from(slot))
+@@ -5515,7 +5509,7 @@
+                     }
+                     host_heap.gpu_handle(index)
+                 }
+-                Described::None => crate::descriptor::host_gpu_handle(title_handle)?,
++                Described::None => crate::descriptor::host_gpu_handle(title_handle, host_heap)?,
+             };
+             Some((desc, handle))
+         };
+diff --git a/crates/larp-hle/src/modules/xgamesave.rs b/crates/larp-hle/src/modules/xgamesave.rs
+--- a/crates/larp-hle/src/modules/xgamesave.rs
++++ b/crates/larp-hle/src/modules/xgamesave.rs
+@@ -422,7 +422,9 @@
+             NO_ACCESS
+         })?;
+         let _saves = saves_lock();
+-        summaries(&root); // converts old containers now
++        let available = summaries(&root);
++        tracing::info!(containers = available.len(), game_slots = available.iter().filter(|v| v.name.starts_with("SARC")).count(),
++            blobs = available.iter().map(|v| u64::from(v.count)).sum::<u64>(), "game save: provider inventory (metadata is not a gameplay save)");
+         Ok(Provider { root })
+     }
+ 
+@@ -558,7 +560,7 @@
+         if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
+             return io_error!("commit_update", e);
+         }
+-        // A game save committed: the weather fix counts them (`crate::weather`).
++        tracing::debug!(game_slot = self.name.starts_with("SARC"), version = number, blob_count = blobs.len(), "game save: committed container");
+         // The old version is garbage now; a crash here leaves it for later.
+         if let Some(old) = &current {
+             let _ = std::fs::remove_dir_all(&old.dir);
+@@ -1159,6 +1161,7 @@
+             })
+             .collect()
+     };
++    tracing::debug!(matching = infos.len(), blobs = infos.iter().map(|v| u64::from(v.2)).sum::<u64>(), "game save: container enumeration");
+     for (name, display, blob_count, total_size, last_modified) in &infos {
+         let info = ContainerInfo {
+             name: name.as_ptr(),
