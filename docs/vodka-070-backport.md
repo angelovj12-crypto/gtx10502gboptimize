@@ -11,7 +11,7 @@ Upstream comparison: [0.6.3 to 0.7.0](https://github.com/skuza-oss/vodka/compare
 
 The first batch was replayed on the pinned source using the normal materialization script. All ten changed source files matched the prepared result byte-for-byte. The existing mesh_emu.rs, ambient.rs, draw.rs, ownedslab.rs and host.rs matched their pre-backport versions. The patches pass application and reverse-application checks; Windows compiler and regression tests are covered by the development-only validation workflow, not a release workflow. No GPU gameplay or performance claims are made.
 
-The remaining upstream work includes the 4K lighting indirect dispatch change and accompanying host/draw integration, tiled shadow replacement, AMD compiler/pipeline handling, resource refill and asynchronous storage recovery, queue/list changes and input/save changes. Review those as coherent groups against the current materialized tree before applying; some upstream fixes are already present in the fork. In particular, the descriptor retirement and AMD buffer size-query guards are already present, and the fork's no-RT support must not be removed. Validate on Pascal, Volta and RDNA1 before promotion.
+Before the full migration described below, the remaining upstream work included the 4K lighting indirect dispatch change and accompanying host/draw integration, tiled shadow replacement, AMD compiler/pipeline handling, resource refill and asynchronous storage recovery, queue/list changes and input/save changes. Review those as coherent groups against the current materialized tree before applying; some upstream fixes are already present in the fork. In particular, the descriptor retirement and AMD buffer size-query guards are already present, and the fork's no-RT support must not be removed. Validate on Pascal, Volta and RDNA1 before promotion.
 
 ## Shader synchronization
 
@@ -32,3 +32,7 @@ python tools/prepare-vodka070-full.py --vodka /path/to/vodka --out vodka-integra
 ```
 
 The generated ledger identifies the merged source tree, target commit and number of resolved conflict files.
+
+## Native validation follow-up
+
+The initial full Windows run passed source reconstruction, SDK fetch, shader regression tests (232 passed, 7 ignored), runtime/test Rust type checking, and the launcher frontend tests. The launcher Rust check exposed duplicate WARP coverage and an omitted cache directory initialization; both are corrected in `native-ci-fixes.patch`. The hardware-only Ambient pipeline test now skips explicitly if no D3D12 host can be created, and still fails if initialization fails on an available host. Shader compile tests remain mandatory. Hardware gameplay is not validated by this change.

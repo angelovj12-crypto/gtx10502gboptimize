@@ -69,6 +69,8 @@ def main():
             sys.path.remove(str(RULES))
         git(merge, "apply", "--check", str(RULES / "integration.patch"))
         git(merge, "apply", str(RULES / "integration.patch"))
+        git(merge, "apply", "--check", str(RULES / "native-ci-fixes.patch"))
+        git(merge, "apply", str(RULES / "native-ci-fixes.patch"))
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():

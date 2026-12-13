@@ -1,0 +1,60 @@
+diff --git a/launcher/src-tauri/src/settings.rs b/launcher/src-tauri/src/settings.rs
+--- a/launcher/src-tauri/src/settings.rs
++++ b/launcher/src-tauri/src/settings.rs
+@@ -266,17 +266,6 @@
+     use super::*;
+ 
+     #[test]
+-    fn ini_only_warp_is_preserved_but_unavailable_to_the_launcher() {
+-        let text = "[picture]\nframe_warp = on ; local experiment\n";
+-        assert!(definitions().iter().all(|d| d.key != "frame_warp"));
+-        assert!(!parse(text).contains_key("frame_warp"));
+-        let changes = Values::from([("reflex".into(), "on".into())]);
+-        assert!(rewrite(text, &changes).unwrap().contains("frame_warp = on ; local experiment"));
+-        assert!(rewrite(text, &Values::from([("frame_warp".into(), "on".into())])).is_err());
+-    }
+-
+-    #[test]
+-
+     fn first_person_fov_has_a_distinct_default_and_preserves_camera_mode() {
+         let key = "first_person_fov";
+         let def = definitions().into_iter().find(|d| d.key == key).unwrap();
+diff --git a/launcher/src-tauri/src/config.rs b/launcher/src-tauri/src/config.rs
+--- a/launcher/src-tauri/src/config.rs
++++ b/launcher/src-tauri/src/config.rs
+@@ -263,6 +263,9 @@
+             }
+         });
+         let data_dir = from_env("LARP_DATA_DIR").unwrap_or_else(|| base.join("data"));
++        let cache_dir = from_env("LARP_CACHE_DIR")
++            .or_else(|| beside.and_then(|dir| existing_subdir(dir, "cache")))
++            .unwrap_or_else(|| base.join("cache"));
+         Self {
+             paths: Paths {
+                 game_dir,
+diff --git a/launcher/src-tauri/src/main.rs b/launcher/src-tauri/src/main.rs
+--- a/launcher/src-tauri/src/main.rs
++++ b/launcher/src-tauri/src/main.rs
+@@ -273,7 +273,7 @@
+     larp_exe: PathBuf,
+     version: Option<String>,
+ ) -> Reply<updater::UpdateInfo> {
+-    let _ = (app, state, larp_exe);
++    let _ = (app, state, larp_exe, version);
+     Err("Upstream automatic updates are disabled for this NoMesh comparison build.".to_owned())
+ }
+ 
+diff --git a/crates/larp-gpu/src/ambient.rs b/crates/larp-gpu/src/ambient.rs
+--- a/crates/larp-gpu/src/ambient.rs
++++ b/crates/larp-gpu/src/ambient.rs
+@@ -2380,6 +2380,10 @@
+ 
+     #[test]
+     fn v100_ambient_pipeline_test() {
++        if host().is_none() {
++            eprintln!("no host GPU; skipping hardware-only ambient pipeline test");
++            return;
++        }
+         assert!(build().is_some(), "ambient fallback full Pass must compile on host GPU");
+         assert_eq!(role(b"xxxxCS_ScreenProbes_TemporalResolve.pdb"), Some(Role::Resolve));
+         assert_eq!(role(b"xxxxCS_CacheScreenSpaceRadiance.pdb"), Some(Role::Radiance));

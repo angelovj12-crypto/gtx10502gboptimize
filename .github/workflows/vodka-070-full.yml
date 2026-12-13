@@ -64,9 +64,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib wake_targets_match_worker_eligibility
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-gpu --lib ambient::tests
+          cargo test --locked -p larp-gpu --lib ambient::tests -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-gpu --lib sparse_tile_mappings
+          cargo test --locked -p larp-gpu --lib sparse::tests -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib v100_mesh_emu_full_e2e_test -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
