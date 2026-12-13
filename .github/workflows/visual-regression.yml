@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/visual-regression.yml'
       - 'tools/visual-regression.py'
+      - 'tools/replay-visual-shader.py'
+      - 'tools/test-replay-visual-shader.py'
       - 'tests/d3d12-repro/frame_scene.hlsl'
       - 'tests/d3d12-repro/frame_pipeline.inc'
       - 'tools/vodka070_merge/**'
@@ -20,6 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python -m pip install numpy pillow
       - run: python tools/visual-regression.py selftest --out visual-selftest
+      - run: python tools/test-replay-visual-shader.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
