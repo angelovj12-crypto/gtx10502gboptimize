@@ -117,6 +117,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib stride_word_distinguishes_amd_constants_from_null_without_losing_flags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib recording_replacement_carries_reset_and_misses_within_the_epoch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib live_recordings_are_not_evicted_and_discard_only_removes_the_matching_list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib a_submitted_miss_forces_the_next_success_to_reset
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib peer_compute_preload_requires_opt_in_and_history
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib series_s_native_requires_checked_pools_a_pc_upscaler_and_an_exact_supported_output

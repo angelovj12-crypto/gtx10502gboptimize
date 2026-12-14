@@ -95,7 +95,7 @@ def main():
         subprocess.run([sys.executable, str(RULES / "review_followup.py"), str(merge)], check=True)
         git(merge, "apply", "--check", str(RULES / "upstream071-safety.patch"))
         git(merge, "apply", str(RULES / "upstream071-safety.patch"))
-        for patch in ["upstream071-controls.patch", "upstream071-launcher-backend.patch", "upstream071-launcher-frontend.patch", "upstream071-particles.patch", "upstream071-worker-unwind.patch", "upstream071-textures.patch", "upstream071-pager.patch", "upstream071-amd-descriptors.patch"]:
+        for patch in ["upstream071-controls.patch", "upstream071-launcher-backend.patch", "upstream071-launcher-frontend.patch", "upstream071-particles.patch", "upstream071-worker-unwind.patch", "upstream071-textures.patch", "upstream071-pager.patch", "upstream071-amd-descriptors.patch", "upstream071-frame-history.patch"]:
             git(merge, "apply", "--check", str(RULES / patch))
             git(merge, "apply", str(RULES / patch))
         for name in conflicts:

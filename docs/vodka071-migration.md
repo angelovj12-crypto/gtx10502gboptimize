@@ -41,11 +41,18 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - Port masked binary16 wave64 reduction, preserving the split-wave barrier constraint. Respect minimum mip LOD in explicit cube gradient samples.
 - Shader tests: 273 passed, 7 ignored, including synthetic lane-pair, atomic, masked wave, descriptor and gradient cases. Windows-target Rust check passes with the previously described scratch-only native build bypass. Source replay and independent staging both yield `31e0e70c1cacaa3ac12f370f47b3fba7bf582c55`.
 
+## Frame-generation history checkpoint
+
+- Preserve a reset or missed upscale across repeated dispatches on the same live recording and across submissions before present, while respecting the NoMesh temporal epoch.
+- Do not evict live records after an arbitrary eight entries. Retire records at submit, command-list reset, or destruction; GPU copies remain bounded by the existing copy pool. Missing input clears FrameWarp data and applies to the correct list, including FrameWarp-only configurations.
+- Remove duplicate FrameWarp publication. Preserve the existing FSR history and invalidate it if the runtime API is missing.
+- Three pure recording/reset tests and the three FSR history tests pass on CPU. Windows-target GPU/HLE Rust type checking including test code passes with the previously described scratch-only native build bypass. Deterministic replay matches staged source tree `affc2470d3bddbb4999cf51a77f801ade5a618cf`.
+
 ## Remaining integration and audit gates
 
 - GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
 - Shader translator: remaining water ray-query corrections, AMD branch optimizer and newer rule variants require dedicated integration; retain NoMesh native/emulated mesh, barycentric fallback, quad masks and precision policy.
-- FSR/DLSS and generation: upstream reset carry and list disposal must coexist with XeSS, Ditto, MVFG and NoMesh temporal epochs.
+- FSR/DLSS and generation: the core reset/list-disposal backport now preserves NoMesh temporal epochs, XeSS and FrameWarp; upstream presentation/replay and remaining NGX changes need review and native gameplay validation.
 - Paging/texture: native Windows and real GPU validation (particularly constrained Radeon/GCN, long sessions and 3D volume rebasing) remain.
 - Host and pipeline cache: preserve explicit adapter selection, legacy barriers, no-ray and no-mesh capability fallback; adapt newer worker/cache APIs without discarding the previous guards.
 - Launcher: Windows native check and device validation remain; shader-prep protocol requires corresponding GPU cache migration.

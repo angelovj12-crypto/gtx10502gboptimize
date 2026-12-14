@@ -1,0 +1,255 @@
+diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
+index 44d3f99..aa564fe 100644
+--- a/crates/larp-gpu/src/dlssfg.rs
++++ b/crates/larp-gpu/src/dlssfg.rs
+@@ -588,7 +588,7 @@ static PENDING: Mutex<Vec<(usize, u64, Option<Inputs>)>> = Mutex::new(Vec::new()
+ static PENDING_ANY: AtomicBool = AtomicBool::new(false);
+ 
+ /// The inputs of the dispatch last submitted, until a present takes them.
+-static SUBMITTED: Mutex<Option<Inputs>> = Mutex::new(None);
++static SUBMITTED: Mutex<Option<Option<Inputs>>> = Mutex::new(None);
+ 
+ #[derive(PartialEq)]
+ struct InputSignature {
+@@ -602,7 +602,7 @@ struct InputSignature {
+ static LAST_INPUT: Mutex<Option<InputSignature>> = Mutex::new(None);
+ 
+ fn take_current_inputs() -> Option<Inputs> {
+-    let current = held(&SUBMITTED).take();
++    let current = held(&SUBMITTED).take().flatten();
+     let mut last = held(&LAST_INPUT);
+     let Some(mut i) = current.filter(|i| i.epoch == crate::dlss::temporal_epoch()) else {
+         *last = None;
+@@ -744,7 +744,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
+     }
+     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
+     let (Some(depth), Some(vectors)) = (crate::resource::host_resource(d.depth), crate::resource::host_resource(d.vectors)) else {
+-        pending_input(title_list, None);
++        missed_input(title_list);
+         crate::xefg::capture_stage(2);
+         return;
+     };
+@@ -756,12 +756,12 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
+         || !d.jitter.iter().all(|v| v.is_finite())
+         || !d.vectors_scale.iter().all(|v| v.is_finite() && *v != 0.0)
+     {
+-        pending_input(title_list, None);
++        missed_input(title_list);
+         crate::xefg::capture_stage(3);
+         return;
+     }
+     let Some(copies) = input_copies(depth, vectors) else {
+-        pending_input(title_list, None);
++        missed_input(title_list);
+         crate::xefg::capture_stage(4);
+         return;
+     };
+@@ -802,46 +802,81 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
+         camera: CAMERA_SOURCE.get().and_then(|read| read()),
+         consumed: crate::framewarp::snapshot_consumed(),
+     };
+-    if crate::framewarp::active() {
++    crate::xefg::capture_stage(5);
++    let warp = crate::framewarp::active().then(|| {
+         let view = inputs.camera.as_ref().filter(|_| !inputs.reset).and_then(|c| View::of(c, &inputs));
+-        crate::framewarp::publish_view(view, inputs.consumed);
++        (view, inputs.consumed)
++    });
++    let cut = pending_input(title_list, Some(inputs));
++    if let Some((view, consumed)) = warp {
++        crate::framewarp::publish_view(view.filter(|_| !cut), consumed);
+     }
+-    crate::xefg::capture_stage(5);
++}
+ 
++fn missed_input(title_list: This) {
++    pending_input(title_list, None);
+     if crate::framewarp::active() {
+-        let view = inputs.camera.as_ref().filter(|_| !inputs.reset).and_then(|c| View::of(c, &inputs));
+-        crate::framewarp::publish_view(view, inputs.consumed);
++        crate::framewarp::publish_view(None, crate::framewarp::snapshot_consumed());
+     }
+-    pending_input(title_list, Some(inputs));
+ }
+ 
+ pub(crate) fn missing(title_list: This) {
+-    if generated_each() != 0 || crate::xefg::presents() {
+-        pending_input(title_list, None);
++    if generated_each() != 0 || crate::xefg::presents() || crate::framewarp::wants_inputs() {
++        missed_input(title_list);
+         crate::xefg::capture_stage(1);
+     }
+ }
+ 
+-fn pending_input(title_list: This, inputs: Option<Inputs>) {
+-    // (The list the submission will name: with calls written down, not the
+-    // title's, `crate::list::thin`.)
++fn carry_reset<T>(prior: Option<&Option<T>>, next: &mut Option<T>, reset: impl Fn(&T) -> bool, set: impl Fn(&mut T)) {
++    if prior.is_some_and(|p| p.as_ref().is_none_or(reset)) {
++        if let Some(next) = next {
++            set(next);
++        }
++    }
++}
++
++fn record_pending<T>(
++    pending: &mut Vec<(usize, u64, Option<T>)>, key: usize, epoch: u64,
++    mut inputs: Option<T>, reset: impl Fn(&T) -> bool, set: impl Fn(&mut T),
++) {
++    if let Some(prior) = pending.iter().position(|(k, _, _)| *k == key) {
++        let (_, old_epoch, old_inputs) = pending.remove(prior);
++        if old_epoch == epoch {
++            carry_reset(Some(&old_inputs), &mut inputs, reset, set);
++        }
++    }
++    pending.push((key, epoch, inputs));
++}
++
++fn pending_input(title_list: This, inputs: Option<Inputs>) -> bool {
+     let key = crate::list::submitted_as(title_list) as usize;
+-    let mut pending = held(&PENDING);
+-    // A list recorded again without having been submitted, and lists the
+-    // title threw away.
+-    pending.retain(|(k, _, _)| *k != key);
+-    if pending.len() >= 8 {
+-        pending.remove(0);
+-        UNSUBMITTED.fetch_add(1, Relaxed);
++    if key == 0 {
++        return true;
+     }
+     let epoch = inputs.as_ref().map_or_else(crate::dlss::temporal_epoch, |i| i.epoch);
+-    pending.push((key, epoch, inputs));
++    let mut pending = held(&PENDING);
++    record_pending(&mut pending, key, epoch, inputs, |i| i.reset, |i| i.reset = true);
++    let cut = pending.last().is_none_or(|(_, _, i)| i.as_ref().is_none_or(|i| i.reset));
+     PENDING_ANY.store(true, Relaxed);
++    cut
++}
++
++fn discard_pending<T>(pending: &mut Vec<(usize, u64, Option<T>)>, key: usize) -> bool {
++    let before = pending.len();
++    pending.retain(|(k, _, _)| *k != key);
++    pending.len() != before
++}
++
++pub(crate) fn discard_recording(list: This) {
++    if PENDING_ANY.load(Relaxed) {
++        let mut pending = held(&PENDING);
++        if discard_pending(&mut pending, list as usize) {
++            UNSUBMITTED.fetch_add(1, Relaxed);
++        }
++        PENDING_ANY.store(!pending.is_empty(), Relaxed);
++    }
+ }
+ 
+-/// The title submits `lists`, in this order, on the thread that presents:
+-/// on the card's queue now, or held by their queue and run by the next
+-/// present at the latest (`crate::queue::release_held`).
+ pub(crate) fn submitted(lists: &[This]) {
+     if !PENDING_ANY.load(Relaxed) {
+         return;
+@@ -854,12 +889,9 @@ pub(crate) fn submitted(lists: &[This]) {
+                 continue;
+             }
+             let mut submitted = held(&SUBMITTED);
+-            // A dispatch no present took: its reset still counts.
+-            if let Some(inputs) = &mut inputs {
+-                inputs.reset |= submitted.as_ref().is_some_and(|earlier| earlier.reset);
+-            }
++            carry_reset(submitted.as_ref(), &mut inputs, |i| i.reset, |i| i.reset = true);
+             if inputs.is_some() { crate::xefg::capture_stage(6); }
+-            *submitted = inputs;
++            *submitted = Some(inputs);
+         }
+     }
+     PENDING_ANY.store(!pending.is_empty(), Relaxed);
+@@ -2473,6 +2505,46 @@ pub(crate) fn report(frames: f64) {
+ mod tests {
+     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
+ 
++    #[test]
++    fn recording_replacement_carries_reset_and_misses_within_the_epoch() {
++        use super::record_pending;
++        let mut pending = Vec::new();
++        let reset = |i: &bool| *i;
++        let set = |i: &mut bool| *i = true;
++        record_pending(&mut pending, 1, 2, Some(true), reset, set);
++        record_pending(&mut pending, 1, 2, Some(false), reset, set);
++        assert_eq!(pending, [(1, 2, Some(true))]);
++        record_pending(&mut pending, 1, 2, None, reset, set);
++        record_pending(&mut pending, 1, 2, Some(false), reset, set);
++        assert_eq!(pending, [(1, 2, Some(true))]);
++        record_pending(&mut pending, 1, 3, Some(false), reset, set);
++        assert_eq!(pending, [(1, 3, Some(false))]);
++    }
++
++    #[test]
++    fn live_recordings_are_not_evicted_and_discard_only_removes_the_matching_list() {
++        use super::{record_pending, discard_pending};
++        let mut pending = Vec::new();
++        for key in 1..=20 {
++            record_pending(&mut pending, key, 2, Some(false), |i| *i, |i| *i = true);
++        }
++        assert_eq!(pending.len(), 20);
++        assert!(discard_pending(&mut pending, 9));
++        assert!(!discard_pending(&mut pending, 9));
++        assert_eq!(pending.len(), 19);
++        assert_eq!(pending[0], (1, 2, Some(false)));
++    }
++
++    #[test]
++    fn a_submitted_miss_forces_the_next_success_to_reset() {
++        use super::carry_reset;
++        for (prior, expected) in [(None, false), (Some(None), true), (Some(Some(true)), true), (Some(Some(false)), false)] {
++            let mut next = Some(false);
++            carry_reset(prior.as_ref(), &mut next, |i| *i, |i| *i = true);
++            assert_eq!(next, Some(expected));
++        }
++    }
++
+     #[test]
+     fn dlss_status_separates_configured_and_reported_frames() {
+         assert_eq!(dlss_status(3, 1, None), "DLSS: taken at the title's next present. 4x requested, cap 2x.");
+diff --git a/crates/larp-gpu/src/fsr.rs b/crates/larp-gpu/src/fsr.rs
+index 38cbe0c..855e26a 100644
+--- a/crates/larp-gpu/src/fsr.rs
++++ b/crates/larp-gpu/src/fsr.rs
+@@ -373,7 +373,12 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
+         SKIPPED.fetch_add(1, Relaxed);
+         return ffx::ERROR;
+     };
+-    let Some(api) = ffx::api_for(runtime.library) else { return ffx::ERROR };
++    let Some(api) = ffx::api_for(runtime.library) else {
++        runtime.history.lock().unwrap_or_else(|e| e.into_inner()).invalidate();
++        crate::dlssfg::missing(title_list);
++        SKIPPED.fetch_add(1, Relaxed);
++        return ffx::ERROR;
++    };
+     if !valid_dispatch(title.render, title.upscale, runtime.max_render, runtime.max_upscale, title.jitter, title.vectors_scale) {
+         runtime.history.lock().unwrap_or_else(|e| e.into_inner()).invalidate();
+         crate::dlssfg::missing(title_list);
+diff --git a/crates/larp-gpu/src/list.rs b/crates/larp-gpu/src/list.rs
+index 6d3e9fd..fbdadc9 100644
+--- a/crates/larp-gpu/src/list.rs
++++ b/crates/larp-gpu/src/list.rs
+@@ -136,6 +136,12 @@ struct List {
+     thin: thin::Front,
+ }
+ 
++impl Drop for List {
++    fn drop(&mut self) {
++        crate::dlssfg::discard_recording(std::ptr::from_ref(self).cast());
++    }
++}
++
+ /// One part of a title list cut at its waits: the waits the queue stands
+ /// at, then the host list that runs once they are met.
+ struct Part {
+@@ -978,6 +984,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
+     if allocator.is_null() {
+         return E_INVALIDARG;
+     }
++    crate::dlssfg::discard_recording(this);
+     larp_tracy::title_thread_name("title: records lists");
+     let _zone = larp_tracy::zone!("list: reset");
+     // Every submission of the list has run (submissions are waited for).
