@@ -45,7 +45,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree f2a484a8409ad4ded742c68955ff1b70b2543d98
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 99cdafbab43f93664d375afc47ec4962086c29c9
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -210,6 +210,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp --bin vodka explicit_async_keeps_title_context_count_with_no_worker_override
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib nomesh_profile_
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib sparse_ranks_match_original_search_including_duplicates
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib early_compaction_negative_scan_retries_without_delaying_pressure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib cpu_phase_names_cover_every_counter_in_order
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib sparse::tests -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib v100_mesh_emu_full_e2e_test -- --nocapture
@@ -236,7 +244,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree f2a484a8409ad4ded742c68955ff1b70b2543d98
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 99cdafbab43f93664d375afc47ec4962086c29c9
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -255,6 +263,10 @@ jobs:
         working-directory: vodka-integration/launcher/src-tauri
         run: |
           cargo check --locked --tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked nv_shader_heap_defaults_to_one_gib_and_round_trips
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked nvprofile_uses_the_selected_heap_and_ignores_inherited_override
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked nomesh_rejects_upstream_update_and_rollback
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

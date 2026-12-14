@@ -1,0 +1,481 @@
+diff --git a/crates/larp-gpu/src/nvprofile.rs b/crates/larp-gpu/src/nvprofile.rs
+index 05bbb68..470f3a8 100644
+--- a/crates/larp-gpu/src/nvprofile.rs
++++ b/crates/larp-gpu/src/nvprofile.rs
+@@ -15,7 +15,7 @@
+ //!   and used. With none, the program's file name is put into a profile of
+ //!   our own ([`PROFILE`]), made if it is not there, so a renamed program
+ //!   gets its own entry in the same profile.
+-//! - The default request is 2048 MiB. Known older 512, 1024 and 1536 MiB
++//! - The default request is 1024 MiB. Missing and older 512 MiB
+ //!   values are upgraded; other nonzero values are retained unless an
+ //!   explicit 1024/2048 MiB override is supplied. The database is saved
+ //!   only if the profile or the requested value changes.
+@@ -68,7 +68,7 @@ fn parse_heap_mib(value: &str) -> Result<u32, String> {
+ 
+ fn heap_request(before: u32, requested: Option<u32>) -> u32 {
+     requested.unwrap_or(match before {
+-        0 | 0x2000_0000 | HEAP_1_GIB | 0x6000_0000 => HEAP_2_GIB,
++        0 | 0x2000_0000 => HEAP_1_GIB,
+         current => current,
+     })
+ }
+@@ -79,10 +79,10 @@ fn profile_readback_ok(expected: u32, observed: u32) -> bool {
+ 
+ #[test]
+ fn nomesh_profile_migrates_legacy_values_without_bitwise_or() {
+-    for old in [0, 0x2000_0000, HEAP_1_GIB, 0x6000_0000] {
+-        assert_eq!(heap_request(old, None), HEAP_2_GIB);
++    for old in [0, 0x2000_0000] {
++        assert_eq!(heap_request(old, None), HEAP_1_GIB);
+     }
+-    for existing in [HEAP_2_GIB, 0xc000_0000, 0x1234_0000] {
++    for existing in [HEAP_1_GIB, 0x6000_0000, HEAP_2_GIB, 0xc000_0000, 0x1234_0000] {
+         assert_eq!(heap_request(existing, None), existing);
+     }
+     assert_eq!(heap_request(HEAP_2_GIB, Some(HEAP_1_GIB)), HEAP_1_GIB);
+diff --git a/launcher/src-tauri/src/config.rs b/launcher/src-tauri/src/config.rs
+index 94d037f..4344ee1 100644
+--- a/launcher/src-tauri/src/config.rs
++++ b/launcher/src-tauri/src/config.rs
+@@ -93,6 +93,7 @@ pub struct LaunchOptions {
+     pub subrender_workers: u8,
+     pub lazy_pipelines: bool,
+     pub prepare_mode: String,
++    pub nv_shader_heap_mib: String,
+     pub perf_overlay: bool,
+     pub hide_pipeline_banner: bool,
+     pub auto_minimize: bool,
+@@ -133,6 +134,7 @@ impl Default for LaunchOptions {
+             subrender_workers: 8,
+             lazy_pipelines: false,
+             prepare_mode: "fast".into(),
++            nv_shader_heap_mib: "1024".into(),
+             perf_overlay: false,
+             hide_pipeline_banner: false,
+             auto_minimize: true,
+@@ -383,6 +385,10 @@ impl Config {
+             matches!(options.prepare_mode.as_str(), "full" | "balanced" | "fast"),
+             "Choose a supported shader preparation mode"
+         );
++        ensure!(
++            matches!(options.nv_shader_heap_mib.as_str(), "1024" | "2048"),
++            "Choose a supported NVIDIA shader heap request"
++        );
+         ensure!(
+             (5..=8).contains(&options.subrender_workers),
+             "Subrender workers must be between 5 and 8"
+@@ -632,6 +638,22 @@ mod tests {
+         assert!(config.validate().is_err());
+     }
+ 
++    #[test]
++    fn nv_shader_heap_defaults_to_one_gib_and_round_trips() {
++        let mut config: Config = serde_json::from_str(r#"{"launch": {}}"#).unwrap();
++        assert_eq!(config.launch.nv_shader_heap_mib, "1024");
++        for mib in ["1024", "2048"] {
++            config.launch.nv_shader_heap_mib = mib.into();
++            config.validate().unwrap();
++            let saved = serde_json::to_value(&config).unwrap();
++            assert_eq!(saved["launch"]["nvShaderHeapMib"], mib);
++            let restored = serde_json::from_value::<Config>(saved).unwrap();
++            assert_eq!(restored.launch.nv_shader_heap_mib, mib);
++        }
++        config.launch.nv_shader_heap_mib = "1536".into();
++        assert!(config.validate().is_err());
++    }
++
+     #[test]
+     fn dlss_int8_defaults_to_off_and_validates_modes() {
+         let mut config: Config =
+diff --git a/launcher/src-tauri/src/pcsetup.rs b/launcher/src-tauri/src/pcsetup.rs
+index 5e05693..84cb80b 100644
+--- a/launcher/src-tauri/src/pcsetup.rs
++++ b/launcher/src-tauri/src/pcsetup.rs
+@@ -407,12 +407,12 @@ fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
+     })
+ }
+ 
+-fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<Check> {
++fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path, mib: &str) -> Option<Check> {
+     if facts.vendor != 0x10de {
+         return None;
+     }
+     let title = "NVIDIA shader cache profile";
+-    let code = command(exe).current_dir(root).arg("nvprofile").status().ok()?.code();
++    let code = command(exe).current_dir(root).args(crate::process::nvprofile_args(mib)).status().ok()?.code();
+     Some(match code {
+         Some(0) => Check::new("nvprofile", title, Status::Ok, "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified."),
+         Some(2) => Check::new("nvprofile", title, Status::Warn, "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.")
+@@ -860,7 +860,7 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
+         if let Some(reason) = crate::cpu::incompatibility(exe) {
+             checks.push(Check::new("cpu", "CPU", Status::Bad, reason));
+         } else {
+-            checks.extend(check_nvprofile(&facts, exe, root));
++            checks.extend(check_nvprofile(&facts, exe, root, &config.launch.nv_shader_heap_mib));
+         }
+         checks.extend(check_gpu_preference(&facts, exe));
+     }
+@@ -913,7 +913,7 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
+             if let Some(reason) = crate::cpu::incompatibility(exe) {
+                 bail!(reason);
+             }
+-            if crate::process::run_nvprofile_elevated(exe, root) {
++            if crate::process::run_nvprofile_elevated(exe, root, &config.launch.nv_shader_heap_mib) {
+                 Ok("NVIDIA shader cache profile applied.".into())
+             } else {
+                 bail!("The NVIDIA profile was not applied (administrator approval canceled or failed).")
+diff --git a/launcher/src-tauri/src/process.rs b/launcher/src-tauri/src/process.rs
+index ff844ba..76d4754 100644
+--- a/launcher/src-tauri/src/process.rs
++++ b/launcher/src-tauri/src/process.rs
+@@ -90,15 +90,17 @@ fn ps_single_quote(text: &str) -> String {
+     quoted
+ }
+ 
++pub(crate) fn nvprofile_args(mib: &str) -> [&str; 3] {
++    ["nvprofile", "--shader-heap-mib", mib]
++}
++
+ /// A declined UAC prompt exits 1223 (ERROR_CANCELLED), not `exit $null` (0).
+ #[cfg(windows)]
+-pub(crate) fn run_nvprofile_elevated(exe: &Path, root: &Path) -> bool {
+-    let args = match std::env::var("LARP_NV_SHADER_HEAP_MIB") {
+-        Ok(value) if value == "1024" => "nvprofile --shader-heap-mib 1024",
+-        Ok(value) if value == "2048" => "nvprofile --shader-heap-mib 2048",
+-        Err(std::env::VarError::NotPresent) => "nvprofile",
+-        _ => return false,
+-    };
++pub(crate) fn run_nvprofile_elevated(exe: &Path, root: &Path, mib: &str) -> bool {
++    if !matches!(mib, "1024" | "2048") {
++        return false;
++    }
++    let args = nvprofile_args(mib).join(" ");
+     let script = format!(
+         "try {{ $p = Start-Process -FilePath {} -ArgumentList '{args}' -WorkingDirectory {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop }} catch {{ exit 1223 }}; if (-not $p) {{ exit 1223 }}; exit $p.ExitCode",
+         ps_single_quote(&exe.to_string_lossy()),
+@@ -114,11 +116,11 @@ pub(crate) fn run_nvprofile_elevated(exe: &Path, root: &Path) -> bool {
+             &script,
+         ])
+         .status()
+-        .is_ok_and(|s| s.success() || s.code() == Some(3))
++        .is_ok_and(|s| s.success())
+ }
+ 
+ #[cfg(not(windows))]
+-pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> bool {
++pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path, _mib: &str) -> bool {
+     false
+ }
+ 
+@@ -195,24 +197,23 @@ fn apply_truekeys_compat(
+ /// Silently ensures the NVIDIA driver shader-heap profile is registered for
+ /// `vodka.exe` before launching Play; prompts UAC once only when exit code 2
+ /// indicates the profile needs administrator privileges to be created/updated.
+-fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
+-    let is_nvidia = crate::hardware::detect()
+-        .gpu
+-        .is_some_and(|gpu| gpu.to_ascii_lowercase().contains("nvidia"));
+-    if !is_nvidia || !exe.is_file() {
++fn ensure_nvprofile(exe: &Path, root: &Path, mib: &str, output: &mut Output) {
++    if !exe.is_file() {
+         return;
+     }
+-    let Ok(status) = command(exe).current_dir(root).arg("nvprofile").status() else {
++    let Ok(status) = command(exe).current_dir(root).args(nvprofile_args(mib)).status() else {
+         return;
+     };
+     if status.code() == Some(2) {
+         output.message("Applying NVIDIA driver shader profile (UAC prompt)…");
+         output.note("NVIDIA driver shader heap profile needs one-time administrator approval.");
+-        if run_nvprofile_elevated(exe, root) {
++        if run_nvprofile_elevated(exe, root, mib) {
+             output.note("NVIDIA driver shader heap profile applied.");
+         } else {
+             output.note("Skipped NVIDIA driver shader heap profile (elevation canceled or failed); continuing launch.");
+         }
++    } else if !status.success() {
++        output.note(format!("NVIDIA driver shader heap request {mib} MiB was not confirmed; continuing launch."));
+     }
+ }
+ 
+@@ -337,6 +338,7 @@ fn overlay_theme_env(theme: &config::Theme) -> String {
+ /// such as `LARP_RESOLUTION`) are managed too, through [`is_managed_larp_env`].
+ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
+     "LARP_LOG",
++    "LARP_NV_SHADER_HEAP_MIB",
+     "LARP_GAME_DIR",
+     "LARP_CACHE_DIR",
+     "LARP_SHADER_REPLACE",
+@@ -1370,7 +1372,9 @@ impl Runner {
+                 }
+                 warn_foreign_shaders(config, root, output);
+                 if nvidia {
+-                    ensure_nvprofile(&config.paths.larp_exe, root, output);
++                    let mib = &config.launch.nv_shader_heap_mib;
++                    first.env("LARP_NV_SHADER_HEAP_MIB", mib);
++                    ensure_nvprofile(&config.paths.larp_exe, root, mib, output);
+                 }
+             }
+             Kind::Shaders => {
+@@ -1381,7 +1385,7 @@ impl Runner {
+                     .args(prepare_args(&config.launch.prepare_mode));
+             }
+             Kind::Profile => {
+-                first.arg("nvprofile");
++                first.args(nvprofile_args(&config.launch.nv_shader_heap_mib));
+             }
+         };
+         let report = self.execute(
+@@ -1394,9 +1398,9 @@ impl Runner {
+             && !self.active.lock().unwrap().cancelled
+         {
+             output.message("Applying NVIDIA shader profile (UAC prompt)…");
+-            if run_nvprofile_elevated(&config.paths.larp_exe, root) {
++            if run_nvprofile_elevated(&config.paths.larp_exe, root, &config.launch.nv_shader_heap_mib) {
+                 let mut recheck = prepare_command(config, root, kind)?;
+-                recheck.arg("nvprofile");
++                recheck.args(nvprofile_args(&config.launch.nv_shader_heap_mib));
+                 return self.execute(recheck, output, false);
+             }
+         }
+@@ -3383,6 +3387,14 @@ mod tests {
+         keys
+     }
+ 
++    #[test]
++    fn nvprofile_uses_the_selected_heap_and_ignores_inherited_override() {
++        for mib in ["1024", "2048"] {
++            assert_eq!(nvprofile_args(mib), ["nvprofile", "--shader-heap-mib", mib]);
++        }
++        assert!(is_managed_larp_env("LARP_NV_SHADER_HEAP_MIB"));
++    }
++
+     #[test]
+     fn every_key_prepare_command_sets_is_managed() {
+         let literals = prepare_command_literal_keys();
+diff --git a/launcher/src/controls.ts b/launcher/src/controls.ts
+index ee9018a..bf0ba7b 100644
+--- a/launcher/src/controls.ts
++++ b/launcher/src/controls.ts
+@@ -230,6 +230,13 @@ export const launchFields: LaunchFieldMeta[] = [
+     control: 'select',
+     choices: [['full', 'Full'], ['balanced', 'Balanced'], ['fast', 'Fast']],
+   },
++  {
++    key: 'nvShaderHeapMib',
++    label: 'NVIDIA shader heap request',
++    description: 'Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.',
++    control: 'select',
++    choices: [['1024', '1 GiB (default)'], ['2048', '2 GiB']],
++  },
+   {
+     key: 'gpuCrashDiagnostics',
+     label: 'GPU crash details',
+diff --git a/launcher/src/locales/ar.ts b/launcher/src/locales/ar.ts
+index 9954c0c..5c4553a 100644
+--- a/launcher/src/locales/ar.ts
++++ b/launcher/src/locales/ar.ts
+@@ -1,4 +1,8 @@
+ export default {
++  "NVIDIA shader heap request": "طلب مساحة كومة تظليل NVIDIA",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "يطلب حجم مساحة العناوين الافتراضية لبرنامج التشغيل، وليس ذاكرة الفيديو الفعلية. يتطلب موافقة المسؤول وإعادة تشغيل اللعبة.",
++  "1 GiB (default)": "1 GiB (افتراضي)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "إصدارات NoMesh",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/de.ts b/launcher/src/locales/de.ts
+index d0f5bdf..349e930 100644
+--- a/launcher/src/locales/de.ts
++++ b/launcher/src/locales/de.ts
+@@ -1,4 +1,8 @@
+ export default {
++  "NVIDIA shader heap request": "NVIDIA-Shader-Heap-Anforderung",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Fordert virtuellen Adressraum des Treibers an, keinen physischen VRAM. Administratorfreigabe und Spielneustart erforderlich.",
++  "1 GiB (default)": "1 GiB (Standard)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "NoMesh-Versionen",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/es.ts b/launcher/src/locales/es.ts
+index 556d0d2..3450b90 100644
+--- a/launcher/src/locales/es.ts
++++ b/launcher/src/locales/es.ts
+@@ -1,4 +1,8 @@
+ export default {
++  "NVIDIA shader heap request": "Solicitud de heap de sombreadores NVIDIA",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Solicita espacio de direcciones virtuales del controlador, no VRAM física. Requiere autorización de administrador y reiniciar el juego.",
++  "1 GiB (default)": "1 GiB (predeterminado)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "Versiones de NoMesh",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/fr.ts b/launcher/src/locales/fr.ts
+index def214d..81c4bf5 100644
+--- a/launcher/src/locales/fr.ts
++++ b/launcher/src/locales/fr.ts
+@@ -1,6 +1,10 @@
+ // Traduction française du lanceur VODKA.
+ // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
+ export default {
++  "NVIDIA shader heap request": "Taille de heap des shaders NVIDIA",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Demande un espace d’adresses virtuelles au pilote, pas de VRAM physique. Autorisation administrateur et redémarrage du jeu requis.",
++  "1 GiB (default)": "1 GiB (par défaut)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "Versions de NoMesh",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/it.ts b/launcher/src/locales/it.ts
+index b5bd91d..fe7ade9 100644
+--- a/launcher/src/locales/it.ts
++++ b/launcher/src/locales/it.ts
+@@ -1,4 +1,8 @@
+ export default {
++  "NVIDIA shader heap request": "Richiesta heap shader NVIDIA",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Richiede spazio di indirizzi virtuale al driver, non VRAM fisica. Richiede autorizzazione amministratore e riavvio del gioco.",
++  "1 GiB (default)": "1 GiB (predefinito)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "Versioni NoMesh",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/ko.ts b/launcher/src/locales/ko.ts
+index 77b04be..2b32c1c 100644
+--- a/launcher/src/locales/ko.ts
++++ b/launcher/src/locales/ko.ts
+@@ -1,6 +1,10 @@
+ // Full Korean (ko) launcher translations for VODKA.
+ // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
+ export default {
++  "NVIDIA shader heap request": "NVIDIA 셰이더 힙 요청",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "물리 VRAM이 아닌 드라이버 가상 주소 공간의 크기를 요청합니다. 관리자 승인 및 게임 재시작이 필요합니다.",
++  "1 GiB (default)": "1 GiB (기본값)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "NoMesh 릴리스",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/pl.ts b/launcher/src/locales/pl.ts
+index 582a3ea..48d197f 100644
+--- a/launcher/src/locales/pl.ts
++++ b/launcher/src/locales/pl.ts
+@@ -1,4 +1,8 @@
+ export default {
++  "NVIDIA shader heap request": "Żądanie sterty shaderów NVIDIA",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Żąda przestrzeni adresów wirtualnych sterownika, nie fizycznej pamięci VRAM. Wymaga zgody administratora i ponownego uruchomienia gry.",
++  "1 GiB (default)": "1 GiB (domyślnie)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "Wydania NoMesh",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/pt-BR.ts b/launcher/src/locales/pt-BR.ts
+index af857d2..2bedbc4 100644
+--- a/launcher/src/locales/pt-BR.ts
++++ b/launcher/src/locales/pt-BR.ts
+@@ -1,4 +1,8 @@
+ export default {
++  "NVIDIA shader heap request": "Solicitação de heap de shaders NVIDIA",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Solicita espaço de endereços virtuais do driver, não VRAM física. Requer autorização de administrador e reiniciar o jogo.",
++  "1 GiB (default)": "1 GiB (padrão)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "Versões do NoMesh",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/ru.ts b/launcher/src/locales/ru.ts
+index 361f57b..237f4b7 100644
+--- a/launcher/src/locales/ru.ts
++++ b/launcher/src/locales/ru.ts
+@@ -1,5 +1,9 @@
+ // English keys are also the fallback strings used by the launcher.
+ export default {
++  "NVIDIA shader heap request": "Запрос размера кучи шейдеров NVIDIA",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Запрашивает виртуальное адресное пространство драйвера, а не физическую VRAM. Требуются права администратора и перезапуск игры.",
++  "1 GiB (default)": "1 GiB (по умолчанию)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "Выпуски NoMesh",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/tr.ts b/launcher/src/locales/tr.ts
+index bbecfd5..b87684b 100644
+--- a/launcher/src/locales/tr.ts
++++ b/launcher/src/locales/tr.ts
+@@ -1,4 +1,8 @@
+ export default {
++  "NVIDIA shader heap request": "NVIDIA gölgelendirici öbek isteği",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "Fiziksel VRAM değil, sürücü sanal adres alanı boyutunu ister. Yönetici onayı ve oyunun yeniden başlatılması gerekir.",
++  "1 GiB (default)": "1 GiB (varsayılan)",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "NoMesh sürümleri",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/zh-CN.ts b/launcher/src/locales/zh-CN.ts
+index 3ad7db7..88f102a 100644
+--- a/launcher/src/locales/zh-CN.ts
++++ b/launcher/src/locales/zh-CN.ts
+@@ -1,5 +1,9 @@
+ // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
+ export default {
++  "NVIDIA shader heap request": "NVIDIA 着色器堆请求",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "请求驱动虚拟地址空间大小，而非物理显存。需要管理员授权并重启游戏。",
++  "1 GiB (default)": "1 GiB（默认）",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "NoMesh 发布版本",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/locales/zh-TW.ts b/launcher/src/locales/zh-TW.ts
+index ea770b9..601f2da 100644
+--- a/launcher/src/locales/zh-TW.ts
++++ b/launcher/src/locales/zh-TW.ts
+@@ -1,6 +1,10 @@
+ // Traditional Chinese launcher translations.
+ // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
+ export default {
++  "NVIDIA shader heap request": "NVIDIA 著色器堆積請求",
++  "Requests a driver virtual address space size, not physical VRAM. Requires administrator approval and a game restart.": "請求驅動程式虛擬位址空間大小，而非實體顯示記憶體。需要管理員授權並重新啟動遊戲。",
++  "1 GiB (default)": "1 GiB（預設）",
++  "2 GiB": "2 GiB",
+   "NoMesh releases": "NoMesh 發布版本",
+   "Dittosr": "DittoSR",
+   "Mvfg": "MVFG",
+diff --git a/launcher/src/main.ts b/launcher/src/main.ts
+index eb34670..b783cdc 100644
+--- a/launcher/src/main.ts
++++ b/launcher/src/main.ts
+@@ -2447,7 +2447,7 @@ function drawSettingsTabContent(): void {
+               </button>
+             </div>
+           </div>
+-          ${isNvidiaGpu() ? `<div class="setting-row">
++          ${isNvidiaGpu() ? `${renderFieldByKey('nvShaderHeapMib')}<div class="setting-row">
+             <div class="setting-info">
+               <div class="setting-label-row">
+                 <span class="setting-label">${tx('NVIDIA Driver Shader Profile')}</span>
+diff --git a/launcher/src/types.ts b/launcher/src/types.ts
+index 1f58808..05bc759 100644
+--- a/launcher/src/types.ts
++++ b/launcher/src/types.ts
+@@ -50,6 +50,7 @@ export interface LaunchOptions {
+   subrenderWorkers: number
+   lazyPipelines: boolean
+   prepareMode: 'full' | 'balanced' | 'fast'
++  nvShaderHeapMib: '1024' | '2048'
+   perfOverlay: boolean
+   hidePipelineBanner: boolean
+   autoMinimize: boolean
+diff --git a/launcher/tests/localization.test.mjs b/launcher/tests/localization.test.mjs
+index e590756..0028a2a 100644
+--- a/launcher/tests/localization.test.mjs
++++ b/launcher/tests/localization.test.mjs
+@@ -42,6 +42,13 @@ test('Windows display language, regional aliases and manual overrides', async ()
+   assert.equal(t('toString'), 'toString')
+ })
+ 
++test('NVIDIA shader heap has exactly two persisted choices', async () => {
++  const field = launchFields.find(field => field.key === 'nvShaderHeapMib')
++  assert.equal(field.control, 'select')
++  assert.deepEqual(field.choices, [['1024', '1 GiB (default)'], ['2048', '2 GiB']])
++  assert.ok(read('../src/main.ts').includes("isNvidiaGpu() ? `${renderFieldByKey('nvShaderHeapMib')}"))
++})
++
+ test('Game Default labels only the upscaler and preserves the saved off value', () => {
+   const button = key => segmentedTitleControls[key].find(option => option.value === 'off')
+   assert.equal(button('upscaler').label, 'Game Default (TAAU)')

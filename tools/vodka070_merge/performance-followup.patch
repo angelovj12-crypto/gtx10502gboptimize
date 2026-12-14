@@ -1,0 +1,294 @@
+diff --git a/crates/larp-gpu/src/benchmark.rs b/crates/larp-gpu/src/benchmark.rs
+index 6251971..30d7315 100644
+--- a/crates/larp-gpu/src/benchmark.rs
++++ b/crates/larp-gpu/src/benchmark.rs
+@@ -84,7 +84,11 @@ static MESH_SCOPED: AtomicU64 = AtomicU64::new(0);
+ static MESH_PRUNED: AtomicU64 = AtomicU64::new(0);
+ static MESH_INDEXED: AtomicU64 = AtomicU64::new(0);
+ static MESH_FUSED: AtomicU64 = AtomicU64::new(0);
+-const CPU_NAMES: [&str; 7] = ["submission", "plan_card_order", "late_blocked", "copyback_record", "mesh_batch_record", "heap_upload_send", "descriptor_sweep"];
++const CPU_NAMES: [&str; 12] = [
++    "submission", "plan_card_order", "late_blocked", "copyback_record",
++    "mesh_batch_record", "heap_upload_send", "descriptor_sweep",
++    "sendprep_plan", "list_recycle", "mip_maintenance", "heap_pick_pass", "tile_order_submit",
++];
+ static CPU_NS: [AtomicU64; CPU_NAMES.len()] = [const { AtomicU64::new(0) }; CPU_NAMES.len()];
+ static CPU_CALLS: [AtomicU64; CPU_NAMES.len()] = [const { AtomicU64::new(0) }; CPU_NAMES.len()];
+ 
+@@ -94,7 +98,17 @@ fn cpu_enabled() -> bool {
+ }
+ 
+ #[derive(Clone, Copy)]
+-pub(crate) enum CpuPhase { Submission, Plan, Blocked, Copyback, Mesh, Upload, DescriptorSweep }
++pub(crate) enum CpuPhase {
++    Submission, Plan, Blocked, Copyback, Mesh, Upload, DescriptorSweep,
++    SendPrep, ListRecycle, MipMaintenance, HeapPick, TileOrder,
++}
++
++#[test]
++fn cpu_phase_names_cover_every_counter_in_order() {
++    assert_eq!(CPU_NAMES.len(), CpuPhase::TileOrder as usize + 1);
++    assert_eq!(CPU_NAMES[CpuPhase::Submission as usize], "submission");
++    assert_eq!(CPU_NAMES[CpuPhase::TileOrder as usize], "tile_order_submit");
++}
+ 
+ pub(crate) struct CpuZone {
+     phase: usize,
+diff --git a/crates/larp-gpu/src/copyback.rs b/crates/larp-gpu/src/copyback.rs
+index 70263e2..9bbe3a6 100644
+--- a/crates/larp-gpu/src/copyback.rs
++++ b/crates/larp-gpu/src/copyback.rs
+@@ -224,6 +224,7 @@ pub(crate) fn behind<'a>(
+     moved: &mut Vec<usize>,
+     tail: &mut Option<SubmissionTail<'a>>,
+ ) {
++    let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::Copyback);
+     let Some(&last) = runs.last() else { return };
+     // The textures read through a buffer that the runs' lists wrote.
+     let kept = buffers::written(runs);
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index 7fce2e5..89dc93a 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -5458,6 +5458,7 @@ impl State {
+         let Some(pass) = HeapPass::begin(&FRAME, &WHOLE_PASS, frame) else {
+             return Some(gpu);
+         };
++        let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::HeapPick);
+         let started = std::time::Instant::now();
+         // Diagnostics: the pass is a phase of its own (`crate::vmcalls`).
+         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::HeapPass);
+@@ -5547,7 +5548,7 @@ impl State {
+         // Whether the device was there before the pass: a view that removes
+         // it is named below.
+         static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-        let mut alive = !GONE.load(Ordering::Relaxed) && crate::descriptor::host::device_removed().is_none();
++        let mut alive = !slots.is_empty() && !GONE.load(Ordering::Relaxed) && crate::descriptor::host::device_removed().is_none();
+         for (n, &index) in slots.iter().enumerate() {
+             // For a slot of the sweep's share: whether the title wrote it
+             // since the pass began, and the counts now. Taken before the
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 3fca97c..fae3c3f 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -8813,6 +8813,7 @@ impl Host {
+     /// queue dependencies. Keep the ordering of the two drains even when one
+     /// scatters on graphics and the other uploads on the copy queue.
+     fn heap_send(&self, number: u64, mut prelude: Option<&mut PreludeSends>) {
++        let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::Upload);
+         crate::heapfeed::send(number, |copies| {
+             if self.heap_scatter_send(number, copies, prelude.as_deref_mut()) {
+                 return;
+@@ -11256,6 +11257,7 @@ impl Host {
+     /// wait. Only after the mapping can a later copy wait on its tile fence.
+     /// Every compute submission goes behind the send ([`Host::sends_signal`]).
+     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
++        let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::TileOrder);
+         if unmaps || self.tiles_after_copies() {
+             self.behind_copies(crate::queues::GRAPHICS);
+         }
+@@ -11641,6 +11643,7 @@ impl Host {
+         unique: bool,
+         submitted: Option<std::sync::MutexGuard<'a, [u64; 2]>>,
+     ) -> Option<(std::sync::MutexGuard<'a, [u64; 2]>, Sent)> {
++        let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::Submission);
+         sendprep::begin();
+         let queue = if late { queue } else { crate::queues::GRAPHICS };
+         // Diagnostics, with the fed heap's check: the lists' host queue,
+@@ -13335,7 +13338,9 @@ impl HostList {
+     /// list's last submission finished.
+     fn clear(&self) {
+         self.legacy_buffers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+-        *self.close_trace.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
++        if Self::close_trace_enabled() {
++            *self.close_trace.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
++        }
+         self._alive.used();
+         self.id.store(fresh_id(), Ordering::Relaxed);
+         self.gpu_work.store(GPU_EMPTY, Ordering::Relaxed);
+diff --git a/crates/larp-gpu/src/host/sendprep.rs b/crates/larp-gpu/src/host/sendprep.rs
+index b7dd485..006e963 100644
+--- a/crates/larp-gpu/src/host/sendprep.rs
++++ b/crates/larp-gpu/src/host/sendprep.rs
+@@ -359,8 +359,9 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
+         add(CUT_TWICE, 1);
+         return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
+     }
+-    let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
+-    let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
++    let hosts: Vec<smallvec::SmallVec<[&super::HostList; 4]>> =
++        lists.iter().map(|&l| crate::list::host_lists_of(l).collect()).collect();
++    let counts: Vec<usize> = hosts.iter().map(|lists| lists.len()).collect();
+     let (written, by_copy) = {
+         let line = super::line();
+         (line.written.clone(), line.by_copy.clone())
+@@ -504,7 +505,10 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool
+     }
+     let planning = Instant::now();
+     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
+-    let plan = plan_with(lists, threshold);
++    let plan = {
++        let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::SendPrep);
++        plan_with(lists, threshold)
++    };
+     add(PLAN_US, planning.elapsed().as_micros() as u64);
+     let bounds = match plan.cuts {
+         Cuts::Fallback => return false,
+diff --git a/crates/larp-gpu/src/list.rs b/crates/larp-gpu/src/list.rs
+index a517168..22fff9e 100644
+--- a/crates/larp-gpu/src/list.rs
++++ b/crates/larp-gpu/src/list.rs
+@@ -234,14 +234,13 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
+ /// earlier parts (cut at its value writes and waits), then its current
+ /// one. For a submission that runs them at once, which takes only lists
+ /// without waits.
+-pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
+-    if this.is_null() {
+-        return Vec::new();
+-    }
+-    // SAFETY: the title passes one of our lists, closed: nothing records
+-    // into it.
+-    let list = unsafe { &*this.cast::<List>() };
+-    list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()).collect()
++pub(crate) fn host_lists_of<'a>(this: This) -> impl Iterator<Item = &'a crate::host::HostList> {
++    let list: Option<&'a List> = if this.is_null() {
++        None
++    } else {
++        Some(unsafe { &*this.cast::<List>() })
++    };
++    list.into_iter().flat_map(|list| list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()))
+ }
+ 
+ /// Whether submission of this title list orders the whole batch behind
+@@ -396,6 +395,8 @@ fn spare_list(compute: bool) -> Option<crate::host::HostList> {
+ /// (their allocators with them) and kept for [`fresh_list`] and
+ /// [`spare_list`].
+ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
++    let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::ListRecycle);
++    let ordered = ran.windows(2).all(|pair| pair[0] <= pair[1]);
+     for (i, Detached { host, _uploads, _state }) in lists.into_iter().enumerate() {
+         // The descriptor slots and the upload memory its commands named
+         // (the state cleared as dropping it did, and kept for another).
+@@ -407,7 +408,8 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
+             }
+         }
+         drop(_uploads);
+-        if !ran.contains(&i) {
++        let executed = if ordered { ran.binary_search(&i).is_ok() } else { ran.contains(&i) };
++        if !executed {
+             #[cfg(feature = "diagnostics")]
+             crate::copystat::add(crate::copystat::C::HostListsNotRun, 1);
+             continue;
+diff --git a/crates/larp-gpu/src/mips.rs b/crates/larp-gpu/src/mips.rs
+index f5607ad..f437ed4 100644
+--- a/crates/larp-gpu/src/mips.rs
++++ b/crates/larp-gpu/src/mips.rs
+@@ -2503,7 +2503,14 @@ fn current_compaction_mode() -> CompactionMode {
+ 
+ /// Heap statistics take allocator locks. Check pressure first and sample
+ /// fragmentation without holding up streaming workers on the handles lock.
++const EARLY_COMPACTION_RETRY_FRAMES: u64 = 4;
++
++fn early_compaction_due(frame: u64, next: u64, card_over: bool, always: bool) -> bool {
++    card_over || always || frame >= next
++}
++
+ fn sparse_heaps() -> Option<Vec<u64>> {
++    static NEXT_EARLY: AtomicU64 = AtomicU64::new(0);
+     let always = match current_compaction_mode() {
+         CompactionMode::Off => return None,
+         CompactionMode::UnderPressure | CompactionMode::Worker => false,
+@@ -2511,13 +2518,39 @@ fn sparse_heaps() -> Option<Vec<u64>> {
+     };
+     let figures = crate::cardmem::figures().map(|f| (f, crate::cardmem::compaction_threshold(f)));
+     let card_over = compaction_pressure(figures, always)?;
++    let frame = crate::frame::current();
++    if !early_compaction_due(frame, NEXT_EARLY.load(Relaxed), card_over, always) {
++        return None;
++    }
++    let retry_early = || {
++        if !card_over && !always {
++            NEXT_EARLY.store(frame.saturating_add(EARLY_COMPACTION_RETRY_FRAMES), Relaxed);
++        }
++    };
+     let [_, pooled, all, taken_all] = crate::texheap::block_usage()?;
+     let taken = taken_all.saturating_sub(all.saturating_sub(pooled));
+     if !crate::texheap::compaction_wanted(pooled, taken, crate::texheap::block(), card_over) {
++        retry_early();
+         return None;
+     }
+     let (sparse, free) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS)?;
+-    (!sparse.is_empty() && free > 0).then_some(sparse)
++    if sparse.is_empty() || free == 0 {
++        retry_early();
++        return None;
++    }
++    NEXT_EARLY.store(0, Relaxed);
++    Some(sparse)
++}
++
++#[test]
++fn early_compaction_negative_scan_retries_without_delaying_pressure() {
++    let next = 100 + EARLY_COMPACTION_RETRY_FRAMES;
++    for frame in 100..next {
++        assert!(!early_compaction_due(frame, next, false, false));
++        assert!(early_compaction_due(frame, next, true, false));
++        assert!(early_compaction_due(frame, next, false, true));
++    }
++    assert!(early_compaction_due(next, next, false, false));
+ }
+ 
+ /// Arkenoz's VODKA #1008 moves the scan earlier. Only crossing the actual
+diff --git a/crates/larp-gpu/src/mips/maintenance.rs b/crates/larp-gpu/src/mips/maintenance.rs
+index d043e83..7399287 100644
+--- a/crates/larp-gpu/src/mips/maintenance.rs
++++ b/crates/larp-gpu/src/mips/maintenance.rs
+@@ -41,6 +41,7 @@ pub(super) fn submit(frame: u64) {
+     if LAST_REQUEST.load(Relaxed) == frame {
+         return;
+     }
++    let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::MipMaintenance);
+     let mode = current_compaction_mode();
+     if mode == CompactionMode::Off {
+         if try_trim(&MIPS, &LAST_TRIM, frame) {
+@@ -174,10 +175,19 @@ fn users_all_shown(store: &Store, g: &Group) -> bool {
+     }
+ }
+ 
++fn sparse_ranks(sparse: &[u64]) -> HashMap<u64, usize> {
++    let mut ranks = HashMap::with_capacity(sparse.len());
++    for (rank, &heap) in sparse.iter().enumerate() {
++        ranks.entry(heap).or_insert(rank);
++    }
++    ranks
++}
++
+ fn candidates(lock: &Mutex<Option<Mips>>, sparse: &[u64], caller: Caller) -> Option<Vec<Group>> {
++    let ranks = sparse_ranks(sparse);
+     let mut guard = caller.acquire(lock)?;
+     let m = guard.as_mut()?;
+-    let rank = |heap: u64| sparse.iter().position(|&h| h == heap);
++    let rank = |heap: u64| ranks.get(&heap).copied();
+     let dropped = m
+         .store
+         .drop_where(crate::frame::current(), |s| rank(s.hosted.heap()).is_some());
+diff --git a/crates/larp-gpu/src/mips/maintenance/tests.rs b/crates/larp-gpu/src/mips/maintenance/tests.rs
+index 7f7a120..0ee3a04 100644
+--- a/crates/larp-gpu/src/mips/maintenance/tests.rs
++++ b/crates/larp-gpu/src/mips/maintenance/tests.rs
+@@ -1,5 +1,15 @@
+ use super::*;
+ 
++#[test]
++fn sparse_ranks_match_original_search_including_duplicates() {
++    for heaps in [vec![], vec![7], vec![9, 3, 7, 3], (0..64).rev().collect()] {
++        let ranks = sparse_ranks(&heaps);
++        for heap in 0..70 {
++            assert_eq!(ranks.get(&heap).copied(), heaps.iter().position(|&h| h == heap));
++        }
++    }
++}
++
+ const NAME: Name = Name {
+     path: 3,
+     index: 2,
