@@ -1,0 +1,438 @@
+diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
+index a3777cc..b92d67a 100644
+--- a/apps/larp/src/run.rs
++++ b/apps/larp/src/run.rs
+@@ -47,7 +47,7 @@ pub fn run(
+     let images = cfg.cache_subdir("images")?;
+     larp_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+     // Our replacement shaders, before the title starts.
+-    larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
++    larp_hle::modules::d3d12x::shader_replace::open_gameplay().map_err(anyhow::Error::msg)?;
+     // DirectStorage's decoded results, beside the translations.
+     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
+     let image = larp_loader::load(&prepared, &images)?;
+diff --git a/crates/larp-gpu/src/descriptor/host.rs b/crates/larp-gpu/src/descriptor/host.rs
+index 4469372..4475ccd 100644
+--- a/crates/larp-gpu/src/descriptor/host.rs
++++ b/crates/larp-gpu/src/descriptor/host.rs
+@@ -397,7 +397,7 @@ pub(crate) fn probe_view_limit() {
+         // The replacement lighting shaders use the portable heap's fixed slots.
+         // On Radeon, translating for the larger heap also crashes amdxc64
+         // on RT resolves (vodka-rdna 1e96b93). Other drivers keep the probe.
+-        let probe = probe_large_heap(
++        let probe = !crate::shader_replace::compact_views() && probe_large_heap(
+             crate::host::on_wine(),
+             larp_shader::emit::host_is_amd(),
+             std::env::var("LARP_UNCAPPED_VIEWS").ok().as_deref(),
+@@ -414,10 +414,11 @@ pub(crate) fn probe_view_limit() {
+         );
+         larp_shader::emit::set_view_heap_limit(views - 1);
+         let end = title_end(views);
+-        tracing::debug!(
++        let (singles, staged) = view_reservations();
++        tracing::info!(
+             title_slots = end,
+-            "descriptor tables as lists of view slots: the title's slots end at {end}, a null slot; {SINGLES} single \
+-             slots and {STAGED} staged views follow"
++            "descriptor tables as lists of view slots: the title's slots end at {end}, a null slot; {singles} single \
++             slots and {staged} staged views follow"
+         );
+         larp_shader::emit::set_view_title_limit(end);
+     });
+@@ -439,8 +440,31 @@ const STAGED: u32 = 1 << 18;
+ /// an index a shader computes into the heap past the title's reads
+ /// (`larp_shader::emit::set_view_title_limit`); the single slots and
+ /// the staged views follow it.
++fn view_reservations_for(compact: bool) -> (u32, u32) {
++    if compact { (1 << 15, 1 << 16) } else { (SINGLES, STAGED) }
++}
++
++fn view_reservations() -> (u32, u32) {
++    view_reservations_for(crate::shader_replace::compact_views())
++}
++
++fn title_end_for(size: u32, compact: bool) -> u32 {
++    let (singles, staged) = view_reservations_for(compact);
++    size.saturating_sub(2 + singles + staged)
++}
++
+ pub(super) fn title_end(size: u32) -> u32 {
+-    size.saturating_sub(2 + SINGLES + STAGED)
++    title_end_for(size, crate::shader_replace::compact_views())
++}
++
++#[test]
++fn compact_view_layout_keeps_distinct_null_and_dynamic_regions() {
++    assert_eq!(title_end_for(PORTABLE_VIEWS, false), 606_782);
++    assert_eq!(title_end_for(UNCAPPED_VIEWS, false), 1_703_934);
++    let end = title_end_for(PORTABLE_VIEWS, true);
++    let (singles, staged) = view_reservations_for(true);
++    assert_eq!((end, end + 1), (901_694, 901_695));
++    assert_eq!(end + 1 + singles + staged, PORTABLE_VIEWS - 1);
+ }
+ 
+ /// Diagnostics: the highest title slot a device call wrote (plus one; 0:
+@@ -484,7 +508,8 @@ impl HostHeap {
+         };
+         // A view heap: a null slot, the single slots and the staged views
+         // past the title's.
+-        let extra = if sampler { 0 } else { 1 + SINGLES + STAGED };
++        let (singles, staged) = view_reservations();
++        let extra = if sampler { 0 } else { 1 + singles + staged };
+         // A view heap ends at the null slot shaders clamp view indices to
+         // (`probe_view_limit`), whatever the title's own count: the title's
+         // slots, then the lists' ones, then null up to and with that slot.
+@@ -608,14 +633,14 @@ impl HostHeap {
+             (0, count)
+         } else {
+             let end = if null == 0 { count } else { title_end(size) };
+-            (SINGLES, end + 1)
++            (singles, end + 1)
+         };
+         #[cfg(feature = "diagnostics")]
+-        let slots_end = if sampler { count } else { dynamic_base + SINGLES + STAGED };
++        let slots_end = if sampler { count } else { dynamic_base + singles + staged };
+         // `kept` covers title slots, `title_null`, and dynamic `SINGLES`; the
+         // `STAGED` region holds its own resources in `super::stage::Staged`
+         // and never touches `HostHeap::kept`.
+-        let kept_len = if sampler { count } else { dynamic_base + SINGLES };
++        let kept_len = if sampler { count } else { dynamic_base + singles };
+         // The dynamic slots that are never handed out.
+         let fixed = if cfg!(feature = "diagnostics") && larp_shader::emit::loop_report() { 2 } else { 1 };
+         let h = HostHeap {
+@@ -672,9 +697,9 @@ impl HostHeap {
+         tracing::debug!(ms = started.elapsed().as_millis(), "host descriptor heap: its slots made null");
+         if !sampler {
+             let shifts = h.shifts.as_ref().map(|s| s.1.clone());
+-            super::stage::use_region(&h.heap, h.cpu, h.step, dynamic_base + SINGLES, STAGED, shifts);
++            super::stage::use_region(&h.heap, h.cpu, h.step, dynamic_base + singles, staged, shifts);
+             #[cfg(feature = "diagnostics")]
+-            crate::shows::heap(h.cpu, h.step, [dynamic_base, dynamic_base + SINGLES, slots_end]);
++            crate::shows::heap(h.cpu, h.step, [dynamic_base, dynamic_base + singles, slots_end]);
+             #[cfg(feature = "diagnostics")]
+             crate::loopreport::show(&h, dynamic_base);
+         }
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index fe292ed..e9c3c14 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -2010,6 +2010,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
+         // SAFETY: a plain query.
+         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
+             removed = true;
++            tracing::error!(reason = %e, "device removal detected; collecting diagnostic context");
+             text.push_str(&format!("; device removed: {e}"));
+             if dred_on() && !["; page fault", "; breadcrumbs", "; no device-removed data", "; no breadcrumbs"].iter().any(|marker| text.contains(marker)) {
+                 text.push_str(&host.removal_data(&[]));
+@@ -13235,9 +13236,13 @@ impl HostList {
+         let Some(bufs) = crate::mesh_emu::buffers() else {
+             return;
+         };
+-        let mut barriers = Vec::new();
+-        for i in 0..bufs.slot_count() {
++        let mut barriers = smallvec::SmallVec::<[(&ID3D12Resource, D3D12_RESOURCE_STATES, D3D12_RESOURCE_STATES); 16]>::new();
++        let mut used = out_mask | ind_mask | map_mask | compact_mask;
++        while used != 0 {
++            let i = used.trailing_zeros() as usize;
+             let bit = 1u64 << i;
++            used &= !bit;
++            if i >= bufs.slot_count() { break; }
+             let slot = bufs.slot(i);
+             if (out_mask & bit) != 0 {
+                 barriers.push((
+diff --git a/crates/larp-gpu/src/host/copy_stream.rs b/crates/larp-gpu/src/host/copy_stream.rs
+index b02ce99..45ae395 100644
+--- a/crates/larp-gpu/src/host/copy_stream.rs
++++ b/crates/larp-gpu/src/host/copy_stream.rs
+@@ -58,9 +58,27 @@ fn interleaved(n: usize, upload: &impl Fn(usize) -> Upload) -> bool {
+     true
+ }
+ 
++fn unordered_disjoint(n: usize, upload: &impl Fn(usize) -> Upload) -> Option<Vec<CopySpan>> {
++    if n > 64 { return None; }
++    let mut ranges = smallvec::SmallVec::<[(usize, u64, usize, u64); 64]>::new();
++    for i in 0..n {
++        let c = upload(i);
++        let end = c.at.checked_add(c.len)?;
++        if c.len == 0 { return None; }
++        ranges.push((c.to, c.at, i, end));
++    }
++    ranges.sort_unstable();
++    if ranges.windows(2).any(|pair| pair[0].0 == pair[1].0 && pair[0].3 > pair[1].1) {
++        return None;
++    }
++    Some(ranges.into_iter().map(|(_, from, copy, to)| CopySpan { copy, from, to }).collect())
++}
++
+ pub(super) fn prepare(n: usize, upload: impl Fn(usize) -> Upload) -> Plan {
+     if linear(n, &upload) || (n >= 16 && interleaved(n, &upload)) {
+         Plan::Direct(n)
++    } else if let Some(spans) = unordered_disjoint(n, &upload) {
++        Plan::Spans(spans)
+     } else {
+         Plan::Spans(copy_spans((0..n).map(|i| {
+             let c = upload(i);
+@@ -127,6 +145,21 @@ fn emit(
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn unordered_disjoint_uploads_keep_sorted_coalescing_and_overlap_falls_back() {
++        let info = |index| Upload {
++            to: 1, from: 2, at: [16, 0, 8][index], offset: [16, 0, 8][index], len: 8, class: 0,
++        };
++        let plan = prepare(3, info);
++        assert!(unordered_disjoint(3, &info).is_some());
++        let mut sent = Vec::new();
++        plan.emit(info, |i, at, _, n| sent.push((i, at, n)));
++        assert_eq!(sent, [(1, 0, 24)]);
++        for len in [0, 9] {
++            assert!(unordered_disjoint(3, &|i| { let mut c = info(i); c.len = len; c }).is_none());
++        }
++    }
++
+     #[test]
+     fn direct_uploads_fold_only_matching_adjacent_ranges() {
+         let info = |index| Upload {
+@@ -191,3 +224,35 @@ mod tests {
+         assert_eq!(sent, [(12, 24, 48, 2), (14, 26, 56, 4)]);
+     }
+ }
++
++#[cfg(test)]
++#[test]
++#[ignore = "CPU-only synthetic timings; no FPS prediction"]
++fn synthetic_unordered_upload_planning() {
++    use std::hint::black_box;
++    use std::time::Instant;
++    fn old(n: usize, u: &impl Fn(usize) -> Upload) -> Plan {
++        if linear(n, u) || (n >= 16 && interleaved(n, u)) { Plan::Direct(n) }
++        else { Plan::Spans(copy_spans((0..n).map(|i| { let c = u(i); (c.to, c.at, c.len) }))) }
++    }
++    for n in [4usize, 16, 32, 64] {
++        let uploads: Vec<_> = (0..n).map(|i| {
++            let at = ((i * 13 + 3) % n * 32) as u64;
++            Upload { to: 1, from: 2, at, offset: at, len: 16, class: 0 }
++        }).collect();
++        let u = |i: usize| black_box(uploads[i]);
++        assert!(unordered_disjoint(n, &u).is_some());
++        let collect = |p: Plan| { let mut v = Vec::new(); p.emit(&u, |i, at, off, len| v.push((i,at,off,len))); v };
++        assert_eq!(collect(old(n, &u)), collect(prepare(n, &u)));
++        let iterations = 200_000;
++        let run = |candidate| {
++            let start = Instant::now();
++            for _ in 0..iterations { black_box(if candidate { prepare(n, &u) } else { old(n, &u) }); }
++            start.elapsed().as_nanos() as f64 / iterations as f64
++        };
++        let mut a = vec![]; let mut b=vec![];
++        for _ in 0..5 { a.push(run(false)); b.push(run(true)); }
++        a.sort_by(f64::total_cmp); b.sort_by(f64::total_cmp);
++        println!("n={n} baseline={:.1} ns candidate={:.1} ns", a[2], b[2]);
++    }
++}
+diff --git a/crates/larp-gpu/src/mesh_emu.rs b/crates/larp-gpu/src/mesh_emu.rs
+index dfa65f6..7554779 100644
+--- a/crates/larp-gpu/src/mesh_emu.rs
++++ b/crates/larp-gpu/src/mesh_emu.rs
+@@ -1292,7 +1292,7 @@ pub(crate) fn transitions(
+     list: &ID3D12GraphicsCommandList,
+     items: &[(&ID3D12Resource, D3D12_RESOURCE_STATES, D3D12_RESOURCE_STATES)],
+ ) {
+-    let mut barriers = Vec::with_capacity(items.len());
++    let mut barriers: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = smallvec::SmallVec::with_capacity(items.len());
+     for &(resource, before, after) in items {
+         if before == after {
+             continue;
+diff --git a/crates/larp-gpu/src/pipeline/blobs.rs b/crates/larp-gpu/src/pipeline/blobs.rs
+index 7ddd3fa..0a45940 100644
+--- a/crates/larp-gpu/src/pipeline/blobs.rs
++++ b/crates/larp-gpu/src/pipeline/blobs.rs
+@@ -1273,11 +1273,15 @@ pub(super) fn report_cache_reuse(checkpoint: &'static str) {
+ 
+ /// Checkpoint a short startup even if the next sweep or normal exit
+ /// never happens. The progress thread never waits for disk I/O.
+-pub(super) fn startup_drained() {
++pub(super) fn checkpoint(checkpoint: &'static str) {
+     if metadata_pending() {
+         request_save();
+     }
+-    report_cache_reuse("startup");
++    report_cache_reuse(checkpoint);
++}
++
++pub(super) fn startup_drained() {
++    checkpoint("startup");
+ }
+ 
+ fn request_save() {
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+index cdac4bf..8e031df 100644
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -1945,7 +1945,7 @@ pub fn wait_until_all_made() {
+     sync_driver_compiler_priority(false);
+     super::shed_dxil();
+     let held_ms = began.elapsed().as_millis() as u64;
+-    super::blobs::report_cache_reuse("render phases");
++    super::blobs::checkpoint("render phases");
+     tracing::info!(
+         queued_at_its_start = waiting,
+         ms = held_ms,
+diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
+index 2b15ebe..62dca4e 100644
+--- a/crates/larp-gpu/src/shader_replace.rs
++++ b/crates/larp-gpu/src/shader_replace.rs
+@@ -185,7 +185,7 @@ const SHADOW: ReplacementKey = (ReplacementHash(0x191e_caed_66ee_a3b1), "compute
+ const FACE_RIG: ReplacementKey = (ReplacementHash(0x0aa7_9340_9479_4dbf), "compute");
+ 
+ fn face_rig_supported(amd: bool, wine: bool, wave: u32, null: u32, heap_view: u32) -> bool {
+-    amd && wine && wave == 64 && null == 999_999 && heap_view == 606_783
++    amd && wine && wave == 64 && null == 999_999 && (heap_view == 606_783 || (compact_views() && heap_view == 901_695))
+ }
+ 
+ // #939 (ly05010419, LarpCity #5603): only bypass the Blackwell workaround
+@@ -289,8 +289,135 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
+ /// Reads the folder, once. Called at the start of `larp run` and
+ /// `translate`, before any program is translated; each stops on the error,
+ /// which names the folders looked for.
++const COMPACT_MARKER: &str = "compact-layout-v1.txt";
++const COMPACT_LAYOUT: &str = "1000000,901694,901695,32768,65536";
++static COMPACT_ACTIVE: OnceLock<bool> = OnceLock::new();
++
++pub(crate) fn compact_views() -> bool {
++    COMPACT_ACTIVE.get().copied().unwrap_or(false)
++}
++
+ pub fn open() -> Result<(), String> {
+-    FOLDER.get_or_init(|| folder().and_then(|dir| read(&dir))).as_ref().map(|_| ()).map_err(Clone::clone)
++    open_for(false)
++}
++
++pub fn open_gameplay() -> Result<(), String> {
++    open_for(true)
++}
++
++fn open_for(gameplay: bool) -> Result<(), String> {
++    let requested = std::env::var("LARP_COMPACT_VIEWS").as_deref() == Ok("1");
++    if requested && !gameplay {
++        return Err("LARP_COMPACT_VIEWS is only supported for gameplay; unset it for offline translation".into());
++    }
++    FOLDER.get_or_init(|| {
++        let dir = folder()?;
++        if dir.join(COMPACT_MARKER).exists() {
++            return Err("LARP_SHADER_REPLACE must name the normal parent pack, not its compact-views child".into());
++        }
++        if !requested {
++            return read(&dir);
++        }
++        let packed = dir.join("compact-views");
++        validate_compact_pack(&dir, &packed)?;
++        let before = REFUSED.load(Relaxed);
++        let replacements = read(&packed)?;
++        if REFUSED.load(Relaxed) != before {
++            return Err("compact-views contains refused shader replacements".into());
++        }
++        let _ = COMPACT_ACTIVE.set(true);
++        tracing::info!(folder = %packed.display(), layout = COMPACT_LAYOUT, "experimental compact view heap enabled");
++        Ok(replacements)
++    }).as_ref().map(|_| ()).map_err(Clone::clone)
++}
++
++fn compact_inventory(dir: &Path) -> Result<Vec<(String, String)>, String> {
++    let mut entries = Vec::new();
++    for sub in ["", "no-ray", "nvidia-od"] {
++        let at = dir.join(sub);
++        for entry in std::fs::read_dir(&at).map_err(|e| format!("{}: {e}", at.display()))? {
++            let path = entry.map_err(|e| e.to_string())?.path();
++            let ext = path.extension().and_then(|v| v.to_str());
++            if !path.is_file() || !matches!(ext, Some("dxil" | "views" | "interface")) { continue; }
++            let name = path.file_name().and_then(|v| v.to_str()).ok_or("non-UTF8 shader name")?;
++            let name = if sub.is_empty() { name.to_owned() } else { format!("{sub}/{name}") };
++            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
++            let fingerprint = if ext == Some("dxil") {
++                if bytes.len() < 32 || &bytes[..4] != b"DXBC" { return Err(format!("{name}: invalid DXIL header")); }
++                let digest = larp_shader::emit::container_digest(&bytes);
++                if bytes[4..20] != digest { return Err(format!("{name}: invalid DXIL digest")); }
++                format!("{}:{}", bytes.len(), digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
++            } else {
++                bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
++            };
++            entries.push((name, fingerprint));
++        }
++    }
++    entries.sort_unstable();
++    Ok(entries)
++}
++
++fn compact_manifest(normal: &[(String, String)], compact: &[(String, String)]) -> Result<String, String> {
++    if normal.is_empty() || normal.len() != compact.len() ||
++        normal.iter().zip(compact).any(|((a, x), (b, y))| a != b || (!a.ends_with(".dxil") && x != y)) {
++        return Err("compact-views and normal pack have different files or binding metadata".into());
++    }
++    if !normal.iter().any(|(name, _)| name.starts_with("no-ray/") && name.ends_with(".dxil")) ||
++        !normal.iter().any(|(name, _)| name == "nvidia-od/191ecaed66eea3b1.compute.dxil") {
++        return Err("compact-views needs no-ray and NVIDIA shadow variants".into());
++    }
++    let mut result = format!("{COMPACT_LAYOUT}\n");
++    for ((name, normal), (_, compact)) in normal.iter().zip(compact) {
++        use std::fmt::Write;
++        let _ = writeln!(result, "{name} {normal} {compact}");
++    }
++    Ok(result)
++}
++
++fn validate_compact_pack(normal: &Path, compact: &Path) -> Result<(), String> {
++    if ["heap-2097152", "no-ray/heap-2097152", "nvidia-od/heap-2097152"].iter().any(|name| compact.join(name).exists()) {
++        return Err("compact-views must not contain wide-heap variants".into());
++    }
++    let marker = compact.join(COMPACT_MARKER);
++    let actual = std::fs::read_to_string(&marker)
++        .map_err(|e| format!("compact views requires a generated pack at {}: {e}", marker.display()))?;
++    let expected = compact_manifest(&compact_inventory(normal)?, &compact_inventory(compact)?)?;
++    if actual != expected {
++        return Err("compact-views pack is stale or incomplete; rebuild against the current normal pack".into());
++    }
++    Ok(())
++}
++
++#[test]
++fn compact_generated_pack_is_complete_and_loadable() {
++    let Some(root) = std::env::var_os("LARP_COMPACT_TEST_PACK").map(PathBuf::from) else { return };
++    let compact = root.join("compact-views");
++    validate_compact_pack(&root, &compact).unwrap();
++    let before = REFUSED.load(Relaxed);
++    let files = read(&compact).unwrap();
++    assert!(!files.files.is_empty());
++    assert!(files.files.values().any(|f| f.no_ray.is_some()));
++    assert!(files.files.values().all(|f| f.wide.is_none() && f.no_ray_wide.is_none()));
++    assert_eq!(REFUSED.load(Relaxed), before);
++}
++
++#[test]
++fn compact_manifest_rejects_missing_and_modified_binding_metadata() {
++    let normal = vec![
++        ("a.dxil".into(), "a".into()),
++        ("a.views".into(), "01".into()),
++        ("no-ray/b.dxil".into(), "b".into()),
++        ("nvidia-od/191ecaed66eea3b1.compute.dxil".into(), "c".into()),
++    ];
++    let mut compact = normal.clone();
++    compact[0].1 = "d".into();
++    assert!(compact_manifest(&normal, &compact).is_ok());
++    compact[1].1 = "02".into();
++    assert!(compact_manifest(&normal, &compact).is_err());
++    assert!(compact_manifest(&normal, &normal[..3]).is_err());
++    assert_ne!(compact_manifest(&normal, &normal).unwrap(), compact_manifest(&normal, &{
++        let mut other = normal.clone(); other[0].1 = "e".into(); other
++    }).unwrap());
+ }
+ 
+ /// The usable files, read by [`open`] at the start.
+@@ -459,6 +586,7 @@ fn read(dir: &Path) -> Result<Replacements, String> {
+     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
+         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
+     for path in paths {
++        if path.file_name().is_some_and(|v| v == COMPACT_MARKER) { continue; }
+         if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|n| retired(n)) {
+             tracing::info!(file = %path.display(), "shader replacement {name} is retired; the translation is used");
+             continue;

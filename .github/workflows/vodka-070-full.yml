@@ -16,6 +16,8 @@ on:
       - 'tools/test-memory-lifecycle.py'
       - 'tools/perf-compare.py'
       - 'tools/test-perf-compare.py'
+      - 'tools/build-compact-views.py'
+      - 'tools/test-build-compact-views.py'
       - 'tools/vodka070_merge/**'
       - '.github/workflows/vodka-070-full.yml'
   workflow_dispatch:
@@ -47,7 +49,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 581e5ec11b0a403d183a7777c8e4283224f40729
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 3e8c4a93a99c020b7d4357335373422b2044942e
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -73,11 +75,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp --test untranslated_replacements
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Experimental compact descriptor pack
+        working-directory: vodka-integration
+        run: |
+          python ../tools/test-build-compact-views.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dxc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "x64\dxc.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dxc) { throw "DXC not found" }
+          python ../tools/build-compact-views.py --source . --normal target/shader-replace --dxc $dxc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:LARP_COMPACT_TEST_PACK = (Resolve-Path target/shader-replace).Path
+          cargo test --locked -p larp-gpu --lib compact_generated_pack_is_complete_and_loadable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: GPU regression tests
         working-directory: vodka-integration
         env:
           LARP_D3D12_DEBUG: 1
         run: |
+          cargo test --locked -p larp-gpu --lib compact_view_layout_keeps_distinct_null_and_dynamic_regions
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib compact_manifest_rejects_missing_and_modified_binding_metadata
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib unordered_disjoint_uploads_keep_sorted_coalescing_and_overlap_falls_back
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib mesh_batch_masks_match_previous_selection
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib cpu_shard_totals_preserve_cumulative_counts
@@ -260,7 +280,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 581e5ec11b0a403d183a7777c8e4283224f40729
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 3e8c4a93a99c020b7d4357335373422b2044942e
       - uses: pnpm/action-setup@v4
         with:
           version: 10

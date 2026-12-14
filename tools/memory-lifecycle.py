@@ -37,21 +37,28 @@ def decode(data):
 def sample_sessions(data):
     text = re.sub(r"\x1b\[\s*[\d;\s]*m", "", decode(data))
     sessions = []
+    new_runtime = False
     # The launcher tags runtime records; bare console logs omit the tag.
     record_start = r"(?=^(?:\[(?:stdout|stderr)\][ \t]+)?\d{4}-\d{2}-\d{2}T)"
     for block in re.split(record_start, text, flags=re.M):
         block = re.sub(r"\s+", " ", block)
+        if re.search(r"\bvodka: vodka build\b", block):
+            new_runtime = True
         match = re.search(r"session watch .*?minute (\d+):", block)
         if not match:
             continue
         minute = int(match[1])
         # The minute counter starts over when the runtime restarts.
-        if not sessions or minute <= sessions[-1][-1]["minute"]:
+        if new_runtime or not sessions or minute <= sessions[-1][-1]["minute"]:
             sessions.append([])
+        new_runtime = False
         point = {"minute": minute}
         fps = re.search(r"in the world ([\d.]+) fps", block)
         if fps:
             point["fps"] = float(fps[1])
+            waiting = re.search(r"in the world [\d.]+ fps with ([\d.]+) ms a frame waiting for the GPU", block)
+            if waiting:
+                point["gpu_wait_ms"] = float(waiting[1])
         for key, label in FIELDS.items():
             pattern = r"\s*".join(re.escape(c) for c in label)
             found = re.search(pattern + r"\s+(-?\d+)", block)
@@ -71,7 +78,7 @@ def report(points, warmup=10, window=10):
         return {"status": "insufficient_post_warmup_samples", "samples": len(eligible)}
     first, last = eligible[:window], eligible[-window:]
     metrics = {}
-    for key in ["fps", *FIELDS]:
+    for key in ["fps", "gpu_wait_ms", *FIELDS]:
         a = [p[key] for p in first if key in p]
         b = [p[key] for p in last if key in p]
         if len(a) < window // 2 or len(b) < window // 2:

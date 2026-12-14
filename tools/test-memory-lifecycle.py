@@ -61,6 +61,16 @@ class LifecycleTest(unittest.TestCase):
             [{"minute": 1, "fps": 10.2, "retire_objects": 42}],
         ])
 
+    def test_explicit_restart_with_increasing_minute_and_gpu_wait(self):
+        log = (b"[stderr] 2026-12-14T01:00:00Z INFO vodka: vodka build build=one\n"
+               b"[stderr] 2026-12-14T01:01:00Z INFO session watch (on): minute 1: "
+               b"in the world 20.0 fps with 8.5 ms a frame waiting for the GPU\n"
+               b"[stderr] 2026-12-14T02:00:00Z INFO vodka: vodka build build=two\n"
+               b"[stderr] 2026-12-14T02:02:00Z INFO session watch (on): minute 2: "
+               b"in the world 19.0 fps with 10.0 ms a frame waiting for the GPU\n")
+        self.assertEqual(mod.sample_sessions(log), [[{"minute": 1, "fps": 20.0, "gpu_wait_ms": 8.5}],
+                                                    [{"minute": 2, "fps": 19.0, "gpu_wait_ms": 10.0}]])
+
     def test_long_session_plateau_and_retained_memory(self):
         points = [{"minute": i, "fps": 20, "local_mib": 6000,
                    "alias_retired_mib": i * 10, "retire_objects": 4}
