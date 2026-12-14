@@ -26,12 +26,20 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - Shader cache hashes the changed source files automatically; no old binary cache can mask the change. GPU validation is still required.
 - 257 shader tests pass, 7 ignored. Replayed source tree `0673b0aa5dde4225a562874a61b452967c77dbff` matches the independent staged tree. The preceding particle/launcher checkpoint passed Windows-target Rust type checking of both larp-gpu and larp-hle (including test code), with native C/DXC build scripts bypassed only in a separate scratch worktree; this is not a native build or runtime test.
 
+## Texture and pager checkpoint
+
+- Thick 3D textures now repeat the mip chain per depth slab, and a placed volume rebases depth with its mip instead of retaining the full depth. Preserve descriptor filler and existing NoMesh range checks.
+- In-place streamed uploads publish only confirmed complete subresources; CPU readers keep a submitted texture while a compaction copy is pending. Adopt upstream allocation worker and maintenance queue, including bounded pressure-aware compaction and nonblocking trim.
+- Count budget refusals separately from space refusals; an elastic budget growth does not spuriously reduce quality, and shrink rechecks title allocations under its lock. Keep NoMesh stream margin, paging-stall threshold and heap credit policy. Log worst headroom and cumulative refusals across the summary window.
+- Placed texture lookup caches canonical keys per thread; retain original shared map ownership.
+- Replayed source tree `34480d02dd6b1beeee9fb5d4a790b167de06ca66` matches the staged tree. Formats: 85 passed / 2 ignored. Six pure pressure/budget-window regression tests executed directly from the source definitions on Linux; all passed. Windows target Rust type checking (GPU/HLE including test code) passes with scratch-only C/DXC bypasses as above. No native binaries or GPU tests have been run.
+
 ## Remaining integration and audit gates
 
 - GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
 - Shader translator: remaining AMD heap descriptor/nonuniform and water ray-query corrections require matching GPU descriptor semantics; retain NoMesh native/emulated mesh, barycentric fallback, quad masks and precision policy.
 - FSR/DLSS and generation: upstream reset carry and list disposal must coexist with XeSS, Ditto, MVFG and NoMesh temporal epochs.
-- Paging/texture: combine upstream complete-slice visibility and disjoint refusal counters with NoMesh headroom/GCN constraints, then validate 3D volume rebasing.
+- Paging/texture: native Windows and real GPU validation (particularly constrained Radeon/GCN, long sessions and 3D volume rebasing) remain.
 - Host and pipeline cache: preserve explicit adapter selection, legacy barriers, no-ray and no-mesh capability fallback; adapt newer worker/cache APIs without discarding the previous guards.
 - Launcher: Windows native check and device validation remain; shader-prep protocol requires corresponding GPU cache migration.
 
