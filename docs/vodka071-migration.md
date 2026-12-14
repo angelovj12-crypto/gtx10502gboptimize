@@ -48,6 +48,14 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - Remove duplicate FrameWarp publication. Preserve the existing FSR history and invalidate it if the runtime API is missing.
 - Three pure recording/reset tests and the three FSR history tests pass on CPU. Windows-target GPU/HLE Rust type checking including test code passes with the previously described scratch-only native build bypass. Deterministic replay matches staged source tree `affc2470d3bddbb4999cf51a77f801ade5a618cf`.
 
+## HLE audio, storage and async lifetime checkpoint
+
+- Backported APU/DSP worker pool sizing and opt-in timing, bounded DSP in-flight blocks with a condition variable, and nonfinite/in-place convolution fixes. Retain NoMesh dry-input fallback and exception containment; adapt its existing overlap regression to the new block state.
+- DirectStorage separates active staging from idle retained buffers, shares bounded read/inflate scratch storage, improves lane fairness and wakes blocked readers when budget or lane state changes. Adopt the upstream truncated-file and provider lifetime regression cases.
+- XAsync keeps provider blocks and queue accounting alive until callbacks/cleanup finish, including nested callbacks and caller-block reuse. Preserve the current saves and NoMesh host behavior.
+- Windows-target GPU/HLE Rust type checking with tests passes using the scratch-only native build bypass described above. Three standalone scratch-buffer tests pass. Native CI additionally selects DSP, APU worker, DirectStorage and XAsync tests.
+- Deterministic replay and staging both yield source tree `3545ebcccb0634fe35310d9413bc5e8fa42e4df7`.
+
 ## Remaining integration and audit gates
 
 - GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
