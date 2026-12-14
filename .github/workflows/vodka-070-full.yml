@@ -45,7 +45,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree e90e6c0e674f03f0e867db4d4140ee9f363d9775
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree f27193039c938b96829419fcbc432210a240f063
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -234,7 +234,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree e90e6c0e674f03f0e867db4d4140ee9f363d9775
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree f27193039c938b96829419fcbc432210a240f063
       - uses: pnpm/action-setup@v4
         with:
           version: 10

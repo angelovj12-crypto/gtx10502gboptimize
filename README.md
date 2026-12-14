@@ -1,12 +1,12 @@
 # Vodka NoMesh
 
-[**Download v0.8.5 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.5) · [Release notes](docs/releases/v0.8.5.md) · [Previous release v0.8.4](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.4)
+[**Download v0.8.6 for Windows x64**](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.6) · [Release notes](docs/releases/v0.8.6.md) · [Previous release v0.8.5](https://github.com/cgz12345/larp-nomesh-patch/releases/tag/v0.8.5)
 
 Vodka NoMesh translates mesh shader work into compute and raster passes for Direct3D 12 GPUs without native mesh shaders. It also includes compatibility paths for missing barycentrics and ray tracing.
 
 | Choose | When to use it | Executable |
 | --- | --- | --- |
-| **Vodka v0.8.5** · latest public release | Vodka 0.7.0 runtime, Radeon lighting changes and Mesh batch optimizations. Keep v0.8.4 available for rollback. | `vodka.exe` |
+| **Vodka NoMesh v0.8.6** | Full Vodka 0.7.1 runtime and launcher integration, refreshed shader replacements and stability fixes. Keep v0.8.5 available for rollback. | `vodka.exe` |
 | [LARP v0.7.0](https://github.com/cgz12345/larp-nomesh-patch/tree/larp-patch) | Use the original LARP release if it runs better on your system or you need a comparison. | `larp.exe` |
 
 > **v0.7.1 was withdrawn** after reports of crashes and rendering regressions. I released it without enough gameplay testing, and I’m sorry for the time you spent troubleshooting. Please keep your saves and shader cache when changing versions.
@@ -41,9 +41,9 @@ $env:LARP_NO_LIVE_QUADS='35dff73759428365,43fc2af1f70920f1,59b1ba494f18c894,b375
 
 This is a temporary, session-only workaround, not a new release. To undo it, close the game, launcher and PowerShell, then launch normally. AMD users should keep the original compatibility defaults.
 
-## v0.8.5 testing
+## v0.8.6 testing
 
-Use [the tagged source](https://github.com/cgz12345/larp-nomesh-patch/tree/v0.8.5) for this build. Follow its **Build from source** section. The Windows package includes matching shader replacements. Keep AMD shader defaults. If lighting or performance regresses, please include the same location, settings, base FPS and a redacted log in your report. Long-session stability and RDNA 1 visuals still need confirmation.
+Use [the tagged source](https://github.com/cgz12345/larp-nomesh-patch/tree/v0.8.6) for this build. Follow its **Build from source** section. The Windows package includes matching shader replacements. Keep AMD shader defaults. If lighting or performance regresses, please include the same location, settings, base FPS and a redacted log in your report. Long-session stability and RDNA 1 visuals still need confirmation.
 
 ## ❤️ Contributors wanted — PRs are welcome!
 
@@ -55,7 +55,7 @@ Use [the tagged source](https://github.com/cgz12345/larp-nomesh-patch/tree/v0.8.
 
 I don't have an AMD card myself, so any help with the [RDNA1 lighting issue](https://github.com/cgz12345/larp-nomesh-patch/issues/73) would be really appreciated! Feel free to try fixing it yourself or with your AI assistant and send a PR. Even a small fix or a useful idea helps.
 
-The next version is being developed on [`vodka-performance-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-performance-dev). You can find the [investigation notes](https://github.com/cgz12345/larp-nomesh-patch/blob/vodka-performance-dev/docs/rdna1-lighting-followup.md) here. No coding experience? That's fine too — just playing and sharing feedback helps a lot.
+The Vodka 0.7.1 integration is developed on [`vodka-latest-audit-dev`](https://github.com/cgz12345/larp-nomesh-patch/tree/vodka-latest-audit-dev). You can find the [investigation notes](https://github.com/cgz12345/larp-nomesh-patch/blob/vodka-performance-dev/docs/rdna1-lighting-followup.md) here. No coding experience? That's fine too — just playing and sharing feedback helps a lot.
 
 ### Things we could use help with
 
@@ -70,8 +70,8 @@ The next version is being developed on [`vodka-performance-dev`](https://github.
 
 ### Your first PR
 
-1. Fork the repository and create a branch from `vodka-performance-dev` for full 0.7.0 migration work, `vodka-patch` for the public replay path, or `larp-patch` for LARP-specific changes.
-2. Pick an open issue, investigate it, and make a focused change. For Vodka, keep the reproducible changes in `vodka-port/` and the integration tooling rather than committing the generated source tree.
+1. Fork the repository and create a branch from `vodka-latest-audit-dev` for full 0.7.1 migration work, `vodka-patch` for the public replay path, or `larp-patch` for LARP-specific changes.
+2. Pick an open issue, investigate it, and make a focused change. For Vodka, keep the reproducible changes in `tools/vodka070_merge/`, `vodka-port/` and the integration tooling rather than committing the generated source tree.
 3. Open a PR, link the issue, explain the suspected cause and what you changed. Include your GPU, driver, before/after results and what you have or have not tested.
 
 **Small PRs are welcome!** You don't need to fix everything. Feel free to use Codex, Claude Code, Cursor or any other AI tool. Just tell us what you changed and whether you were able to test it. Thanks for helping!
@@ -167,14 +167,15 @@ This comparison covers [Vodka 89c42a0](https://github.com/cgz12345/larp-nomesh-p
 
 ### Build from source
 
-Use the [full development workflow](.github/workflows/vodka-070-full.yml) and [migration notes](docs/vodka-070-backport.md). This branch uses the complete 0.7.0 source reconstruction, not the old staged replay. In a clean checkout (Git with LF line endings, Python 3, PowerShell):
+Use the [full development workflow](.github/workflows/vodka-070-full.yml) and [migration notes](docs/vodka-070-backport.md). This branch reconstructs the complete Vodka 0.7.1 source with NoMesh compatibility patches. In a clean checkout (Git with LF line endings, Python 3, PowerShell):
 
 ```powershell
 git init vodka-base
 git -C vodka-base config core.autocrlf false
-git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070
+git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head 0585b4086b34ce767e0e2e16274ddab240ceba9a:refs/heads/vodka071
 git -C vodka-base checkout --detach refs/heads/replay-base
-python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full070.json
+python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree f27193039c938b96829419fcbc432210a240f063
 ```
 
 The output directory must be new. Fetch the FidelityFX SDK and build from `vodka-integration` as in the workflow. Preserve the generated shader replacement variants when deploying. The old `prepare-vodka-port.py` path is retained only as a staged fallback.

@@ -1,0 +1,232 @@
+name: Vodka NoMesh 0.8.6 release
+on:
+  push:
+    branches: [vodka-latest-audit-dev]
+    paths: ['.github/workflows/vodka-086-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vodka-086-release
+  cancel-in-progress: false
+env:
+  EXPECTED_SOURCE_TREE: f27193039c938b96829419fcbc432210a240f063
+jobs:
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - name: Materialize and verify source
+        shell: pwsh
+        run: |
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head 0585b4086b34ce767e0e2e16274ddab240ceba9a:refs/heads/vodka071
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base checkout --detach refs/heads/replay-base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree $env:EXPECTED_SOURCE_TREE
+      - name: Fetch official SDK
+        working-directory: vodka-integration
+        run: ./tools/fetch-ffx.ps1
+      - name: Build native runtime and all replacement variants
+        shell: pwsh
+        run: |
+          $date = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim()).UtcDateTime.ToString('yyyyMMddHHmmss')
+          $env:VODKA_BUILD_ID = "$($env:GITHUB_SHA.Substring(0,12))-$date"
+          $env:VODKA_BUILD_ID | Set-Content -Encoding ascii BUILD-ID.txt
+          Push-Location vodka-integration
+          try {
+            cargo build --locked --release -p larp
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          python tools/verify-vodka071-deployment.py --source vodka-integration --deployment vodka-integration/target/shader-replace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path native-output | Out-Null
+          Copy-Item vodka-integration/target/release/vodka.exe native-output/
+          Copy-Item vodka-integration/target/shader-replace native-output/ -Recurse
+          Copy-Item full071.json,BUILD-ID.txt native-output/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-086
+          path: native-output/
+          if-no-files-found: error
+  launcher:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - name: Materialize and verify source
+        shell: pwsh
+        run: |
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head 0585b4086b34ce767e0e2e16274ddab240ceba9a:refs/heads/vodka071
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base checkout --detach refs/heads/replay-base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree $env:EXPECTED_SOURCE_TREE
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build matching launcher
+        shell: pwsh
+        run: |
+          $date = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim()).UtcDateTime.ToString('yyyyMMddHHmmss')
+          $env:VODKA_BUILD_ID = "$($env:GITHUB_SHA.Substring(0,12))-$date"
+          Push-Location vodka-integration/launcher
+          try {
+            pnpm install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            pnpm run build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Set-Location src-tauri
+            cargo build --locked --release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          if (-not (Test-Path vodka-integration/launcher/src-tauri/target/release/larp-launcher.exe)) { throw 'Missing launcher' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-086
+          path: vodka-integration/launcher/src-tauri/target/release/larp-launcher.exe
+          if-no-files-found: error
+  package:
+    needs: [native, launcher]
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-086
+          path: new-native
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-086
+          path: new-launcher
+      - name: Verify independently reconstructed source
+        shell: pwsh
+        run: |
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head 0585b4086b34ce767e0e2e16274ddab240ceba9a:refs/heads/vodka071
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base checkout --detach refs/heads/replay-base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger new-native/full071.json --expected-tree $env:EXPECTED_SOURCE_TREE
+      - name: Assemble and validate fresh package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path stage,dist,original,baseline | Out-Null
+          $date = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim()).UtcDateTime.ToString('yyyyMMddHHmmss')
+          $id = "$($env:GITHUB_SHA.Substring(0,12))-$date"
+          if ((Get-Content new-native/BUILD-ID.txt -Raw).Trim() -cne $id) { throw 'Native artifact build ID mismatch' }
+          foreach ($f in @('new-native/vodka.exe','new-launcher/larp-launcher.exe')) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $f).Path)
+            $ids = @([regex]::Matches([Text.Encoding]::GetEncoding(28591).GetString($bytes), 'VODKA-BUILD-ID:([0-9a-f]{12}-\d{14});') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+            if ($ids.Count -ne 1 -or $ids[0] -cne $id) { throw "Build identity mismatch: $f" }
+          }
+          Copy-Item new-native/vodka.exe stage/vodka.exe
+          Copy-Item new-launcher/larp-launcher.exe stage/vodka-launcher.exe
+          Copy-Item new-native/shader-replace stage/ -Recurse
+          Copy-Item new-native/full071.json stage/SOURCE-LEDGER.json
+          Copy-Item new-native/BUILD-ID.txt stage/
+          Copy-Item examples/Launch-LARP-NoMesh.ps1,examples/Play-LARP-NoMesh.cmd,README.md,docs/releases/v0.8.6.md stage/
+          Copy-Item vodka-integration/LICENSE,vodka-integration/CHANGELOG.md stage/
+          New-Item -ItemType Directory -Path stage/scripts,stage/licenses | Out-Null
+          Copy-Item vodka-integration/scripts/get-runtimes.ps1 stage/scripts/
+          Copy-Item vodka-integration/crates/larp-gpu/d3d12ma/LICENSE.txt stage/licenses/D3D12MA-LICENSE.txt
+          Copy-Item vodka-integration/crates/larp-gpu/d3d12ma/NOTICES.txt stage/licenses/D3D12MA-NOTICES.txt
+          Copy-Item vodka-integration/crates/larp-ultrawide/CREDITS.txt stage/licenses/VI-Ultrawide-CREDITS.txt
+          gh release download v0.8.5 --repo "$env:GITHUB_REPOSITORY" --pattern 'vodka-nomesh-v0.8.5-win64.zip' --dir original
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $old = 'original/vodka-nomesh-v0.8.5-win64.zip'
+          if ((Get-FileHash $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'feb1838e7cfee38290de5e1275041f5b344b5c021eab37ef4cdbb9e532e68de0') { throw '0.8.5 redistributable baseline checksum mismatch' }
+          Expand-Archive $old -DestinationPath baseline
+          foreach ($name in @('D3D12','dlss','fsr','dittosr','mfg','streamline','xess')) {
+            if (Test-Path "baseline/$name") { Copy-Item "baseline/$name" stage/ -Recurse }
+          }
+          & ./vodka-integration/scripts/get-runtimes.ps1 -Destination (Resolve-Path stage).Path
+          $env:GITHUB_SHA | Set-Content -Encoding ascii stage/BUILD-COMMIT.txt
+          '0.8.6-vodka' | Set-Content -Encoding ascii stage/VERSION.txt
+          foreach ($f in @('vodka.exe','vodka-launcher.exe','BUILD-COMMIT.txt','BUILD-ID.txt','VERSION.txt','SOURCE-LEDGER.json','D3D12/D3D12Core.dll','shader-replace','xess/libxess.dll','xess/libxess_fg.dll','fsr/amd_fidelityfx_loader_dx12.dll','fsr/amd_fidelityfx_framegeneration_dx12.dll','SDL3.dll','dittosr')) {
+            if (-not (Test-Path "stage/$f")) { throw "Missing $f" }
+          }
+          python tools/verify-vodka071-deployment.py --source vodka-integration --deployment stage/shader-replace --compiled new-native/shader-replace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = 'dist/vodka-nomesh-v0.8.6-win64.zip'
+          Compress-Archive -Path stage/* -DestinationPath $zip -CompressionLevel Optimal
+          Expand-Archive $zip -DestinationPath verify
+          $root = (Resolve-Path stage).Path
+          $files = @(Get-ChildItem stage -Recurse -File)
+          $unpacked = @(Get-ChildItem verify -Recurse -File)
+          if ($files.Count -ne $unpacked.Count) { throw 'ZIP file count mismatch' }
+          foreach ($f in $files) {
+            $relative = $f.FullName.Substring($root.Length + 1)
+            if (-not (Test-Path "verify/$relative" -PathType Leaf) -or (Get-FileHash $f.FullName).Hash -ne (Get-FileHash "verify/$relative").Hash) { throw "ZIP integrity mismatch: $relative" }
+          }
+          python tools/verify-vodka071-deployment.py --source vodka-integration --deployment verify/shader-replace --compiled new-native/shader-replace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant())  vodka-nomesh-v0.8.6-win64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-nomesh-v0.8.6-win64
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vodka-nomesh-v0.8.6-win64
+          path: dist
+      - name: Require successful full migration validation at the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=''
+          for attempt in $(seq 1 30); do
+            id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow vodka-070-full.yml --commit "$GITHUB_SHA" --event push --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          [ -n "$id" ] || { echo 'No full-migration validation for this commit'; exit 1; }
+          gh run watch "$id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 15
+      - name: Publish verified development release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          if gh release view v0.8.6 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite'
+            exit 1
+          fi
+          gh release create v0.8.6 dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'Vodka NoMesh v0.8.6 — Full Vodka 0.7.1 integration' --notes-file docs/releases/v0.8.6.md --prerelease

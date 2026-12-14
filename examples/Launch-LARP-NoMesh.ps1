@@ -215,7 +215,7 @@ $logPrefix = if ($DebugDred) { 'dred' } else { 'larp' }
 $logFile = Join-Path $logsDir "$logPrefix-$stamp.log"
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  Launching Vodka No-Mesh 0.7.1 Test" -ForegroundColor Cyan
+Write-Host "  Launching Vodka No-Mesh 0.8.6" -ForegroundColor Cyan
 Write-Host "  Game    : $resolvedGame"
 Write-Host "  Saves   : $dataDir"
 Write-Host "  Cache   : $cacheDir"

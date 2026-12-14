@@ -1,0 +1,73 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 0d26301..d072f8a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,9 @@
+ # Changelog
+ 
++## 0.8.6 - NoMesh integration of Vodka 0.7.1
++
++See the NoMesh release notes for the compatibility changes and hardware verification limits. The upstream runtime remains Vodka 0.7.1.
++
+ ## 0.7.1 - Particle fix, Linux launcher, shader preparation and stability
+ 
+ ### Startup, streaming and audio
+diff --git a/launcher/package.json b/launcher/package.json
+index 2385870..12ffeda 100644
+--- a/launcher/package.json
++++ b/launcher/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "larp-launcher",
+-  "version": "0.7.1",
++  "version": "0.8.6",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/launcher/src-tauri/Cargo.lock b/launcher/src-tauri/Cargo.lock
+index d4e6414..7aa36de 100644
+--- a/launcher/src-tauri/Cargo.lock
++++ b/launcher/src-tauri/Cargo.lock
+@@ -1825,7 +1825,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "larp-launcher"
+-version = "0.7.1"
++version = "0.8.6"
+ dependencies = [
+  "anyhow",
+  "reqwest 0.12.28",
+diff --git a/launcher/src-tauri/Cargo.toml b/launcher/src-tauri/Cargo.toml
+index 271fe63..66b4c62 100644
+--- a/launcher/src-tauri/Cargo.toml
++++ b/launcher/src-tauri/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "larp-launcher"
+-version = "0.7.1"
++version = "0.8.6"
+ edition = "2024"
+ 
+ [workspace]
+diff --git a/launcher/src-tauri/tauri.conf.json b/launcher/src-tauri/tauri.conf.json
+index 2446015..e1d8264 100644
+--- a/launcher/src-tauri/tauri.conf.json
++++ b/launcher/src-tauri/tauri.conf.json
+@@ -1,7 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+   "productName": "VODKA",
+-  "version": "0.7.1",
++  "version": "0.8.6",
+   "identifier": "app.cgz12345.vodka-nomesh",
+   "build": {
+     "beforeDevCommand": "pnpm dev",
+@@ -13,7 +13,7 @@
+     "windows": [{
+       "label": "main",
+       "create": false,
+-      "title": "VODKA NoMesh 0.7.1 Test",
++      "title": "VODKA NoMesh 0.8.6",
+       "decorations": false,
+       "width": 1040,
+       "height": 700,
