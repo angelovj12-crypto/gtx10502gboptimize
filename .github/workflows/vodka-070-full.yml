@@ -115,6 +115,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib peer_descriptor_heap_classes_are_disjoint
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib stride_word_distinguishes_amd_constants_from_null_without_losing_flags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib peer_compute_preload_requires_opt_in_and_history
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib series_s_native_requires_checked_pools_a_pc_upscaler_and_an_exact_supported_output

@@ -1,0 +1,1396 @@
+diff --git a/crates/larp-gpu/src/descriptor/host.rs b/crates/larp-gpu/src/descriptor/host.rs
+index 4038d82..0a27d07 100644
+--- a/crates/larp-gpu/src/descriptor/host.rs
++++ b/crates/larp-gpu/src/descriptor/host.rs
+@@ -31,6 +31,7 @@ pub(crate) struct HostHeap {
+     /// title's ([`HostHeap::title_null`]).
+     dynamic_base: u32,
+     sampler: bool,
++    amd: bool,
+     /// View heaps: the title memory the raw view at the first dynamic slot
+     /// shows, its first address and its end (both 0: no view), and under
+     /// the lock whether its making was tried ([`HostHeap::heap_view`]).
+@@ -190,6 +191,14 @@ fn view_stride(view: &View) -> Option<u32> {
+     })
+ }
+ 
++fn stride_word(stride: Option<u32>, kind: u32, constant: bool, amd: bool) -> u32 {
++    match stride {
++        Some(bytes) => bytes | kind,
++        None if amd && constant => larp_shader::emit::SLOT_STRIDE_CBV,
++        None => 0,
++    }
++}
++
+ fn view_kind(view: &View) -> u32 {
+     use larp_shader::emit::{VIEW_INTEGER, VIEW_SIGNED};
+     match view_elements(view) {
+@@ -504,6 +513,7 @@ impl HostHeap {
+             dynamic,
+             dynamic_base,
+             sampler,
++            amd: larp_shader::emit::host_is_amd(),
+             heap_view: Default::default(),
+             made: crate::renderopt::Made::new(count as usize),
+             made_ready: (0..count).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),
+@@ -1528,7 +1538,7 @@ impl HostHeap {
+         }
+         let stride = view.and_then(view_stride);
+         let kind = view.map_or(0, view_kind);
+-        let stride_val = stride.unwrap_or(0) | kind;
++        let stride_val = stride_word(stride, kind, matches!(view, Some(View::Constant(..))), self.amd);
+         if let Some((_, _, data)) = &self.strides
+             && index < larp_shader::emit::SLOT_STRIDES_COUNT
+         {
+@@ -4315,6 +4325,26 @@ pub(super) fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn stride_word_distinguishes_amd_constants_from_null_without_losing_flags() {
++        use larp_shader::emit::{SLOT_STRIDE_CBV, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
++        for amd in [false, true] {
++            assert_eq!(stride_word(None, 0, false, amd), 0);
++            for bytes in [1, 4, 16, 2048] {
++                for flags in [0, VIEW_INTEGER, VIEW_INTEGER | VIEW_SIGNED] {
++                    let word = stride_word(Some(bytes), flags, false, amd);
++                    assert_eq!(word & VIEW_STRIDE_BITS, bytes);
++                    assert_eq!(word & !VIEW_STRIDE_BITS, flags);
++                    assert_ne!(word & VIEW_STRIDE_BITS, SLOT_STRIDE_CBV);
++                }
++            }
++        }
++        assert_eq!(stride_word(None, 0, true, false), 0);
++        assert_eq!(stride_word(None, 0, true, true), SLOT_STRIDE_CBV);
++        assert_eq!(SLOT_STRIDE_CBV & (VIEW_INTEGER | VIEW_SIGNED), 0);
++    }
++
++
+     #[test]
+     fn peer_descriptor_heap_classes_are_disjoint() {
+         use super::{View, peer_heap_matches};
+diff --git a/crates/larp-gpu/src/shader_cache.rs b/crates/larp-gpu/src/shader_cache.rs
+index 62a4c3f..2b5bd89 100644
+--- a/crates/larp-gpu/src/shader_cache.rs
++++ b/crates/larp-gpu/src/shader_cache.rs
+@@ -240,6 +240,7 @@ pub(crate) fn translation_settings_for(float_bits: u32, wave64_only: bool) -> [u
+     // known once the host is made, as it is now.
+     hash.update(&[
+         u8::from(larp_shader::emit::host_uses_wave32()),
++        u8::from(larp_shader::emit::host_is_rdna2()),
+         u8::from(wave64_only),
+         u8::from(larp_shader::emit::mesh_emulation()),
+         u8::from(larp_shader::emit::no_barycentrics()),
+diff --git a/crates/larp-shader/src/emit/buffer_tests.rs b/crates/larp-shader/src/emit/buffer_tests.rs
+new file mode 100644
+index 0000000..85ab3c0
+--- /dev/null
++++ b/crates/larp-shader/src/emit/buffer_tests.rs
+@@ -0,0 +1,382 @@
++//! Synthetic Wave64 compute programs adapted from LarpCity #6131. These exercise
++//! translation on a simulated Wave32 host without dispatching a divergent shader.
++
++use super::{HostShader, lane_pairs, lower, paired_or_refused, validator::Validator};
++use crate::native::{
++    ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
++};
++use crate::{Container, ShaderError, io, ir, resource, structure, with_translation_setting};
++
++const EMPTY: Container<'static> = Container {
++    digest: [0; 16],
++    version: (0, 0),
++    size: 0,
++    parts: Vec::new(),
++    raw: &[],
++};
++
++/// One console wave. Load the output UAV from the table in s4, pass s0..s3
++/// to the body in v1..v4, and store the result in v0 at byte zero.
++fn compute(body: &[u32], lds_bytes: u32) -> NativeProgram {
++    let mut words = vec![
++        0xBE85_0380, // s_mov_b32 s5, 0
++        0xF408_0202, // s_load_dwordx4 s[8:11], s[4:5], 0
++        125 << 25,
++    ];
++    for i in 0..4 {
++        words.push(0x7E00_0200 | (i + 1) << 17 | i); // v_mov_b32 v(i+1), s(i)
++    }
++    words.extend_from_slice(body);
++    words.extend([
++        0xE070_0000, // buffer_store_dword v0, off, s[8:11], 0
++        0x8002_0000,
++        0xBF81_0000, // s_endpgm
++    ]);
++    NativeProgram {
++        stage: HwStage::Cs,
++        wave64: true,
++        vgprs: 16,
++        layout: vec![
++            RootParam {
++                root: RootType::Constants,
++                table_offset_dwords: 0,
++                sgprs: 4,
++                base_register: 0,
++                user_data: 0,
++                slot: 0,
++            },
++            RootParam {
++                root: RootType::Table,
++                table_offset_dwords: 0,
++                sgprs: 1,
++                base_register: 0,
++                user_data: 4,
++                slot: 1,
++            },
++        ],
++        used: vec![UsedResource {
++            kind: ResourceType::Uav,
++            root: RootType::Table,
++            table_offset_dwords: 0,
++            lower_bound: 0,
++            stride: 0,
++            dwords: 4,
++            user_data: 4,
++            slot: 1,
++        }],
++        io: StageIo::Cs(ComputeIo {
++            rsrc2: 5 << 1 | lds_bytes.div_ceil(512) << 15,
++            threads: [64, 1, 1],
++        }),
++        code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
++    }
++}
++
++fn validate(shader: &HostShader) {
++    match Validator::load(Validator::default_path().as_deref()) {
++        Ok(mut v) => v
++            .validate(&mut shader.dxil.clone())
++            .expect("DXIL validation"),
++        Err(e) if std::env::var_os("LARP_DXIL").is_some() => panic!("LARP_DXIL: {e}"),
++        Err(_) => {}
++    }
++}
++
++fn paired(native: &NativeProgram, p: &ir::Program) -> HostShader {
++    let (shader, wave) = lane_pairs(&EMPTY, native, p).expect("lane pairs");
++    assert_eq!(wave, Some(32));
++    assert_eq!(shader.lds_meetings, [0, 0]);
++    shader
++}
++
++/// Check the hazard in the original lowering independently of the emitter's
++/// choice. Only the loop cases should switch to the paired form.
++fn check_selection(body: &[u32], lds_bytes: u32, loop_barrier: bool) -> HostShader {
++    let native = compute(body, lds_bytes);
++    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
++    let st = structure::structure(&p).expect("structure");
++    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resources");
++    let io = io::raise(&p, &native).expect("IO");
++    with_translation_setting(&lower::TEST_HOST_WAVE32, Some(true), || {
++        let split = lower::lower(&lower::Parts {
++            native: &native,
++            p: &p,
++            st: &st,
++            io: &io,
++            res: &res,
++            inputs: Vec::new(),
++            outputs: Vec::new(),
++            prims: Vec::new(),
++            mesh_stride: 0,
++        })
++        .expect("split lowering");
++        assert_eq!(split.loop_barriers, loop_barrier);
++        assert_eq!(split.wave_size, Some(32));
++        if lds_bytes != 0 {
++            assert!(split.lds_meetings[0] > 0, "{:?}", split.lds_meetings);
++        }
++        let emitted = super::emit(&EMPTY, &native, &p, &st, &io, &res).expect("emit");
++        if loop_barrier {
++            assert_ne!(emitted.dxil, split.dxil);
++            assert_eq!(emitted, paired(&native, &p));
++        } else {
++            assert_eq!(emitted.dxil, split.dxil);
++            assert_eq!(emitted.lds_meetings, split.lds_meetings);
++        }
++        validate(&emitted);
++        emitted
++    })
++}
++
++/// Save EXEC and jump past the head on the first iteration. On subsequent
++/// iterations s[12:13] excludes lanes that have already left.
++const HEAD: [u32; 4] = [
++    0xBE8E_047E, // s_mov_b64 s[14:15], exec
++    0xBE8C_047E, // s_mov_b64 s[12:13], exec
++    0xBF82_0001, // s_branch past the head
++    0x87FE_0C00, // s_and_b64 exec, s[0:1], s[12:13]
++];
++
++/// Slot ring in ae0deeafe219c15c. Each lane leaves when its read is
++/// smaller than the value returned by its atomic add.
++#[test]
++fn group_memory_in_a_divergent_loop_takes_lane_pairs() {
++    let mut body = vec![0x7E0A_0280]; // v_mov_b32 v5, 0
++    body.extend(HEAD);
++    body.extend([
++        0xD8D8_0014,
++        0x0600_0005, // ds_read_b32 v6, v5 offset:20
++        0xD880_0040,
++        0x0700_0005,                             // ds_add_rtn_u32 v7, v5, v0 offset:64
++        0xBF8C_C07F,                             // s_waitcnt lgkmcnt(0)
++        0x7C00_0000 | 0xC1 << 17 | 7 << 9 | 262, // v_cmp_lt_u32 vcc, v6, v7
++        0xBE80_246A,                             // s_and_saveexec_b64 s[0:1], vcc
++        0x8A8C_7E0C,                             // s_andn2_b64 s[12:13], s[12:13], exec
++        0xBF85_FFF6,                             // s_cbranch_scc1 head
++        0xBEFE_040E,                             // s_mov_b64 exec, s[14:15]
++    ]);
++    check_selection(&body, 68, true);
++}
++
++const LANE_NUMBER: [u32; 4] = [
++    0xD765_0005,
++    126 | 128 << 9, // v_mbcnt_lo_u32_b32 v5, exec_lo, 0
++    0xD766_0005,
++    127 | 261 << 9, // v_mbcnt_hi_u32_b32 v5, exec_hi, v5
++];
++
++fn straight_line() -> Vec<u32> {
++    let mut body = LANE_NUMBER.to_vec();
++    body.extend([
++        0x340C_0A82, // v_lshlrev_b32 v6, 2, v5
++        0xD834_0000,
++        0x0000_0506, // ds_write_b32 v6, v5
++        0xD8D8_0000,
++        0x0900_0006, // ds_read_b32 v9, v6
++        0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
++    ]);
++    body
++}
++
++#[test]
++fn straight_line_group_memory_keeps_two_host_waves() {
++    check_selection(&straight_line(), 256, false);
++}
++
++/// The lowest remaining lane leaves each round. The two halves run 32
++/// and 64 rounds respectively. The optional barrier has its own block.
++fn rank_loop(barrier: bool) -> Vec<u32> {
++    let mut body = HEAD.to_vec();
++    if barrier {
++        body.extend([0xBF8A_0000, 0xBF82_0000]); // s_barrier, s_branch +0
++    }
++    body.extend([
++        0xD765_0008,
++        126 | 128 << 9, // v_mbcnt_lo_u32_b32 v8, exec_lo, 0
++        0xD766_0008,
++        127 | 264 << 9,                          // v_mbcnt_hi_u32_b32 v8, exec_hi, v8
++        0x7C00_0000 | 0xC2 << 17 | 8 << 9 | 128, // v_cmp_eq_u32 vcc, 0, v8
++        0xBE80_246A,                             // s_and_saveexec_b64 s[0:1], vcc
++        0x8A8C_7E0C,                             // s_andn2_b64 s[12:13], s[12:13], exec
++        if barrier { 0xBF85_FFF5 } else { 0xBF85_FFF7 }, // s_cbranch_scc1 head
++        0xBEFE_040E,                             // s_mov_b64 exec, s[14:15]
++    ]);
++    body
++}
++
++#[test]
++fn lane_count_in_a_divergent_loop_takes_lane_pairs() {
++    check_selection(&rank_loop(false), 0, true);
++}
++
++#[test]
++fn explicit_barrier_in_a_divergent_loop_takes_lane_pairs() {
++    let native = compute(&rank_loop(true), 0);
++    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
++    let st = structure::structure(&p).expect("structure");
++    let barrier = p
++        .blocks
++        .iter()
++        .position(|b| b.insts.iter().any(|i| i.name() == "s_barrier"))
++        .expect("explicit barrier");
++    assert!(!lower::own_loop_tests(&st).unwrap()[barrier]);
++    assert!(lower::own_loop_blocks(&st).unwrap()[barrier]);
++
++    // The EXEC join is in the barrier block. The first split lowering cannot
++    // exchange that mask there. Exercise the emitter's retries, whose local
++    // lane count still leaves the explicit barrier inside the loop.
++    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resources");
++    let io = io::raise(&p, &native).expect("IO");
++    with_translation_setting(&lower::TEST_HOST_WAVE32, Some(true), || {
++        let emitted = super::emit(&EMPTY, &native, &p, &st, &io, &res).expect("emit");
++        assert_eq!(emitted, paired(&native, &p));
++        validate(&emitted);
++    });
++}
++
++#[test]
++fn refused_pairing_fails_on_wave32_but_preserves_the_wave64_retry() {
++    // Supply distinguishable shaders to the selection policy. A real pairing
++    // refusal need not depend on a particular unsupported instruction.
++    let split = check_selection(&straight_line(), 256, false);
++    let native = compute(&rank_loop(false), 0);
++    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
++    let pairs = paired(&native, &p);
++    let hash = 0x0123_4567_89ab_cdef;
++    for host32 in [true, false] {
++        let choose = |attempt| paired_or_refused(Ok(split.clone()), attempt, hash, host32);
++        assert_eq!(choose(None), Ok(split.clone()));
++        assert_eq!(
++            choose(Some(Ok((pairs.clone(), Some(32))))),
++            Ok(pairs.clone())
++        );
++        let refusal = |what| (Err(ShaderError::Unsupported { offset: 0, what }), what);
++        for (attempted, reason) in [
++            refusal("lane pairs: a write to memory other than the thread group's"),
++            refusal("a per-lane descriptor written where some lanes may keep the old one"),
++            (Ok((pairs.clone(), Some(64))), "64-lane waves"),
++        ] {
++            let result = choose(Some(attempted));
++            if !host32 {
++                assert_eq!(result, Ok(split.clone()));
++                continue;
++            }
++            let Err(ShaderError::Unsupported { what, .. }) = result else {
++                panic!("expected Wave32 refusal for {reason}");
++            };
++            for detail in ["0123456789abcdef", "loop", "32-lane", reason] {
++                assert!(what.contains(detail), "{detail:?} missing from {what:?}");
++            }
++        }
++    }
++}
++
++/// Both of the upstream readback programs must translate. The DXIL checks
++/// here cover their masked LDS accesses, not device memory ordering.
++#[test]
++fn paired_masked_peer_exchanges_keep_group_memory() {
++    for peer in [
++        &[0x3A10_0AA0][..],          // n ^ 32, on the same host thread
++        &[0x4A10_0A81, 0x3610_10BF], // (n + 1) & 63, on another thread
++    ] {
++        let mut body = LANE_NUMBER.to_vec();
++        body.extend([
++            0x340C_0A82, // v6 = n * 4
++            0x4A0E_0B02, // v7 = n + v2
++        ]);
++        body.extend_from_slice(peer);
++        body.extend([
++            0x4A14_1102,                             // v10 = peer + v2
++            0x3410_1082,                             // v8 = peer * 4
++            0x7C00_0000 | 0xC1 << 17 | 1 << 9 | 261, // v_cmp_lt_u32 vcc, v5, v1
++            0xBE8C_246A,                             // s_and_saveexec_b64 s[12:13], vcc
++            0xD834_0000,
++            0x0000_0706, // ds_write_b32 v6, v7
++            0xD8D8_0000,
++            0x0900_0008,                              // ds_read_b32 v9, v8
++            0xBF8C_C07F,                              // s_waitcnt lgkmcnt(0)
++            0xBEFE_040C,                              // s_mov_b64 exec, s[12:13]
++            0x7C00_0000 | 0xC5 << 17 | 10 << 9 | 265, // v_cmp_ne_u32 vcc, v9, v10
++            0xBE90_106A,                              // s_bcnt1_i32_b64 s16, vcc
++            0x7E00_0210,                              // v_mov_b32 v0, s16
++        ]);
++        let native = compute(&body, 256);
++        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
++        let shader = paired(&native, &p);
++        let names = lower::int_image_load_tests::dxil_names(&shader.dxil);
++        assert!(names.iter().any(|n| n == "lds"), "{names:?}");
++        validate(&shader);
++    }
++}
++
++/// Two returning LDS counter atomics in straight-line code (as in CS_Visibility,
++/// 369cbe906ea72764, which assigns emitter sort-key prefixes and sorted-buffer base
++/// offsets on separate LDS dwords). Two 32-lane host waves race independently at each
++/// atomic and can interleave in different orders, so the single console wave must pair.
++#[test]
++fn multiple_returning_lds_counter_atomics_take_lane_pairs() {
++    let body = [
++        0x7E0A_0280, // v_mov_b32 v5, 0
++        0x4A0C_0181, // v_add_nc_u32 v6, 1, v0
++        0xD880_0008,
++        0x0700_0005, // ds_add_rtn_u32 v7, v5, v0 offset:8
++        0xD880_000C,
++        0x0800_0605, // ds_add_rtn_u32 v8, v5, v6 offset:12
++        0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
++        0x4A00_1107, // v_add_nc_u32 v0, v7, v8
++    ];
++    let native = compute(&body, 64);
++    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
++    let st = structure::structure(&p).expect("structure");
++    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resources");
++    let io = io::raise(&p, &native).expect("IO");
++    with_translation_setting(&lower::TEST_HOST_WAVE32, Some(true), || {
++        let split = lower::lower(&lower::Parts {
++            native: &native,
++            p: &p,
++            st: &st,
++            io: &io,
++            res: &res,
++            inputs: Vec::new(),
++            outputs: Vec::new(),
++            prims: Vec::new(),
++            mesh_stride: 0,
++        })
++        .expect("split lowering");
++        assert!(!split.loop_barriers);
++        assert!(split.split_lds_atomics);
++        assert!(split.lds_meetings[0] > 0, "{:?}", split.lds_meetings);
++        let emitted = super::emit(&EMPTY, &native, &p, &st, &io, &res).expect("emit");
++        assert_ne!(emitted.dxil, split.dxil);
++        assert_eq!(emitted, paired(&native, &p));
++        validate(&emitted);
++    });
++    with_translation_setting(&lower::TEST_HOST_WAVE32, Some(false), || {
++        let wave64 = lower::lower(&lower::Parts {
++            native: &native,
++            p: &p,
++            st: &st,
++            io: &io,
++            res: &res,
++            inputs: Vec::new(),
++            outputs: Vec::new(),
++            prims: Vec::new(),
++            mesh_stride: 0,
++        })
++        .expect("wave64 lowering");
++        assert!(!wave64.split_lds_atomics);
++        assert_eq!(wave64.wave_size, Some(64));
++    });
++}
++
++#[test]
++fn single_returning_lds_counter_atomic_keeps_two_host_waves() {
++    let body = [
++        0x7E0A_0280, // v_mov_b32 v5, 0
++        0xD880_0008,
++        0x0700_0005, // ds_add_rtn_u32 v7, v5, v0 offset:8
++        0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
++        0x7E00_0307, // v_mov_b32 v0, v7
++    ];
++    check_selection(&body, 64, false);
++}
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+index e94b0f2..de2e6d3 100644
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -37,6 +37,31 @@ use super::meshexact::MeshExact;
+ 
+ type Why = &'static str;
+ 
++fn heap_load_kind(s: &mut Shader, c: usize, stride: V, amd: bool) -> (V, V) {
++    let zero = s.m.i32(0);
++    let nonzero = s.m.cmp(c, pred::NE, stride, zero);
++    if !amd {
++        return (nonzero, zero);
++    }
++    let cbv = s.m.i32(super::shader::SLOT_STRIDE_CBV);
++    let not_cbv = s.m.cmp(c, pred::NE, stride, cbv);
++    (s.m.bin(c, Bin::And, nonzero, not_cbv), cbv)
++}
++
++/// Explicit-format tbuffer instructions unpack raw bytes in the shader.
++/// Only a typed load without an explicit format uses a typed descriptor.
++fn raw_buffer_handle(typed: bool, format: Option<u8>) -> bool {
++    !typed || format.is_some()
++}
++
++fn raw_heap_load_guard(s: &mut Shader, c: usize, stride: V, active: Option<V>) -> V {
++    let (valid, _) = heap_load_kind(s, c, stride, true);
++    match active {
++        Some(active) => s.m.bin(c, Bin::And, active, valid),
++        None => valid,
++    }
++}
++
+ /// Round to nearest, breaking ties toward positive infinity. Adding 0.5 in
+ /// f32 first would round 0.5.next_down() up to 1 and shift odd integers
+ /// between 2^23 and 2^24. Keep the original floor for NaN and infinities.
+@@ -4844,12 +4869,19 @@ impl<'a> Lower<'a> {
+     /// lane whose number differs in one bit, step by step; two host waves of 32 then exchange
+     /// their halves' sums for the last addition. The high half of the result is lane 0's,
+     /// which no `v_add_f16` writes.
+-    /// That needs every lane of a full wave there to be read: refused where not every lane
+-    /// runs, in a thread group that does not fill its waves, and for each half-wave on its
+-    /// own (half a sum is no sum).
++    /// Masked wave64 port from LarpCity #5857 and #5459 via lucasreis1, vodka-rdna #51.
++    /// On a host wave of 64 lanes where not every lane runs, the lanes that are elsewhere
++    /// count as the console's do (it masks them to +0): a partner's partial sum is read from
++    /// the first lane there is of the partner's run of lanes, and is +0 without one. Two host
++    /// waves of 32 can only exchange where every lane runs: refused elsewhere, in a thread
++    /// group that does not fill its waves, and for each half-wave on its own (half a sum is
++    /// no sum).
+     fn half_sum(&mut self, x: V) -> Result<V, Why> {
+         const WHERE: Why = "a wave sum of 16-bit floats where not every lane runs";
+-        let threads = self.s.threads.ok_or("a wave sum of 16-bit floats outside compute")?;
++        let threads = self
++            .s
++            .threads
++            .ok_or("a wave sum of 16-bit floats outside compute")?;
+         if threads.iter().product::<u32>() % 64 != 0 {
+             return Err("a wave sum of 16-bit floats in a wave that is not full");
+         }
+@@ -4867,24 +4899,63 @@ impl<'a> Lower<'a> {
+         } else {
+             all_lane_blocks(self.x.st).is_some_and(|all| all.get(self.cur_ir).copied().unwrap_or(false))
+         };
+-        if !every {
+-            if halves {
+-                need(self.cur_ir);
+-            }
++        if !every && halves {
++            need(self.cur_ir);
+             return Err(WHERE);
+         }
+         let c = self.cur;
+         let i32t = self.s.t.i32;
+-        let lane = self.s.op(c, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
++        let lane = self
++            .s
++            .op(c, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
++        let (high, low, zero) = (
++            self.s.m.i32(0xFFFF_0000),
++            self.s.m.i32(0xFFFF),
++            self.s.m.i32(0),
++        );
++        // the lanes that are here, when not all are
++        let here = (!every).then(|| {
++            self.s.flags |= flags::WAVE_OPS;
++            let four = self.s.m.named_struct("dx.types.fouri32", vec![i32t; 4]);
++            let yes = self.s.m.bool(true);
++            let r = self
++                .s
++                .op(c, "waveActiveBallot", Attr::NoUnwind, four, 116, &[yes]);
++            (self.s.m.extract(c, r, 0), self.s.m.extract(c, r, 1))
++        });
++        // `v` of the first lane here of the `n` (a power of two) lanes from `base`: +0 of none
++        let first_of = |l: &mut Self, v: V, base: V, n: u32| {
++            let Some((lo, hi)) = here else {
++                return l.read_lane(v, base);
++            };
++            let (k31, k32) = (l.s.m.i32(31), l.s.m.i32(32));
++            let lower = l.s.m.cmp(c, pred::IULT, base, k32);
++            let word = l.s.m.select(c, lower, lo, hi);
++            let shift = l.s.m.bin(c, Bin::And, base, k31);
++            let word = l.s.m.bin(c, Bin::LShr, word, shift);
++            let run = l.s.m.i32(u32::MAX >> (32 - n));
++            let word = l.s.m.bin(c, Bin::And, word, run);
++            let any = l.s.m.cmp(c, pred::NE, word, zero);
++            let nth =
++                l.s.op(c, "unaryBits.i32", Attr::ReadNone, i32t, 32, &[word]);
++            let from = l.s.m.bin(c, Bin::Add, base, nth);
++            // (no lane there: this one, which is here; the read is not used)
++            let from = l.s.m.select(c, any, from, lane);
++            let got = l.read_lane(v, from);
++            l.s.m.select(c, any, got, zero)
++        };
+         let mut sum = x;
+         for step in 0..if halves { 5 } else { 6 } {
+             let bit = self.s.m.i32(1 << step);
+-            let partner = self.s.m.bin(c, Bin::Xor, lane, bit);
+-            let theirs = self.read_lane(sum, partner);
++            let mut partner = self.s.m.bin(c, Bin::Xor, lane, bit);
++            if !every {
++                let run = self.s.m.i32(!((1 << step) - 1));
++                partner = self.s.m.bin(c, Bin::And, partner, run);
++            }
++            let theirs = first_of(self, sum, partner, 1 << step);
+             sum = self.add_halves(sum, theirs);
+         }
+-        let (high, low, zero) = (self.s.m.i32(0xFFFF_0000), self.s.m.i32(0xFFFF), self.s.m.i32(0));
+-        let first = self.read_lane(x, zero);
++        let first = first_of(self, x, zero, 1);
+         let first = self.s.m.bin(c, Bin::And, first, high);
+         let sum = self.s.m.bin(c, Bin::And, sum, low);
+         let mine = self.s.m.bin(c, Bin::Or, first, sum);
+@@ -10299,7 +10370,7 @@ impl<'a> Lower<'a> {
+         };
+         if let Some(stride) = picked {
+             let zero = self.s.m.i32(0);
+-            let is_buffer = self.s.m.cmp(self.cur, pred::NE, stride, zero);
++            let (is_buffer, cbv) = heap_load_kind(&mut self.s, self.cur, stride, host_is_amd());
+             let at = self.begin_guarded(Some(is_buffer));
+             let h = self.handle(site, src, false, (11, 0))?;
+             // The bytes the host's raw view begins early by (`view_shift`).
+@@ -10328,8 +10399,8 @@ impl<'a> Lower<'a> {
+                 raw.push((x, zero));
+             }
+             let raw = self.end_guarded(at, &raw);
+-            let other = self.s.m.cmp(self.cur, pred::EQ, stride, zero);
+-            let at = self.begin_guarded(Some(other));
++            let is_cbv = self.s.m.cmp(self.cur, pred::EQ, stride, cbv);
++            let at = self.begin_guarded(Some(is_cbv));
+             let h = self.handle(site, src, false, (13, 0x1_0000))?;
+             let mut both = Vec::new();
+             for (k, &r) in raw.iter().enumerate() {
+@@ -15504,6 +15575,7 @@ impl<'a> Lower<'a> {
+                     // length of 0 gives minus infinity, which the sampler
+                     // clamps to level 0.
+                     let lod = self.unary(23, texels);
++                    let lod = if has_cl { self.binary(35, lod, clamp) } else { lod };
+                     args.extend(&os);
+                     args.push(lod);
+                     Some(("sampleLevel.f32", 62))
+@@ -16067,12 +16139,24 @@ impl<'a> Lower<'a> {
+         // (`shader.rs` `SLOT_SHIFTS`). One kind of view, raw, then serves
+         // every access to an untyped buffer. (An access still by index has
+         // no stride the code or the host knows, and stops below.)
+-        if (!typed || format.is_some())
++        let raw_handle = raw_buffer_handle(typed, *format);
++        if raw_handle
+             && index.is_none()
+             && let Some(shift) = self.view_shift(src)?
+         {
+             off = self.shifted(off, shift);
+         }
++        // Guard the descriptor access itself, including a straddling
++        // 16-bit read. A select after the load would still issue the read.
++        // Known resources, typed views, stores and atomics keep their paths.
++        let load_guard = if raw_handle && !uav && used.is_none()
++            && let Some(stride) = heap_stride
++            && host_is_amd()
++        {
++            Some(raw_heap_load_guard(&mut self.s, self.cur, stride, guard))
++        } else {
++            None
++        };
+         if let Some((bits, signed)) = narrow {
+             // Below a dword: raw buffers are read and written in dwords on
+             // 4 bytes, so the dword that holds the value is read and
+@@ -16084,6 +16168,8 @@ impl<'a> Lower<'a> {
+                 None => off,
+                 Some(_) => return Err("a byte or 16-bit buffer access by index"),
+             };
++            let at = self.begin_guarded(load_guard);
++            let c = self.cur;
+             let h = self.handle(site, src, false, (11 | u, 0))?;
+             let k3 = self.s.m.i32(3);
+             let within = self.s.m.bin(c, Bin::And, byte, k3);
+@@ -16124,6 +16210,9 @@ impl<'a> Lower<'a> {
+                     x = self.s.m.bin(c, Bin::Shl, x, up);
+                     x = self.s.m.bin(c, Bin::AShr, x, up);
+                 }
++                if at.is_some() {
++                    x = self.end_guarded(at, &[(x, zero)])[0];
++                }
+                 let Some(Operand::Vector { reg, .. }) = *data else {
+                     return Err("a buffer result");
+                 };
+@@ -16313,15 +16402,26 @@ impl<'a> Lower<'a> {
+             if index.is_some() {
+                 return Err("a typed-format load by index");
+             }
++            let at = self.begin_guarded(load_guard);
+             let h = self.handle(site, src, false, (11 | u, 0))?;
+             let Some(Operand::Vector { reg, .. }) = *data else {
+                 return Err("a buffer result");
+             };
+-            for (k, x) in self.format_load(h, off, f, count)?.into_iter().enumerate() {
++            let mut values = self.format_load(h, off, f, count)?;
++            if at.is_some() {
++                // Join after conversion so even the implicit alpha of a
++                // short format is zero when the slot is invalid.
++                let zero = self.s.m.i32(0);
++                let channels: Vec<_> = values.into_iter().map(|v| (v, zero)).collect();
++                values = self.end_guarded(at, &channels);
++            }
++            for (k, x) in values.into_iter().enumerate() {
+                 self.write(inst, Reg::V(reg + k as u8), x, guard);
+             }
+             return Ok(());
+         }
++        let at = self.begin_guarded(load_guard);
++        let c = self.cur;
+         let r = if typed {
+             if *offen || matches!(off, V::Inst(_)) || *offset != 0 {
+                 return Err("a typed buffer load at an offset");
+@@ -16380,6 +16480,18 @@ impl<'a> Lower<'a> {
+         let Some(Operand::Vector { reg, .. }) = *data else {
+             return Err("a buffer result");
+         };
++        if at.is_some() {
++            let zero = self.s.m.i32(0);
++            let mut values = Vec::with_capacity(count as usize);
++            for k in 0..count {
++                let x = self.s.m.extract(c, r, k);
++                values.push((self.as_int(x), zero));
++            }
++            for (k, x) in self.end_guarded(at, &values).into_iter().enumerate() {
++                self.write(inst, Reg::V(reg + k as u8), x, guard);
++            }
++            return Ok(());
++        }
+         if d16 {
+             // Two f16 channels per VGPR (an odd last high half 0); moving
+             // halves (`halves`), the 16 bits of each as they are.
+@@ -18042,7 +18154,7 @@ mod color_output_tests {
+ mod translation_tests;
+ 
+ #[cfg(test)]
+-mod int_image_load_tests {
++pub(super) mod int_image_load_tests {
+     use crate::native::{
+         ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
+     };
+@@ -18490,7 +18602,7 @@ mod int_image_load_tests {
+         }
+     }
+ 
+-    pub(super) fn dxil_names(dxil: &[u8]) -> Vec<String> {
++    pub(in crate::emit) fn dxil_names(dxil: &[u8]) -> Vec<String> {
+         let mut names = Vec::new();
+         dxil_records(dxil, |block, code, ops| {
+             let chars = match (block, code) {
+diff --git a/crates/larp-shader/src/emit/lower/translation_tests.rs b/crates/larp-shader/src/emit/lower/translation_tests.rs
+index 0abf3fa..c464fc6 100644
+--- a/crates/larp-shader/src/emit/lower/translation_tests.rs
++++ b/crates/larp-shader/src/emit/lower/translation_tests.rs
+@@ -33,9 +33,12 @@ fn scalar_bits(build: impl FnOnce(&mut super::Shader, usize) -> super::V) -> u32
+             }
+             (12, 2) if ops[2] == super::Bin::Sub as u64 => (f(0) - f(1)).to_bits(),
+             (12, 2) if ops[2] == super::Bin::Add as u64 => (f(0) + f(1)).to_bits(),
++            (12, 2) if ops[2] == super::Bin::And as u64 => read(0) & read(1),
+             (12, 3) if ops[2] == super::Cast::Bitcast as u64 => read(0),
+             (12, 28) if ops[2] == u64::from(super::pred::OLE) => u32::from(f(0) <= f(1)),
+             (12, 28) if ops[2] == u64::from(super::pred::OGE) => u32::from(f(0) >= f(1)),
++            (12, 28) if ops[2] == u64::from(super::pred::NE) => u32::from(read(0) != read(1)),
++            (12, 28) if ops[2] == u64::from(super::pred::EQ) => u32::from(read(0) == read(1)),
+             (12, 29) => read(usize::from(read(2) == 0)),
+             (12, 34) if read(4) == 27 => f(5).floor().to_bits(),
+             (12, 10) => return,
+@@ -51,6 +54,66 @@ fn scalar_bits(build: impl FnOnce(&mut super::Shader, usize) -> super::V) -> u32
+     }
+ }
+ 
++#[test]
++fn heap_load_kind_guards_raw_and_constant_reads_on_radeon() {
++    use crate::emit::{SLOT_STRIDE_CBV, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
++    for (amd, word, expected) in [
++        (true, 0, (0, 0)),
++        (true, SLOT_STRIDE_CBV, (0, 1)),
++        (true, 1, (1, 0)),
++        (true, 2048, (1, 0)),
++        (true, VIEW_INTEGER | VIEW_SIGNED | 4, (1, 0)),
++        (false, 0, (0, 1)),
++        (false, 16, (1, 0)),
++    ] {
++        let evaluate = |cbv: bool| {
++            scalar_bits(|s, c| {
++                let word = s.m.i32(word);
++                let mask = s.m.i32(VIEW_STRIDE_BITS);
++                let stride = s.m.bin(c, super::Bin::And, word, mask);
++                let (raw, marker) = super::heap_load_kind(s, c, stride, amd);
++                if cbv {
++                    s.m.cmp(c, super::pred::EQ, stride, marker)
++                } else {
++                    raw
++                }
++            })
++        };
++        assert_eq!((evaluate(false), evaluate(true)), expected, "amd={amd}, word={word:#x}");
++    }
++}
++
++#[test]
++fn explicit_format_buffer_loads_use_the_raw_heap_guard() {
++    use crate::emit::SLOT_STRIDE_CBV;
++    // GFX10 format 1 is R8_UNORM. A four-channel read also synthesizes
++    // alpha, so the guard must cover conversion as well as the raw read.
++    assert!(super::raw_buffer_handle(true, Some(1)));
++    assert!(super::raw_buffer_handle(false, None));
++    assert!(!super::raw_buffer_handle(true, None));
++
++    for (stride, active, expected) in [
++        (0, None, 0),
++        (SLOT_STRIDE_CBV, None, 0),
++        (1, None, 1),
++        (4, Some(false), 0),
++        (4, Some(true), 1),
++        (0, Some(true), 0),
++        (SLOT_STRIDE_CBV, Some(true), 0),
++    ] {
++        let actual = scalar_bits(|s, c| {
++            let stride = s.m.i32(stride);
++            let active = active.map(|enabled| {
++                let flag = s.m.i32(u32::from(enabled));
++                let zero = s.m.i32(0);
++                s.m.cmp(c, super::pred::NE, flag, zero)
++            });
++            super::raw_heap_load_guard(s, c, stride, active)
++        });
++        assert_eq!(actual, expected, "stride={stride}, active={active:?}");
++    }
++}
++
+ #[test]
+ fn ray_start_clamps_before_validation_and_preserves_nan_bits() {
+     for x in [
+@@ -151,6 +214,89 @@ fn modifiers_follow_sdwa_and_dpp_and_keep_output_clamp() {
+     assert!(dxil_names(&clamped).iter().any(|n| n == "dx.op.unary.f32"));
+ }
+ 
++#[test]
++fn cube_gradient_sampling_clamps_the_level_only_for_image_sample_d_cl() {
++    // Track the explicit LOD operand of SampleLevel through the generated DXIL.
++    // A maximum of the two gradients already exists in both variants.
++    #[derive(Clone, Copy, Debug, PartialEq)]
++    enum Value {
++        Other,
++        Bits(u64),
++        Log,
++        Clamped,
++    }
++    let mut validator = Validator::default_path().map(|path| Validator::load(Some(&path)).unwrap());
++    for (a16, clamp) in [(false, false), (true, false), (false, true), (true, true)] {
++        // The last address carries a distinctive 2.5 minimum, in v8 or
++        // the upper half of v4 beside face zero for packed coordinates.
++        let mut body: Vec<_> = (12..16).map(|s| s_mov_b32(s, 128)).collect();
++        let minimum = 2.5f32.to_bits();
++        if a16 {
++            body.extend([vop1(1, 4, 255), 0x4100_0000]);
++        } else {
++            body.extend((0..3).map(|i| vop1(1, 5 + i, u16::from(i))));
++            body.extend([vop1(1, 8, 255), minimum]);
++        }
++        let op = if clamp { 0x23 } else { 0x22 };
++        body.extend([
++            0x3c << 26 | op << 18 | 1 << 8 | 3 << 3,
++            u32::from(a16) << 30 | 3 << 21 | 4 << 16 | 1,
++        ]);
++        let mut native = image_program(&body);
++        native.vgprs = 12;
++        let p = ir::build(&native.code, false, native.vgprs).unwrap();
++        let mut dxil = emit_program(&native, &p);
++        let mut values = Vec::new();
++        let mut level = None;
++        dxil_records(&dxil, |block, code, ops| {
++            if level.is_some() {
++                return;
++            }
++            let read = |i: usize| values[values.len() - ops[i] as usize];
++            let value = match (block, code) {
++                (11, 4) => Value::Bits(ops[0] >> 1),
++                (11, 6) => Value::Bits(ops[0]),
++                (11, 3 | 7) => Value::Other,
++                (12, 1 | 10 | 11) => return,
++                // With constant folding off, the high half is unpacked in DXIL.
++                (12, 2) => match (ops[2], read(0), read(1)) {
++                    (op, Value::Bits(x), Value::Bits(n)) if op == super::Bin::LShr as u64 => {
++                        Value::Bits(x >> (n & 31))
++                    }
++                    (op, Value::Bits(x), Value::Bits(y)) if op == super::Bin::And as u64 => {
++                        Value::Bits(x & y)
++                    }
++                    _ => Value::Other,
++                },
++                (12, 3) if ops[2] == super::Cast::Bitcast as u64 => read(0),
++                (12, 34) => match read(4) {
++                    Value::Bits(23) => Value::Log,
++                    Value::Bits(131) if read(5) == Value::Bits(0x4100) => {
++                        Value::Bits(minimum.into())
++                    }
++                    Value::Bits(35) if read(5) == Value::Log => {
++                        assert_eq!(read(6), Value::Bits(minimum.into()), "a16={a16}");
++                        Value::Clamped
++                    }
++                    Value::Bits(62) => {
++                        level = Some(read(ops.len() - 1));
++                        return;
++                    }
++                    _ => Value::Other,
++                },
++                (12, _) => Value::Other,
++                _ => return,
++            };
++            values.push(value);
++        });
++        let expected = if clamp { Value::Clamped } else { Value::Log };
++        assert_eq!(level, Some(expected), "a16={a16}, clamp={clamp}");
++        if let Some(v) = &mut validator {
++            v.validate(&mut dxil).expect("cube gradient DXIL");
++        }
++    }
++}
++
+ #[test]
+ fn array_lod_reads_only_spatial_vgprs() {
+     use crate::gfx10::{Fields, Operand};
+diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
+index 8209662..65766aa 100644
+--- a/crates/larp-shader/src/emit/mod.rs
++++ b/crates/larp-shader/src/emit/mod.rs
+@@ -101,6 +101,10 @@ mod bitcode;
+ /// The wave-wide retry of SCC joined behind a per-lane skip, by thread-group size.
+ #[cfg(test)]
+ mod widen_tests;
++#[cfg(test)]
++mod partial_wave_tests;
++#[cfg(test)]
++mod buffer_tests;
+ pub(crate) mod by_hash;
+ pub use by_hash::{code_key, rules_for};
+ pub mod sites;
+@@ -139,7 +143,7 @@ pub use rect::rect_list_gs;
+ pub use shader::{
+     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, MESH_EMU_SPACE, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
+     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_ZERO,
+-    USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
++    USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, SLOT_STRIDE_CBV, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+ };
+ pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
+ pub use meshexact::{MeshExact, mesh_exact, mesh_exact_setting, summary as mesh_exact_summary};
+diff --git a/crates/larp-shader/src/emit/partial_wave_tests.rs b/crates/larp-shader/src/emit/partial_wave_tests.rs
+new file mode 100644
+index 0000000..da388c4
+--- /dev/null
++++ b/crates/larp-shader/src/emit/partial_wave_tests.rs
+@@ -0,0 +1,260 @@
++// Adapted from lanjak's LarpCity #5459 tests via lucasreis1, vodka-rdna #51.
++//! Regression tests for a masked binary16 wave sum.
++
++use super::{HostShader, lower};
++use crate::native::{
++    ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
++};
++use crate::{ShaderError, io, ir, resource, structure};
++
++const S_ENDPGM: u32 = 0xBF81_0000;
++
++/// SOP1 `s_mov_b32 sdst, src0`.
++const fn s_mov_b32(sdst: u32, src0: u32) -> u32 {
++    0xBE80_0000 | sdst << 16 | 0x03 << 8 | src0
++}
++
++/// SOPP `s_cbranch_execz`, `skip` dwords ahead of the next instruction.
++const fn s_cbranch_execz(skip: u32) -> u32 {
++    0xBF88_0000 | skip
++}
++
++/// SMEM `s_load_dwordx4 s[dst:dst+3], s[base:base+1], 0`.
++const fn s_load_dwordx4(dst: u32, base: u32) -> [u32; 2] {
++    [0x3D << 26 | 0x02 << 18 | dst << 6 | base >> 1, 125 << 25]
++}
++
++/// VOP1 `op vdst, src0` (`src0`: 0..105 an SGPR, 256.. a VGPR).
++const fn vop1(op: u32, vdst: u32, src0: u32) -> u32 {
++    0x7E00_0000 | vdst << 17 | op << 9 | src0
++}
++
++/// VOPC `op vcc (or exec, for v_cmpx), s<s0>, v<v1>`.
++const fn vopc(op: u32, s0: u32, v1: u32) -> u32 {
++    0x7C00_0000 | op << 17 | v1 << 9 | s0
++}
++
++/// MUBUF `buffer_store_dword v<vdata>, off, s[srsrc:srsrc+3], 0`.
++const fn buffer_store_dword(vdata: u32, srsrc: u32) -> [u32; 2] {
++    [
++        0x38 << 26 | 0x1C << 18,
++        0x80 << 24 | (srsrc >> 2 & 0x1F) << 16 | vdata << 8,
++    ]
++}
++
++/// `v_cmpx_gt_u32 s0, v0`: the lanes whose thread number is below the root constant `s0`
++/// go on, the others are elsewhere (a dispatch's bound check).
++const BOUND: u32 = vopc(0xD4, 0, 0);
++
++/// The title's wave sum of 16-bit floats (b22a16a178976e1b at 0x19c-0x1e8): the term in
++/// `v7`'s low half, +0 from every lane outside EXEC (`s_or_saveexec_b64 s[4:5], -1`,
++/// `v_cndmask_b32 v1, 0, v7, s[4:5]`), four DPP additions, `v_permlanex16_b32`, the halves of
++/// 32 lanes added through `v_readlane_b32` (lanes 32 and 0) into `s7`, and EXEC back from
++/// `s[4:5]`.
++const TITLE_HALF_SUM: [u32; 20] = [
++    0xBE84_25C1,
++    0xD501_0001,
++    0x0012_0E80,
++    0x6402_02E9,
++    0xDE54_C101,
++    0x6402_02E9,
++    0x9360_1201,
++    0x6402_02E9,
++    0x0009_2401,
++    0x6402_02FA,
++    0xFF09_4001,
++    0xD778_0002,
++    0x0201_0101,
++    0x6402_0302,
++    0xD760_0007,
++    0x0001_4101,
++    0x6402_0207,
++    0xD760_0007,
++    0x0001_0101,
++    0xBEFE_0404,
++];
++
++/// A console wave64 compute program in a group of 64 threads: root constants in `s0..s3`,
++/// the table of a raw buffer in `s4` (its descriptor loaded to `s[8:11]`), then `body`, then
++/// `v1` stored to the buffer (where the body ends with a wave sum: the sum in `s7`, as the
++/// title reads it, moved to `v1`). Through [`super::emit`] (its retries included), as on a host of
++/// 64-lane waves.
++fn translated(body: &[u32]) -> Result<HostShader, ShaderError> {
++    let mut words = vec![s_mov_b32(5, 0x80)];
++    words.extend_from_slice(&s_load_dwordx4(8, 4));
++    words.extend_from_slice(body);
++    words.extend_from_slice(&buffer_store_dword(1, 8));
++    words.push(S_ENDPGM);
++    let native = NativeProgram {
++        stage: HwStage::Cs,
++        wave64: true,
++        vgprs: 16,
++        layout: vec![
++            RootParam {
++                root: RootType::Constants,
++                table_offset_dwords: 0,
++                sgprs: 4,
++                base_register: 0,
++                user_data: 0,
++                slot: 0,
++            },
++            RootParam {
++                root: RootType::Table,
++                table_offset_dwords: 0,
++                sgprs: 1,
++                base_register: 0,
++                user_data: 4,
++                slot: 1,
++            },
++        ],
++        used: vec![UsedResource {
++            kind: ResourceType::Uav,
++            root: RootType::Table,
++            table_offset_dwords: 0,
++            lower_bound: 0,
++            stride: 0,
++            dwords: 4,
++            user_data: 4,
++            slot: 1,
++        }],
++        io: StageIo::Cs(ComputeIo {
++            rsrc2: 5 << 1,
++            threads: [64, 1, 1],
++        }),
++        code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
++    };
++    let was = lower::TEST_HOST_WAVE32.replace(Some(false));
++    let r = (|| {
++        let p = ir::build(&native.code, native.wave64, native.vgprs)?;
++        let st = structure::structure(&p)?;
++        let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
++        let io = io::raise(&p, &native)?;
++        let c = crate::dxbc::Container {
++            digest: [0; 16],
++            version: (0, 0),
++            size: 0,
++            parts: Vec::new(),
++            raw: &[],
++        };
++        super::emit(&c, &native, &p, &st, &io, &res)
++    })();
++    lower::TEST_HOST_WAVE32.set(was);
++    r
++}
++
++/// The DXIL operations (`dx.op.*`) a translation calls.
++fn ops(dxil: &[u8]) -> Vec<String> {
++    let mut names: Vec<String> = lower::int_image_load_tests::dxil_names(dxil)
++        .into_iter()
++        .filter(|n| n.starts_with("dx.op."))
++        .collect();
++    names.sort();
++    names.dedup();
++    names
++}
++
++/// A model of the console's tree (`wave::buddies`: lanes 2k and 2k+1, then pairs of those,
++/// ... then the two halves) over 64 terms, the lanes outside `here` +0, and of the lowering:
++/// each lane here adds, step by step, the partial sum of the first lane here of its
++/// partner's run of 2^step lanes, +0 where that run has no lane here. `add` is commutative
++/// and not associative, as `v_add_f16` is: the order of the additions shows.
++#[test]
++fn a_sum_read_from_the_first_lane_here_of_each_run_is_the_console_tree() {
++    let add = |a: f32, b: f32| a + b;
++    let mut seed = 0x2545_F491_4F6C_DD1Du64;
++    let mut next = || {
++        seed ^= seed << 13;
++        seed ^= seed >> 7;
++        seed ^= seed << 17;
++        seed
++    };
++    for round in 0..2000 {
++        let here: u64 = match round {
++            0 => u64::MAX,
++            1 => 1,
++            2 => 1 << 63,
++            3 => 0xFFFF_FFFF_0000_0000,
++            _ => next() & next() | 1 << (next() % 64),
++        };
++        let terms: Vec<f32> = (0..64)
++            .map(|_| (next() % 2_000_001) as f32 / 977.0 - 1000.0)
++            .collect();
++        let term = |l: usize| if here >> l & 1 != 0 { terms[l] } else { 0.0 };
++        // the console: the balanced tree over all 64 lanes
++        let mut level: Vec<f32> = (0..64).map(term).collect();
++        while level.len() > 1 {
++            level = level.chunks(2).map(|p| add(p[0], p[1])).collect();
++        }
++        let console = level[0];
++        // the lowering
++        let mut sum: Vec<f32> = (0..64).map(term).collect();
++        for step in 0..6 {
++            let before = sum.clone();
++            for lane in (0..64).filter(|&l| here >> l & 1 != 0) {
++                let base = (lane ^ 1 << step) & !((1 << step) - 1);
++                let run = here >> base & ((1u64 << (1 << step)) - 1);
++                let theirs = if run == 0 {
++                    0.0
++                } else {
++                    before[base + run.trailing_zeros() as usize]
++                };
++                sum[lane] = add(before[lane], theirs);
++            }
++        }
++        for lane in (0..64).filter(|&l| here >> l & 1 != 0) {
++            assert_eq!(
++                sum[lane].to_bits(),
++                console.to_bits(),
++                "lanes {here:#x}, lane {lane}"
++            );
++        }
++    }
++}
++
++/// The title's sum where every lane runs is the plain butterfly of lane reads; behind a bound
++/// check (`v_cmpx_gt_u32`, lanes past the bound elsewhere) it translates too, the lanes here
++/// taken from a ballot.
++#[test]
++fn a_16_bit_wave_sum_where_not_every_lane_runs_translates_on_a_64_lane_host() {
++    let mut every = vec![vop1(0x01, 7, 256)]; // v_mov_b32 v7, v0
++    every.extend_from_slice(&TITLE_HALF_SUM);
++    every.push(vop1(0x01, 1, 7)); // v_mov_b32 v1, s7
++    let every = translated(&every).expect("every lane runs");
++    let every = ops(&every.dxil);
++    assert!(
++        every.iter().any(|o| o.starts_with("dx.op.waveReadLaneAt")),
++        "{every:?}"
++    );
++    assert!(
++        !every
++            .iter()
++            .any(|o| o.starts_with("dx.op.waveActiveBallot")),
++        "{every:?}"
++    );
++
++    let mut bounded = vec![
++        vop1(0x01, 7, 256),
++        BOUND,
++        s_cbranch_execz(TITLE_HALF_SUM.len() as u32 + 1),
++    ];
++    bounded.extend_from_slice(&TITLE_HALF_SUM);
++    bounded.push(vop1(0x01, 1, 7)); // v_mov_b32 v1, s7
++    let bounded = translated(&bounded).expect("behind the bound check");
++    let bounded = ops(&bounded.dxil);
++    assert!(
++        bounded
++            .iter()
++            .any(|o| o.starts_with("dx.op.waveActiveBallot")),
++        "{bounded:?}"
++    );
++    assert!(
++        bounded
++            .iter()
++            .any(|o| o.starts_with("dx.op.waveReadLaneAt")),
++        "{bounded:?}"
++    );
++    assert!(
++        bounded.iter().any(|o| o.starts_with("dx.op.unaryBits")),
++        "{bounded:?}"
++    );
++}
+diff --git a/crates/larp-shader/src/emit/shader.rs b/crates/larp-shader/src/emit/shader.rs
+index fa4bf1b..1a02311 100644
+--- a/crates/larp-shader/src/emit/shader.rs
++++ b/crates/larp-shader/src/emit/shader.rs
+@@ -5,6 +5,8 @@
+ use super::bitcode::{Attr, Md, Module, Ty, V};
+ use super::container::{self, Binding, Psv, SigElement};
+ 
++mod nonuniform;
++
+ #[cfg(test)]
+ thread_local! {
+     /// `(sampler, nonuniform)` of each view-heap handle made on this thread
+@@ -38,6 +40,7 @@ pub const SLOT_STRIDES: u8 = 255;
+ pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
+ /// Low bits of each [`SLOT_STRIDES`] dword holding the element stride.
+ pub const VIEW_STRIDE_BITS: u32 = (1 << 30) - 1;
++pub const SLOT_STRIDE_CBV: u32 = VIEW_STRIDE_BITS;
+ /// High bit of a [`SLOT_STRIDES`] dword: typed integer buffer view (`UINT`/`SINT`).
+ pub const VIEW_INTEGER: u32 = 1 << 31;
+ /// With [`VIEW_INTEGER`]: a signed (`SINT`) integer buffer format.
+@@ -312,22 +315,6 @@ pub(crate) struct Geometry {
+     pub max_vertices: u32,
+ }
+ 
+-fn heap_nonuniform_here() -> bool {
+-    static HASHES: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+-    HASHES.get_or_init(|| {
+-        std::env::var("LARP_HEAP_NONUNIFORM").ok().map_or_else(Vec::new, |v| {
+-            if v.trim() == "1" {
+-                vec![0x3e28_ebd6_128b_d351]
+-            } else {
+-                v.split(',').filter_map(|h| {
+-                    u64::from_str_radix(h.trim().trim_start_matches("0x"), 16)
+-                        .ok().filter(|&n| n != 0)
+-                }).collect()
+-            }
+-        })
+-    }).contains(&super::by_hash::current_hash())
+-}
+-
+ /// The null slot every host view heap keeps at its end (0: no limit). Shaders translated while
+ /// it is set read that slot for any view index at or past it. A read past a heap's end is
+ /// undefined: a host that caps its heap (NVIDIA at 1 000 000 views; a retail game's heap is
+@@ -1033,7 +1020,8 @@ impl Shader {
+                 && std::env::var_os("LARP_MESH_EMU_HEAP_FIRST_LANE").is_some_and(|v| v == "1")
+         };
+         let nonuniform = nonuniform || (self.threads.is_some() && !self.pixel
+-            && !matches!(index, V::Const(_)) && (self.wave32_on_64 || heap_nonuniform_here()));
++            && !matches!(index, V::Const(_)) && self.wave32_on_64);
++        let nonuniform = nonuniform::for_index(index, nonuniform);
+         self.heap_handle_with_first_lane(
+             block,
+             index,
+@@ -1063,7 +1051,8 @@ impl Shader {
+         let forced_uniform = super::lower::ps_keep_waterfall_enabled()
+             && self.pixel
+             && nonuniform
+-            && !is_raw_buffer;
++            && !is_raw_buffer
++            && !nonuniform::for_index(index, false);
+         let nonuniform = nonuniform && !forced_uniform;
+         self.m.preserve_heap_workarounds(first_lane || forced_uniform, first_lane || forced_uniform);
+         let index = if (first_lane || forced_uniform)
+diff --git a/crates/larp-shader/src/emit/shader/nonuniform.rs b/crates/larp-shader/src/emit/shader/nonuniform.rs
+new file mode 100644
+index 0000000..b5d9cbd
+--- /dev/null
++++ b/crates/larp-shader/src/emit/shader/nonuniform.rs
+@@ -0,0 +1,108 @@
++//! Adapted from ka1qux/clancy-larp d2050385 (CLANCY_HEAP_NONUNIFORM).
++//! The workaround is program-specific. Forcing every dynamic index can
++//! crash the driver on other generations of Radeon hardware.
++
++use super::super::{bitcode::V, by_hash, lower};
++use std::sync::OnceLock;
++
++const RDNA2_PROGRAM: u64 = 0x3e28_ebd6_128b_d351;
++
++struct Policy {
++    include_default: bool,
++    hashes: Vec<u64>,
++}
++
++impl Policy {
++    fn parse(value: &str) -> Self {
++        let value = value.trim().to_ascii_lowercase();
++        let mut hashes = Vec::new();
++        let mut include_default = false;
++        match value.as_str() {
++            "off" | "0" | "none" | "false" | "no" => {}
++            "on" | "1" | "true" | "yes" => hashes.push(RDNA2_PROGRAM),
++            list => {
++                for item in list.split(',').map(str::trim) {
++                    if item == "default" {
++                        include_default = true;
++                    } else {
++                        let digits = item.strip_prefix("0x").unwrap_or(item);
++                        if digits.len() == 16
++                            && digits.bytes().all(|b| b.is_ascii_hexdigit())
++                            && let Ok(hash) = u64::from_str_radix(digits, 16)
++                        {
++                            hashes.push(hash);
++                        }
++                    }
++                }
++                // An empty or misspelled override keeps the host's conservative default.
++                include_default |= hashes.is_empty();
++            }
++        }
++        Self {
++            include_default,
++            hashes,
++        }
++    }
++
++    fn applies(&self, hash: u64, amd: bool, rdna2: bool) -> bool {
++        hash != 0
++            && ((self.include_default && hash == RDNA2_PROGRAM && amd && rdna2)
++                || self.hashes.contains(&hash))
++    }
++}
++
++pub(super) fn for_index(index: V, per_lane: bool) -> bool {
++    if per_lane || matches!(index, V::Const(_)) {
++        return per_lane;
++    }
++    static POLICY: OnceLock<Policy> = OnceLock::new();
++    let policy = POLICY
++        .get_or_init(|| Policy::parse(&std::env::var("LARP_HEAP_NONUNIFORM").unwrap_or_default()));
++    policy.applies(
++        by_hash::current_hash(),
++        lower::host_is_amd(),
++        lower::host_is_rdna2(),
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const OTHER: u64 = 0x3e7c_51f5_a390_d0f0;
++
++    #[test]
++    fn constant_indices_and_explicit_lane_flags_are_preserved() {
++        let _guard = by_hash::enter_hash(RDNA2_PROGRAM);
++        assert!(!for_index(V::Const(0), false));
++        assert!(for_index(V::Const(0), true));
++        assert!(for_index(V::Inst(0), true));
++    }
++
++    #[test]
++    fn defaults_are_specific_to_one_program_and_generation() {
++        for value in ["", " Default ", "all", "3e28ebd6", "invalid"] {
++            let policy = Policy::parse(value);
++            assert!(policy.applies(RDNA2_PROGRAM, true, true));
++            assert!(!policy.applies(OTHER, true, true));
++            assert!(!policy.applies(RDNA2_PROGRAM, true, false));
++            assert!(!policy.applies(RDNA2_PROGRAM, false, true));
++        }
++    }
++
++    #[test]
++    fn explicit_programs_replace_or_extend_the_default() {
++        assert!(!Policy::parse("OFF").applies(RDNA2_PROGRAM, true, true));
++        let forced = Policy::parse("1");
++        assert!(forced.applies(RDNA2_PROGRAM, false, false));
++        assert!(!forced.applies(OTHER, true, true));
++        let one = Policy::parse("0X3E7C51F5A390D0F0, garbage");
++        assert!(one.applies(OTHER, false, false));
++        assert!(!one.applies(RDNA2_PROGRAM, true, true));
++        let both = Policy::parse("default, 3e7c51f5a390d0f0, 0000000000000000");
++        assert!(both.applies(RDNA2_PROGRAM, true, true));
++        assert!(!both.applies(RDNA2_PROGRAM, false, false));
++        assert!(both.applies(OTHER, true, false));
++        assert!(!both.applies(0, true, true));
++    }
++}
+diff --git a/crates/larp-shader/src/lib.rs b/crates/larp-shader/src/lib.rs
+index cda89fa..588894d 100644
+--- a/crates/larp-shader/src/lib.rs
++++ b/crates/larp-shader/src/lib.rs
+@@ -96,6 +96,7 @@ pub fn sources() -> &'static [&'static str] {
+         include_str!("emit/rayquery.rs"),
+         include_str!("emit/sampler.rs"),
+         include_str!("emit/shader.rs"),
++        include_str!("emit/shader/nonuniform.rs"),
+         include_str!("emit/sites.rs"),
+         include_str!("emit/threading.rs"),
+         include_str!("emit/validator.rs"),
