@@ -26,6 +26,7 @@ RELEASE086_SOURCE_TREE = "f27193039c938b96829419fcbc432210a240f063"
 NVPROFILE_HEAP_SOURCE_TREE = "f2a484a8409ad4ded742c68955ff1b70b2543d98"
 NVPROFILE_SELECTOR_SOURCE_TREE = "06ddc21ade2b65063102dcc6074f60e17d461f80"
 PERFORMANCE_FOLLOWUP_SOURCE_TREE = "99cdafbab43f93664d375afc47ec4962086c29c9"
+COMPREHENSIVE_PERFORMANCE_SOURCE_TREE = "581e5ec11b0a403d183a7777c8e4283224f40729"
 SCAFFOLD = "8c65543e1b02bdb7c3c84e28a6f285f5685c7121"
 BASE_TREE = "71c8984e9eb91b4a2623b7efcdac05ad23925c31"
 RULES = HERE / "vodka070_merge"
@@ -161,6 +162,7 @@ def main():
         for patch, expected in [
             ("nvprofile-selector.patch", NVPROFILE_SELECTOR_SOURCE_TREE),
             ("performance-followup.patch", PERFORMANCE_FOLLOWUP_SOURCE_TREE),
+            ("comprehensive-performance.patch", COMPREHENSIVE_PERFORMANCE_SOURCE_TREE),
         ]:
             git(merge, "apply", "--check", str(RULES / patch))
             git(merge, "apply", str(RULES / patch))
@@ -175,7 +177,7 @@ def main():
         }
         shutil.copytree(merge, out, ignore=shutil.ignore_patterns(".git"))
         ledger.parent.mkdir(parents=True, exist_ok=True)
-        ledger.write_text(json.dumps(dict(vodka_commit=LATEST, vodka_release_commit=LATEST, previous_backport_base=UPSTREAM_HEAD, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, baseline_source_tree=FULL_SOURCE_TREE, indirect_guard_base_tree=FOLLOWUP_SOURCE_TREE, release_version="0.8.6", release_base_source_tree=RELEASE086_SOURCE_TREE, development_patch="nvprofile-selector+performance-followup", source_files_sha256=source_files, resolved_conflict_files=len(conflicts), upstream071_merge_conflicts=45, source_integration_complete=True, production_ready=False), indent=2)+"\n", encoding="utf-8")
+        ledger.write_text(json.dumps(dict(vodka_commit=LATEST, vodka_release_commit=LATEST, previous_backport_base=UPSTREAM_HEAD, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, baseline_source_tree=FULL_SOURCE_TREE, indirect_guard_base_tree=FOLLOWUP_SOURCE_TREE, release_version="0.8.6", release_base_source_tree=RELEASE086_SOURCE_TREE, development_patch="nvprofile-selector+performance-followup+comprehensive-performance", source_files_sha256=source_files, resolved_conflict_files=len(conflicts), upstream071_merge_conflicts=45, source_integration_complete=True, production_ready=False), indent=2)+"\n", encoding="utf-8")
         print(f"Vodka 0.7.1 full NoMesh development tree: {source_tree}")
 
 if __name__ == "__main__":

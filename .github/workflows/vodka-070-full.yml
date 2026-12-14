@@ -1,7 +1,7 @@
 name: Vodka 0.7.1 full migration validation
 on:
   push:
-    branches: [vodka-performance-dev, gcn-compat-dev, peer-integration-dev, peer-rendering-dev, peer-performance-dev, peer-upload-dev, vodka-latest-audit-dev]
+    branches: [vodka-performance-dev, gcn-compat-dev, peer-integration-dev, peer-rendering-dev, peer-performance-dev, peer-upload-dev, vodka-latest-audit-dev, perf-comprehensive-dev]
     paths:
       - 'tools/prepare-vodka070-full.py'
       - 'tools/prepare-vodka-port.py'
@@ -14,6 +14,8 @@ on:
       - 'tools/test-verify-vodka071-deployment.py'
       - 'tools/memory-lifecycle.py'
       - 'tools/test-memory-lifecycle.py'
+      - 'tools/perf-compare.py'
+      - 'tools/test-perf-compare.py'
       - 'tools/vodka070_merge/**'
       - '.github/workflows/vodka-070-full.yml'
   workflow_dispatch:
@@ -45,7 +47,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 99cdafbab43f93664d375afc47ec4962086c29c9
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 581e5ec11b0a403d183a7777c8e4283224f40729
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -63,6 +65,8 @@ jobs:
         run: |
           python ../tools/test-verify-vodka071-deployment.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ../tools/test-perf-compare.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../tools/test-memory-lifecycle.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../tools/verify-vodka071-deployment.py --source . --deployment target/shader-replace
@@ -74,6 +78,18 @@ jobs:
         env:
           LARP_D3D12_DEBUG: 1
         run: |
+          cargo test --locked -p larp-gpu --lib mesh_batch_masks_match_previous_selection
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib cpu_shard_totals_preserve_cumulative_counts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shader_shards_use_all_buckets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib recycle_membership_matches_original_for_duplicates_and_unordered
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib stated_collapses_full_ranges_and_whole_barrier
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib cache_reclaim_is_bounded_and_preserves_live_references
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib present_delta_keeps_native_and_generated_separate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib fence_backlog_distinguishes_pending_work_from_device_removal
@@ -244,7 +260,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 99cdafbab43f93664d375afc47ec4962086c29c9
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 581e5ec11b0a403d183a7777c8e4283224f40729
       - uses: pnpm/action-setup@v4
         with:
           version: 10
