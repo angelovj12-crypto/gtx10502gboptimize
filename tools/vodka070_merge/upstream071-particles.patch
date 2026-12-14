@@ -1,0 +1,1001 @@
+diff --git a/crates/larp-shader/src/emit/bitcode/pairs.rs b/crates/larp-shader/src/emit/bitcode/pairs.rs
+index 493c769..f83f38a 100644
+--- a/crates/larp-shader/src/emit/bitcode/pairs.rs
++++ b/crates/larp-shader/src/emit/bitcode/pairs.rs
+@@ -22,9 +22,21 @@
+ //!   and the values joined after it are joined once per lane.
+ //! - The wave operations are the 64-lane wave's: see [`Pairing::wave_op`].
+ //!
++//! Group memory is carried only for a group of one console wave (no `counter`): the wave's
++//! host wave is the whole group. Each lane's accesses are done once per lane of the thread, at
++//! the lane's own address, in the order the console's instructions come. Another lane sees a
++//! write as on the console while the host wave runs its lanes together, as a host of 64-lane
++//! waves runs a console wave. A barrier stays as it is: every thread of the group reaches it
++//! together. Refused there: a write to memory other than the group's (one variable of the
++//! thread would hold both its lanes'), a barrier that waits inside a per-lane region, and a
++//! per-lane region that reads group memory and writes it in different instructions (the
++//! region runs once for each lane, so the first lane's read would come before the second
++//! lane's write). A group of several console waves shares its memory between host waves that
++//! would meet at no barrier: refused.
++//!
+ //! Anything else (a wave operation inside a per-lane region, a lane ending the program inside
+-//! one, group memory, a barrier) is refused with its reason, and the program keeps its other
+-//! forms.
++//! one, group memory of several waves, a barrier there) is refused with its reason, and the
++//! program keeps its other forms.
+ 
+ use std::collections::{HashMap, HashSet};
+ 
+@@ -34,6 +46,10 @@ type Why = &'static str;
+ 
+ // `dx.op` codes.
+ const BARRIER: i64 = 80;
++/// The bit of a barrier's mode that waits for the group's threads.
++const WAIT: i64 = 1;
++/// The address space of thread-group shared memory.
++const GROUP_SPACE: u32 = 3;
+ const THREAD_ID: i64 = 93;
+ const THREAD_ID_IN_GROUP: i64 = 95;
+ const FLAT_THREAD_ID: i64 = 96;
+@@ -61,6 +77,9 @@ const ENTERED: Why = "lane pairs: a per-lane branch entered from elsewhere";
+ const JOINED: Why = "lane pairs: a per-lane branch joining other paths";
+ const LOOPS: Why = "lane pairs: a per-lane loop";
+ const MEMORY: Why = "lane pairs: thread-group memory";
++const OTHER_MEMORY: Why = "lane pairs: a write to memory other than the thread group's";
++const WAIT_IN_REGION: Why = "lane pairs: a group barrier inside a per-lane branch";
++const ORDER_IN_REGION: Why = "lane pairs: a per-lane branch that reads and writes group memory";
+ const BALLOT_USE: Why = "lane pairs: a ballot read other than by its dwords";
+ const REDUCTION: Why = "lane pairs: a wave reduction the pairing does not combine";
+ const MALFORMED: Why = "lane pairs: the paired module is not well formed";
+@@ -176,10 +195,15 @@ impl Module {
+     /// consecutive thread indices, so the waves count themselves: every thread zeroes the
+     /// dword, the group meets, each wave's first lane adds 64 and the wave takes what it
+     /// found. In the entry block, which every thread runs.
++    ///
++    /// With a counter the module may hold no other group memory and no barrier. Without one
++    /// the group is a single host wave, and its group memory and barriers are carried (see the
++    /// module notes).
+     pub fn pair_lanes(&mut self, counter: Option<(V, u32, u32)>) -> Result<(), Why> {
+         // (no group memory but the counter's)
+         let own = counter.map(|c| c.0);
+-        if (0..self.globals.len()).any(|g| self.globals[g].init.is_none() && own != Some(V::Global(g as u32))) {
++        let one_wave = counter.is_none();
++        if !one_wave && self.holds_group_memory_besides(own) {
+             return Err(MEMORY);
+         }
+         let (rpo, preds, _) = self.analyze();
+@@ -291,11 +315,39 @@ impl Module {
+ 
+         // what the rewrite cannot carry
+         let mut ballots: HashSet<u32> = HashSet::new();
++        // per region (by its head): the instructions in it that read group memory, and that
++        // write it; an atomic whose old value nothing uses only writes (a byte or a half of a
++        // dword is written by two atomics on the lane's own dword)
++        let mut region_access: HashMap<usize, (Vec<u32>, Vec<u32>)> = HashMap::new();
++        let mut used: HashSet<u32> = HashSet::new();
++        for inst in &self.insts {
++            for_each_operand(&inst.op, |v| {
++                if let V::Inst(x) = v {
++                    used.insert(x);
++                }
++            });
++        }
+         for &b in &rpo {
+             for &i in self.blocks[b].phis.iter().chain(&self.blocks[b].body) {
+                 let inst = &self.insts[i as usize];
+-                if matches!(inst.op, Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..)) {
+-                    return Err(MEMORY);
++                if let Some((ptr, reads, writes)) = access(&inst.op) {
++                    let group = self.space_of(ptr) == Some(GROUP_SPACE);
++                    match (one_wave, group) {
++                        (false, _) if writes => return Err(MEMORY),
++                        (true, false) if writes => return Err(OTHER_MEMORY),
++                        _ => {}
++                    }
++                    if let Some(h) = head[b]
++                        && group
++                    {
++                        let (r, w) = region_access.entry(h).or_default();
++                        if reads && (matches!(inst.op, Op::Load(_)) || used.contains(&i)) {
++                            r.push(i);
++                        }
++                        if writes {
++                            w.push(i);
++                        }
++                    }
+                 }
+                 let Some(code) = self.dx_code(i) else { continue };
+                 // (whatever else asks which lanes run it)
+@@ -306,7 +358,10 @@ impl Module {
+                     return Err(NOT_KNOWN);
+                 }
+                 match code {
+-                    BARRIER => return Err(MEMORY),
++                    BARRIER if !one_wave => return Err(MEMORY),
++                    BARRIER if head[b].is_some() && self.barrier_waits(i) => {
++                        return Err(WAIT_IN_REGION);
++                    }
+                     THREAD_ID | THREAD_ID_IN_GROUP | WAVE_IS_FIRST_LANE | WAVE_LANE_COUNT | WAVE_ALL_EQUAL | QUAD_READ_AT
+                     | QUAD_OP | WAVE_ALL_BIT_COUNT | WAVE_PREFIX_BIT_COUNT => return Err(NOT_KNOWN),
+                     WAVE_ANY | WAVE_ALL | WAVE_BALLOT | WAVE_READ_AT | WAVE_READ_FIRST | WAVE_ACTIVE_OP | WAVE_ACTIVE_BIT
+@@ -345,6 +400,14 @@ impl Module {
+                 }
+             }
+         }
++        // (writes alone are carried: the lowering guards each console instruction on its own,
++        // so a region's writes are one instruction's, which a lane makes at its own addresses)
++        if region_access
++            .values()
++            .any(|(r, w)| r.iter().any(|x| w.iter().any(|y| y != x)))
++        {
++            return Err(ORDER_IN_REGION);
++        }
+         for &b in &rpo {
+             for &i in self.blocks[b].phis.iter().chain(&self.blocks[b].body) {
+                 let inst = &self.insts[i as usize];
+@@ -443,6 +506,33 @@ impl Module {
+         self.well_formed()
+     }
+ 
++    /// Whether the module declares group memory other than `own` (a global with no initial
++    /// value).
++    fn holds_group_memory_besides(&self, own: Option<V>) -> bool {
++        (0..self.globals.len())
++            .any(|g| self.globals[g].init.is_none() && own != Some(V::Global(g as u32)))
++    }
++
++    /// Whether barrier `i` waits for the group's threads (bit 0 of its mode), or may: a mode
++    /// that is not a constant. A wait that some threads of the group never reach is undefined
++    /// on the host.
++    fn barrier_waits(&self, i: u32) -> bool {
++        let Op::Call(_, args) = &self.insts[i as usize].op else {
++            return true;
++        };
++        args.get(1)
++            .and_then(|&m| self.int_value(m))
++            .is_none_or(|mode| mode & WAIT != 0)
++    }
++
++    /// The address space of pointer `ptr`.
++    fn space_of(&self, ptr: V) -> Option<u32> {
++        match &self.types[self.type_of(ptr).0 as usize] {
++            TypeDef::Ptr(_, space) => Some(*space),
++            _ => None,
++        }
++    }
++
+     /// The declaration of `dx.op.<name>` returning `ret` for `params` after the code.
+     fn dx_func(&mut self, name: &str, attr: Attr, ret: Ty, params: &[Ty]) -> u32 {
+         let i32t = self.int(32);
+@@ -546,6 +636,17 @@ impl Module {
+     }
+ }
+ 
++/// The pointer an instruction reads or writes memory through, whether it reads, and whether it
++/// writes.
++fn access(op: &Op) -> Option<(V, bool, bool)> {
++    match *op {
++        Op::Load(ptr) => Some((ptr, true, false)),
++        Op::Store(ptr, _) => Some((ptr, false, true)),
++        Op::AtomicRmw(_, ptr, _) | Op::CmpXchg(ptr, _, _) => Some((ptr, true, true)),
++        _ => None,
++    }
++}
++
+ impl Pairing<'_> {
+     /// `v` in the thread's lane `lane` (0: the first, 1: the second).
+     fn at(&self, v: V, lane: usize) -> V {
+@@ -692,6 +793,11 @@ impl Pairing<'_> {
+         if let (Some(WAVE_LANE_INDEX | FLAT_THREAD_ID), _) = (code, &inst.op) {
+             return Ok(()); // named before (`map`)
+         }
++        if code == Some(BARRIER) {
++            // (once: the thread is at it with both its lanes)
++            out.push(i);
++            return Ok(());
++        }
+         if let Op::Extract(V::Inst(agg), k) = inst.op
+             && let Some(&halves) = self.ballots.get(&agg)
+         {
+@@ -845,7 +951,7 @@ impl Pairing<'_> {
+ }
+ 
+ #[cfg(test)]
+-mod tests {
++mod nomesh_tests {
+     use super::*;
+ 
+     #[test]
+@@ -929,3 +1035,263 @@ mod tests {
+         assert!(saw_bit5_mask && saw_eq_zero, "WAVE_READ_AT must select half via (lane & 32) == 0");
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::emit::shader::Shader;
++
++    const BOTH: u32 = 1 | 8;
++
++    /// A compute shader of `group` console threads whose entry block writes its lane's number
++    /// to its own dword of group memory, meets the group with a barrier of `mode` and reads
++    /// the dword of the lane after it.
++    fn through_group_memory(group: u32, mode: u32) -> Shader {
++        let mut s = Shader::new(false);
++        s.threads = Some([group, 1, 1]);
++        s.wave_size = Some(64);
++        s.lds_dwords = 128;
++        let (b, i32t, void) = (s.entry, s.t.i32, s.t.void);
++        let lane = s.op(b, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
++        let lds = s.lds();
++        let mine = s.m.element(b, lds, lane);
++        s.m.store(b, mine, lane);
++        let mode = s.m.i32(mode);
++        s.op(b, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
++        let one = s.m.i32(1);
++        let next = s.m.bin(b, Bin::Add, lane, one);
++        let theirs = s.m.element(b, lds, next);
++        s.m.load(b, theirs);
++        s.m.terminate(b, Term::Ret);
++        s
++    }
++
++    fn entry_ops(s: &Shader) -> Vec<&Op> {
++        s.m.blocks[s.entry]
++            .body
++            .iter()
++            .map(|&i| &s.m.insts[i as usize].op)
++            .collect()
++    }
++
++    fn barrier_modes(s: &Shader) -> Vec<Option<i64>> {
++        let barriers = s.m.blocks[s.entry]
++            .body
++            .iter()
++            .filter(|&&i| s.m.dx_code(i) == Some(BARRIER));
++        barriers
++            .map(|&i| match &s.m.insts[i as usize].op {
++                Op::Call(_, args) => s.m.int_value(args[1]),
++                _ => None,
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_group_of_one_console_wave_keeps_its_group_memory_for_each_lane_of_the_pair() {
++        let mut s = through_group_memory(64, BOTH);
++        s.pair_lanes(BOTH)
++            .expect("one console wave with group memory pairs");
++        assert_eq!(s.threads, Some([32, 1, 1]));
++        assert_eq!(s.wave_size, Some(32));
++        let stores: Vec<&Op> = entry_ops(&s)
++            .into_iter()
++            .filter(|op| matches!(op, Op::Store(..)))
++            .collect();
++        assert_eq!(stores.len(), 2, "one store for each lane of the pair");
++        let [Op::Store(a, _), Op::Store(b, _)] = stores[..] else {
++            unreachable!()
++        };
++        assert_ne!(a, b, "each lane at its own address");
++        let loads = entry_ops(&s)
++            .into_iter()
++            .filter(|op| matches!(op, Op::Load(..)))
++            .count();
++        assert_eq!(loads, 2, "each lane reads its own address");
++    }
++
++    /// The group is one host wave, all of whose threads reach a barrier outside a per-lane
++    /// branch together: the barrier keeps its wait, which orders one thread's group memory
++    /// writes before another thread's reads, and its fences.
++    #[test]
++    fn the_barriers_of_a_group_of_one_console_wave_are_kept_as_they_are() {
++        for mode in [BOTH, 1, 1 | 2 | 8, 8] {
++            let mut s = through_group_memory(64, mode);
++            s.pair_lanes(BOTH).expect("pairs");
++            assert_eq!(
++                barrier_modes(&s),
++                vec![Some(i64::from(mode))],
++                "mode {mode}"
++            );
++        }
++    }
++
++    /// A module of one console wave whose lanes below 16 run `region` in a per-lane branch
++    /// (the block it is given), with 128 dwords of group memory (`lds`) and the lane's number.
++    fn per_lane_branch(region: impl FnOnce(&mut Module, usize, V, V)) -> Module {
++        let mut m = Module::default();
++        let i32t = m.int(32);
++        let f_lane = m.dx_func("waveGetLaneIndex", Attr::ReadNone, i32t, &[]);
++        let arr = m.array(128, i32t);
++        let lds = m.global("lds", arr, GROUP_SPACE);
++        let (entry, then_b, join_b) = (m.new_block(), m.new_block(), m.new_block());
++        let k_lane = m.i32(WAVE_LANE_INDEX as u32);
++        let lane = m.call(entry, V::Func(f_lane), vec![k_lane]);
++        let k16 = m.i32(16);
++        let cond = m.cmp(entry, pred::IULT, lane, k16);
++        m.terminate(entry, Term::CondBr(cond, then_b, join_b));
++        region(&mut m, then_b, lds, lane);
++        m.terminate(then_b, Term::Br(join_b));
++        m.terminate(join_b, Term::Ret);
++        m
++    }
++
++    /// A group barrier of `mode` in `block`.
++    fn barrier(m: &mut Module, block: usize, mode: u32) {
++        let (i32t, void) = (m.int(32), m.void());
++        let f = m.dx_func("barrier", Attr::NoDuplicate, void, &[i32t]);
++        let (code, mode) = (m.i32(BARRIER as u32), m.i32(mode));
++        m.call(block, V::Func(f), vec![code, mode]);
++    }
++
++    /// A per-lane region runs once for each lane of the thread, so a wait there would be
++    /// reached by only the threads whose lanes take the branch. A fence alone waits for
++    /// nobody and is carried.
++    #[test]
++    fn a_barrier_that_waits_inside_a_per_lane_branch_is_refused() {
++        for mode in [BOTH, 1] {
++            let mut m = per_lane_branch(|m, b, _, _| barrier(m, b, mode));
++            assert_eq!(m.pair_lanes(None), Err(WAIT_IN_REGION), "mode {mode}");
++        }
++        // a mode that is not a constant may wait
++        let mut m = per_lane_branch(|m, b, _, lane| {
++            let (i32t, void) = (m.int(32), m.void());
++            let f = m.dx_func("barrier", Attr::NoDuplicate, void, &[i32t]);
++            let code = m.i32(BARRIER as u32);
++            m.call(b, V::Func(f), vec![code, lane]);
++        });
++        assert_eq!(
++            m.pair_lanes(None),
++            Err(WAIT_IN_REGION),
++            "a mode not a constant"
++        );
++        let mut m = per_lane_branch(|m, b, _, _| barrier(m, b, 8));
++        m.pair_lanes(None)
++            .expect("a fence in a per-lane branch pairs");
++    }
++
++    /// The region runs for the first lane, then for the second: a read after a write in it
++    /// would see the second lane's dword before the second lane wrote it, where the console
++    /// has every lane write before any reads. Writes alone (the two dwords of one
++    /// `ds_write2`), or one atomic, keep the console's order.
++    #[test]
++    fn a_per_lane_branch_that_reads_and_writes_group_memory_is_refused() {
++        let mut m = per_lane_branch(|m, b, lds, lane| {
++            let mine = m.element(b, lds, lane);
++            m.store(b, mine, lane);
++            let one = m.i32(1);
++            let next = m.bin(b, Bin::Add, lane, one);
++            let theirs = m.element(b, lds, next);
++            m.load(b, theirs);
++        });
++        assert_eq!(m.pair_lanes(None), Err(ORDER_IN_REGION));
++        let mut m = per_lane_branch(|m, b, lds, lane| {
++            let k64 = m.i32(64);
++            let high = m.bin(b, Bin::Add, lane, k64);
++            for at in [lane, high] {
++                let p = m.element(b, lds, at);
++                m.store(b, p, lane);
++            }
++        });
++        m.pair_lanes(None).expect("two writes pair");
++        let mut m = per_lane_branch(|m, b, lds, lane| {
++            let p = m.element(b, lds, lane);
++            m.atomic(b, Rmw::Add, p, lane);
++        });
++        m.pair_lanes(None).expect("one atomic pairs");
++        // a byte of the lane's dword: two atomics whose old values nothing reads
++        let mut m = per_lane_branch(|m, b, lds, lane| {
++            let p = m.element(b, lds, lane);
++            let keep = m.i32(0xFFFF_FF00);
++            m.atomic(b, Rmw::And, p, keep);
++            m.atomic(b, Rmw::Or, p, lane);
++        });
++        m.pair_lanes(None)
++            .expect("a byte written by two atomics pairs");
++        // an atomic's old value written elsewhere reads and writes
++        let mut m = per_lane_branch(|m, b, lds, lane| {
++            let p = m.element(b, lds, lane);
++            let old = m.atomic(b, Rmw::Add, p, lane);
++            let k64 = m.i32(64);
++            let high = m.bin(b, Bin::Add, lane, k64);
++            let q = m.element(b, lds, high);
++            m.store(b, q, old);
++        });
++        assert_eq!(m.pair_lanes(None), Err(ORDER_IN_REGION));
++    }
++
++    /// Both lanes of a thread would write one variable of memory other than the group's (a
++    /// thread's own). Group memory is the positive control
++    /// ([`a_group_of_one_console_wave_keeps_its_group_memory_for_each_lane_of_the_pair`]).
++    #[test]
++    fn a_write_to_memory_other_than_the_groups_is_refused() {
++        let mut m = Module::default();
++        let i32t = m.int(32);
++        let f_lane = m.dx_func("waveGetLaneIndex", Attr::ReadNone, i32t, &[]);
++        let own = m.global("own", i32t, 0);
++        let entry = m.new_block();
++        let k_lane = m.i32(WAVE_LANE_INDEX as u32);
++        let lane = m.call(entry, V::Func(f_lane), vec![k_lane]);
++        m.store(entry, own, lane);
++        m.terminate(entry, Term::Ret);
++        assert_eq!(m.pair_lanes(None), Err(OTHER_MEMORY));
++    }
++
++    #[test]
++    fn group_memory_in_a_group_of_several_console_waves_is_refused() {
++        let mut s = through_group_memory(128, BOTH);
++        assert_eq!(
++            s.pair_lanes(BOTH),
++            Err(
++                "lane pairs: not a compute program of whole 64-lane waves, with group memory only in one wave"
++            )
++        );
++        assert_eq!(s.threads, Some([128, 1, 1]), "the shader is left as it was");
++    }
++
++    /// A module of a group of several console waves, as [`Module::pair_lanes`] gets it with
++    /// the dword its host waves count themselves with (`counter`), and `body` in its entry
++    /// block, given that dword's array.
++    fn several_waves(body: impl FnOnce(&mut Module, usize, V)) -> Result<(), Why> {
++        let mut m = Module::default();
++        let i32t = m.int(32);
++        let arr = m.array(1, i32t);
++        let counter = m.global("lds", arr, GROUP_SPACE);
++        let entry = m.new_block();
++        body(&mut m, entry, counter);
++        m.terminate(entry, Term::Ret);
++        m.pair_lanes(Some((counter, 0, BOTH)))
++    }
++
++    /// A group of several console waves keeps nothing in group memory but its counter and
++    /// waits at no barrier of its own: each refused on its own, with the bare module as the
++    /// positive control.
++    #[test]
++    fn a_group_of_several_console_waves_refuses_each_use_of_group_memory() {
++        several_waves(|_, _, _| {}).expect("the bare module pairs");
++        let barrier_only = several_waves(|m, b, _| barrier(m, b, BOTH));
++        assert_eq!(barrier_only, Err(MEMORY), "a barrier");
++        let store_only = several_waves(|m, b, counter| {
++            let zero = m.i32(0);
++            let p = m.element(b, counter, zero);
++            m.store(b, p, zero);
++        });
++        assert_eq!(store_only, Err(MEMORY), "a store to the counter's dword");
++        let other_only = several_waves(|m, _, _| {
++            let i32t = m.int(32);
++            let arr = m.array(4, i32t);
++            m.global("more", arr, GROUP_SPACE);
++        });
++        assert_eq!(other_only, Err(MEMORY), "other group memory");
++    }
++}
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+index 1ad4d29..8a7ba4b 100644
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -294,6 +294,8 @@ enum Val {
+ }
+ 
+ pub(crate) struct Lowered {
++    pub loop_barriers: bool,
++    pub split_lds_atomics: bool,
+     #[cfg(test)]
+     pub(super) user_rows: Vec<(i64, Option<V>)>,
+     pub mesh_emu: Option<super::MeshEmu>,
+@@ -1724,6 +1726,23 @@ pub(super) fn own_loop_tests(st: &Structured) -> Option<Vec<bool>> {
+     Some(tests)
+ }
+ 
++/// Per IR block: the test of a loop each lane leaves on its own ([`own_loop_tests`]), or a block
++/// of its region, which only the lanes still going around run (the loop's other blocks). The
++/// threads of a group pass through each of them a different number of times. None with an
++/// indirect exit.
++pub(super) fn own_loop_blocks(st: &Structured) -> Option<Vec<bool>> {
++    let tests = own_loop_tests(st)?;
++    let mut blocks = tests.clone();
++    for (d, region) in lane_regions(st)? {
++        if tests[d] {
++            for (b, &inside) in region.iter().enumerate() {
++                blocks[b] |= inside;
++            }
++        }
++    }
++    Some(blocks)
++}
++
+ /// Per IR block: the lanes of a quad are in it together, all of them or none, so quad reads
+ /// there see the whole quad. No per-lane branch whose lanes can differ within a quad
+ /// separates the block from the entry: branches on uniform conditions, those the wave takes
+@@ -3848,7 +3867,8 @@ impl<'a> Lower<'a> {
+                     || reads_mask_as_data(x.st, i)
+             }) || lane_constant_masks(x.st)
+                 // (a branch the wave takes together asks the wave)
+-                || !x.st.wide.is_empty();
++                || !x.st.wide.is_empty()
++                || LANE_PAIRS.get();
+             let mut wave = if x.native.wave64 { 64 } else { 32 };
+             let group = cs.threads.iter().product::<u32>();
+             let one_wave = group <= wave;
+@@ -5070,6 +5090,29 @@ impl<'a> Lower<'a> {
+         if LANE_PAIRS.get() {
+             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
+         }
++        // LarpCity #6131. When lanes leave a loop independently, the two halves can
++        // wait for each other forever, including at an exchange in the loop test itself.
++        let loop_barriers = self.halves.is_some()
++            && !self.meets.is_empty()
++            && super::one_console_wave(self.x.native)
++            && own_loop_blocks(self.x.st)
++                .is_some_and(|blocks| self.meets.iter().any(|&b| blocks.get(b) == Some(&true)));
++        // Two 32-lane host waves running one 64-lane console wave race independently
++        // on each returning LDS counter atomic, so successive atomics can interleave
++        // in different orders (e.g. CS_Visibility 369cbe906ea72764 assigns emitter
++        // sort-key prefixes and sorted-buffer base offsets via two ds_add_rtn_u32 ops).
++        let split_lds_atomics = self.halves.is_some()
++            && self.split_lds
++            && super::one_console_wave(self.x.native)
++            && self
++                .x
++                .p
++                .blocks
++                .iter()
++                .flat_map(|blk| &blk.insts)
++                .filter(|inst| matches!(inst.name(), "ds_add_rtn_u32" | "ds_sub_rtn_u32"))
++                .count()
++                >= 2;
+         let user_data = self.user_reads.values().copied().collect();
+         self.s.samplers = self.samplers.len() as u32;
+         let root_cbvs = self.s.root_cbvs.iter().map(|r| r.0).collect();
+@@ -5122,6 +5165,8 @@ impl<'a> Lower<'a> {
+             self.s.finish()
+         };
+         Ok(Lowered {
++            loop_barriers,
++            split_lds_atomics,
+             #[cfg(test)]
+             user_rows,
+             wave_size,
+diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
+index 9eb2c67..8209662 100644
+--- a/crates/larp-shader/src/emit/mod.rs
++++ b/crates/larp-shader/src/emit/mod.rs
+@@ -1211,9 +1211,131 @@ fn emit_forms(
+     lower::take_live_quads();
+     // the rules of this one program, for every form of it tried below
+     let _rules = by_hash::enter(by_hash::rules(c));
+-    let _hash = by_hash::enter_hash(by_hash::hash(c));
++    let hash = by_hash::hash(c);
++    let _hash = by_hash::enter_hash(hash);
+     // and its lowering details by its own hash ([`by_hash::Lowering`])
+     let _lowering = by_hash::enter_lowering(by_hash::lowering(c));
++    let chosen = choose_form(c, native, p, st, io, res)?;
++    // Only the winning attempt matters. For instance, 2cc4c197ee29e291
++    // discards an earlier attempt with a divergent barrier.
++    let need_pairs = chosen.loop_barriers || chosen.split_lds_atomics;
++    let paired = need_pairs.then(|| lane_pairs(c, native, p));
++    let hazard = if chosen.loop_barriers {
++        "a group barrier in a loop each lane leaves on its own"
++    } else {
++        "multiple returning LDS counter atomics"
++    };
++    paired_or_refused_for(Ok(chosen.shader), paired, hash, lower::host_max_wave() == 32, hazard)
++}
++
++/// Keep the pairing decisions attached to their form through widening and retries.
++/// They need not be serialized or carried across translations on a worker.
++struct Form {
++    shader: HostShader,
++    loop_barriers: bool,
++    split_lds_atomics: bool,
++}
++
++impl Form {
++    fn resolved(shader: HostShader) -> Self {
++        Self {
++            shader,
++            loop_barriers: false,
++            split_lds_atomics: false,
++        }
++    }
++}
++
++fn one_console_wave(native: &NativeProgram) -> bool {
++    native.wave64
++        && matches!(native.io, crate::native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() == 64)
++}
++
++/// Adapted from LarpCity #6131 and #6509. Never use a known unsafe split form on a
++/// 32-lane host. Preserve the existing fallback on a 64-lane host trying its 32-lane retry.
++#[cfg(test)]
++fn paired_or_refused(
++    chosen: Result<HostShader, ShaderError>,
++    paired: Option<Result<(HostShader, Option<u32>), ShaderError>>,
++    hash: u64,
++    host_wave32: bool,
++) -> Result<HostShader, ShaderError> {
++    paired_or_refused_for(
++        chosen,
++        paired,
++        hash,
++        host_wave32,
++        "a group barrier in a loop each lane leaves on its own",
++    )
++}
++
++fn paired_or_refused_for(
++    chosen: Result<HostShader, ShaderError>,
++    paired: Option<Result<(HostShader, Option<u32>), ShaderError>>,
++    hash: u64,
++    host_wave32: bool,
++    hazard: &str,
++) -> Result<HostShader, ShaderError> {
++    let why = match paired {
++        None => return chosen,
++        Some(Ok((shader, wave))) if wave != Some(64) => return Ok(shader),
++        Some(_) if !host_wave32 => return chosen,
++        Some(Err(e @ ShaderError::Unsupported { what: lower::ONLY_DATA, .. })) => return Err(e),
++        Some(Ok(_)) => "the paired form asks for 64-lane waves".to_owned(),
++        Some(Err(ShaderError::Unsupported { what, .. })) => what.to_owned(),
++        Some(Err(e)) => e.to_string(),
++    };
++    Err(ShaderError::Unsupported {
++        offset: 0,
++        what: kept_text(format!(
++            "program {hash:016x}: {hazard}, in a group of one \
++             console wave run as two 32-lane host waves; lane pairs refused: {why}"
++        )),
++    })
++}
++
++/// `text` as the `&'static str` a [`ShaderError`] holds: each distinct text is allocated once
++/// and kept for the life of the process (one per program [`paired_or_refused`] refuses).
++fn kept_text(text: String) -> &'static str {
++    static KEPT: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
++        std::sync::Mutex::new(std::collections::BTreeSet::new());
++    let mut kept = KEPT
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner);
++    if let Some(&known) = kept.get(text.as_str()) {
++        return known;
++    }
++    let new: &'static str = Box::leak(text.into_boxed_str());
++    kept.insert(new);
++    new
++}
++
++/// A descriptor used only as data is the one refusal that `emit` retries with
++/// measured descriptors. Preserve its original location across unsuccessful forms.
++fn lane_pair_data_refusal(
++    paired: &Result<(HostShader, Option<u32>), ShaderError>,
++) -> Option<(usize, &'static str)> {
++    match paired {
++        Err(ShaderError::Unsupported { offset, what }) if *what == lower::ONLY_DATA => Some((*offset, *what)),
++        _ => None,
++    }
++}
++
++fn settled<T>(r: Result<T, ShaderError>, paired_err: Option<(usize, &'static str)>) -> Result<T, ShaderError> {
++    match (r, paired_err) {
++        (Err(ShaderError::Unsupported { .. }), Some((offset, what))) => Err(ShaderError::Unsupported { offset, what }),
++        (r, _) => r,
++    }
++}
++
++fn choose_form(
++    c: &Container,
++    native: &NativeProgram,
++    p: &ir::Program,
++    st: &structure::Structured,
++    io: &io::Io,
++    res: &resource::Resources,
++) -> Result<Form, ShaderError> {
+     // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
+     // values are the allocation idiom's ([`lower::wave_local`]), before the form that has the
+     // two host waves exchange them.
+@@ -1243,15 +1365,17 @@ fn emit_forms(
+     // (a mask with lanes elsewhere is only helped by the exact forms: not by each half-wave
+     // on its own)
+     let exact_only = matches!(&original, Err(ShaderError::Unsupported { what, .. }) if *what == lower::MASK_ELSEWHERE);
++    let mut paired_err = None;
+     if stuck && native.stage == HwStage::Cs && native.wave64 && host_uses_wave32() {
+-        let done = |r: &Result<(HostShader, Option<u32>), ShaderError>| matches!(r, Ok((_, wave)) if *wave != Some(64));
++        let done = |r: &Result<(Form, Option<u32>), ShaderError>| matches!(r, Ok((_, wave)) if *wave != Some(64));
+         // A program named in [`by_hash`]: as the console runs it, two console lanes to a
+         // host thread ([`lane_pairs`]).
+         if by_hash::rule(c) == Some(by_hash::Rule::LanePairs) {
+             let paired = lane_pairs(c, native, p);
+-            if done(&paired) {
+-                return paired.map(|(shader, _)| shader);
++            if matches!(&paired, Ok((_, wave)) if *wave != Some(64)) {
++                return paired.map(|(shader, _)| Form::resolved(shader));
+             }
++            paired_err = lane_pair_data_refusal(&paired);
+         }
+         // Each host wave as a wave of its own (`lower::with_local_waves`),
+         // for programs still stopped where not every lane runs. Where the
+@@ -1399,8 +1523,14 @@ fn emit_forms(
+             if ir::stall_guard_off() {
+                 ir::note_still_wide();
+             } else {
+-                let (again, wide) =
+-                    ir::without_stall_guard(|| emit_forms(c, native, p, st, io, res));
++                // Decide on lane pairing once, after selecting the winning retry.
++                // Otherwise a refused pairing here can be hidden by the original
++                // wave64 form, even when the refusal would trigger a descriptor retry.
++                let (again, wide) = ir::without_stall_guard(|| {
++                    lower::take_needs();
++                    lower::take_live_quads();
++                    choose_form(c, native, p, st, io, res)
++                });
+                 if again.is_ok() && !wide {
+                     return again;
+                 }
+@@ -1445,13 +1575,13 @@ fn emit_forms(
+     // Retry unsupported programs only. Threading can separate an unknown
+     // register value from its apparent use on a mutually exclusive path.
+     if !matches!(original, Err(ShaderError::Unsupported { .. })) {
+-        return original;
++        return settled(original, paired_err);
+     }
+     let edges = threading::constant_edges(p, st);
+     if edges.is_empty() {
+-        return original;
++        return settled(original, paired_err);
+     }
+-    let threaded = (|| -> Result<HostShader, ShaderError> {
++    let threaded = (|| -> Result<Form, ShaderError> {
+         let tp = ir::thread_edges(p, &edges)?;
+         let tst = structure::structure(&tp)?;
+         let tio = io::raise(&tp, native)?;
+@@ -1486,10 +1616,10 @@ fn emit_forms(
+         out.map(|(shader, _)| shader)
+     })();
+     if threaded.is_err() && deferred_split_joins {
+-        return lower::with_split_joins(|| emit_program(c, native, p, st, io, res))
+-            .map(|(shader, _)| shader);
++        let split = lower::with_split_joins(|| emit_program(c, native, p, st, io, res));
++        return settled(split.map(|(shader, _)| shader), paired_err);
+     }
+-    threaded
++    settled(threaded, paired_err)
+ }
+ 
+ #[cfg(test)]
+@@ -1576,9 +1706,9 @@ fn widen_seeded(
+     st: &structure::Structured,
+     io: &io::Io,
+     res: &resource::Resources,
+-    initial: Result<(HostShader, Option<u32>), ShaderError>,
++    initial: Result<(Form, Option<u32>), ShaderError>,
+     initial_needs: &[usize],
+-) -> Result<(HostShader, Option<u32>), ShaderError> {
++) -> Result<(Form, Option<u32>), ShaderError> {
+     widen_can_run(native)?;
+     if initial_needs.is_empty() {
+         #[cfg(test)]
+@@ -1609,7 +1739,7 @@ fn widen(
+     native: &NativeProgram,
+     p: &ir::Program,
+     per_lane_resources: bool,
+-) -> Result<(HostShader, Option<u32>), ShaderError> {
++) -> Result<(Form, Option<u32>), ShaderError> {
+     widen_can_run(native)?;
+     let io = io::raise(p, native)?;
+     let per_lane = if per_lane_resources {
+@@ -1635,7 +1765,7 @@ fn widen_loop(
+     io: &io::Io,
+     per_lane: Option<&resource::Resources>,
+     mut wide: std::collections::HashSet<usize>,
+-) -> Result<(HostShader, Option<u32>), ShaderError> {
++) -> Result<(Form, Option<u32>), ShaderError> {
+     // (a thread group of several console waves: see above)
+     let several_waves = match native.io {
+         crate::native::StageIo::Cs(cs) => {
+@@ -1737,7 +1867,8 @@ fn corner_index_mask() -> u32 {
+ ///
+ /// For a thread group of whole console waves that uses no group memory (the console waves of
+ /// a group then share nothing; each is a host wave of the group's `threads / 2` host
+-/// threads).
++/// threads). A single console wave may also use group memory, since both lanes
++/// of each pair access it in console instruction order within one host wave.
+ fn lane_pairs(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<(HostShader, Option<u32>), ShaderError> {
+     let per_lane = structure::structure(p)?;
+     let wide: std::collections::HashSet<usize> =
+@@ -1748,7 +1879,7 @@ fn lane_pairs(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<
+     lower::take_needs();
+     let r = lower::with_lane_pairs(|| emit_program(c, native, p, &st, &io, &res));
+     lower::take_needs();
+-    r
++    r.map(|(form, wave)| (form.shader, wave))
+ }
+ 
+ /// The translated program, and the wave size it requires of the host.
+@@ -1759,7 +1890,7 @@ fn emit_program(
+     st: &structure::Structured,
+     io: &io::Io,
+     res: &resource::Resources,
+-) -> Result<(HostShader, Option<u32>), ShaderError> {
++) -> Result<(Form, Option<u32>), ShaderError> {
+     let sig = |fourcc| -> Result<Vec<container::SigElement>, ShaderError> {
+         match c.part(fourcc) {
+             Some(part) => signature(part.data),
+@@ -1872,7 +2003,14 @@ fn emit_program(
+         slot_views: l.slot_views,
+         mesh_emu: l.mesh_emu,
+     };
+-    Ok((shader, wave_size))
++    Ok((
++        Form {
++            shader,
++            loop_barriers: l.loop_barriers,
++            split_lds_atomics: l.split_lds_atomics,
++        },
++        wave_size,
++    ))
+ }
+ 
+ /// Per-element interpolation modes from a console container's `PSV0` part,
+@@ -2377,3 +2515,135 @@ mod kills_go_on_tests {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod paired_retry_tests {
++    use super::*;
++
++    /// A minimal translated program: what these decisions weigh is which result the program
++    /// carries, not what it holds.
++    fn host_shader() -> HostShader {
++        HostShader {
++            stage: HwStage::Cs,
++            dxil: Vec::new(),
++            user_data: Vec::new(),
++            samplers: Vec::new(),
++            static_samplers: Vec::new(),
++            root_cbvs: Vec::new(),
++            root_srvs: Vec::new(),
++            root_uavs: Vec::new(),
++            root_indexed_views: Vec::new(),
++            half_views: Vec::new(),
++            half_accesses: 0,
++            lds_meetings: [0; 2],
++            constant_reads: Vec::new(),
++            slot_views: Vec::new(),
++            mesh_emu: None,
++        }
++    }
++
++    /// What the lane-pair capture keeps: a refusal naming a descriptor read only as data
++    /// ([`lower::ONLY_DATA`]) -- the one refusal [`emit`] retries with
++    /// [`lower::with_measured_descriptors`] -- at the place it was refused at. Every other
++    /// refusal names nothing that retry acts on, and a success refuses nothing, so neither
++    /// is kept.
++    #[test]
++    fn lane_pair_capture_keeps_only_data_at_its_place() {
++        let data_refused = Err(ShaderError::Unsupported {
++            offset: 0x2F,
++            what: lower::ONLY_DATA,
++        });
++        assert_eq!(
++            lane_pair_data_refusal(&data_refused),
++            Some((0x2F, lower::ONLY_DATA)),
++            "the data refusal is kept, at the place it was refused at",
++        );
++        // Another refusal names nothing the retry acts on.
++        let other_refused = Err(ShaderError::Unsupported {
++            offset: 0x18,
++            what: lower::MASK_ELSEWHERE,
++        });
++        assert_eq!(
++            lane_pair_data_refusal(&other_refused),
++            None,
++            "a refusal naming anything else is not kept",
++        );
++        // A success refuses nothing.
++        let done = Ok((host_shader(), Some(32)));
++        assert_eq!(lane_pair_data_refusal(&done), None, "a success refuses nothing");
++    }
++
++    /// The final form's own refusal, for the [`settled`] tests.
++    fn own_refusal() -> Result<HostShader, ShaderError> {
++        Err(ShaderError::Unsupported {
++            offset: 0x18,
++            what: lower::MASK_ELSEWHERE,
++        })
++    }
++
++    /// The final result with the lane-pair refusal preferred: the [`lower::ONLY_DATA`]
++    /// refusal stands in for the final form's own refusal -- [`emit`] retries it
++    /// alone, and `MEASURED` is set only there -- at the place the lane-pair form was
++    /// refused at. Everything else stands as it is.
++    #[test]
++    fn settled_prefers_the_lane_pair_data_refusal() {
++        let paired = Some((0x2F, lower::ONLY_DATA));
++        // The retry acts on the lane-pair refusal, so it is the one that stands.
++        assert_eq!(
++            settled(own_refusal(), paired),
++            Err(ShaderError::Unsupported {
++                offset: 0x2F,
++                what: lower::ONLY_DATA,
++            }),
++            "the lane-pair data refusal stands, at its own place",
++        );
++        // With no lane-pair refusal, the final form's own refusal stands as it is.
++        assert_eq!(
++            settled(own_refusal(), None),
++            own_refusal(),
++            "with nothing to prefer, the final form's refusal stands",
++        );
++        // A success is never stood in for.
++        assert_eq!(settled(Ok(host_shader()), paired), Ok(host_shader()), "a success stands");
++        // The retry acts on an `Unsupported` refusal alone: any other result stands as it is.
++        assert_eq!(
++            settled::<HostShader>(
++                Err(ShaderError::Isa {
++                    offset: 0x4,
++                    reason: "bad isa",
++                }),
++                paired,
++            ),
++            Err(ShaderError::Isa {
++                offset: 0x4,
++                reason: "bad isa",
++            }),
++            "a refusal that is not `Unsupported` stands",
++        );
++    }
++    #[test]
++    fn emit_forms_preserves_only_data_refusal_for_measured_retry() {
++        let paired = Some(Err(ShaderError::Unsupported {
++            offset: 0x2F,
++            what: lower::ONLY_DATA,
++        }));
++        assert_eq!(
++            paired_or_refused(Ok(host_shader()), paired, 0x1234, true),
++            Err(ShaderError::Unsupported {
++                offset: 0x2F,
++                what: lower::ONLY_DATA,
++            }),
++            "emit_forms must preserve the paired form data-only refusal for the measured retry",
++        );
++    }
++
++    #[test]
++    fn emit_forms_keeps_wave64_fallback_when_lane_pair_data_is_refused() {
++        let paired = Some(Err(ShaderError::Unsupported {
++            offset: 0x2F,
++            what: lower::ONLY_DATA,
++        }));
++        let result = paired_or_refused(Ok(host_shader()), paired, 0x1234, false);
++        assert!(matches!(result, Ok(shader) if shader.stage == HwStage::Cs));
++    }
++}
+diff --git a/crates/larp-shader/src/emit/shader.rs b/crates/larp-shader/src/emit/shader.rs
+index 8638b88..fa4bf1b 100644
+--- a/crates/larp-shader/src/emit/shader.rs
++++ b/crates/larp-shader/src/emit/shader.rs
+@@ -518,12 +518,19 @@ impl Shader {
+     /// then requires waves of 32 and declares half the console's threads, in one row (a
+     /// width that is a multiple of the wave size, so the host fills its waves). A group of
+     /// several console waves gets one dword of group memory, from which its host waves take
+-    /// their console wave's number behind a group barrier of `mode` in the entry block.
++    /// their console wave's number behind a group barrier of `mode` in the entry block, and
++    /// can have no other group memory. A group of one console wave may have it: that group is
++    /// one host wave, which holds all of the wave's lanes.
+     pub fn pair_lanes(&mut self, mode: u32) -> Result<(), &'static str> {
+         let threads = self.threads.map(|t| t.iter().product::<u32>());
++        let no_memory = self.lds_dwords == 0 && self.lds.is_none();
+         let group = match (threads, self.wave_size, self.mesh) {
+-            (Some(g), Some(64), None) if g % 64 == 0 && self.lds_dwords == 0 && self.lds.is_none() => g,
+-            _ => return Err("lane pairs: not a compute program of whole 64-lane waves without group memory"),
++            (Some(g), Some(64), None) if g % 64 == 0 && (no_memory || g == 64) => g,
++            _ => {
++                return Err(
++                    "lane pairs: not a compute program of whole 64-lane waves, with group memory only in one wave",
++                );
++            }
+         };
+         let counter = if group > 64 {
+             self.lds_dwords = 1;

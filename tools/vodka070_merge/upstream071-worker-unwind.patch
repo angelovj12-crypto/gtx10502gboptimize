@@ -1,0 +1,365 @@
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+index 8a7ba4b..e94b0f2 100644
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -3293,10 +3293,7 @@ thread_local! {
+ /// no wave operation and no exchange between the two host waves for those. Exact; asked for
+ /// per program (`super::by_hash`), so that every other program's translation stays as it is.
+ pub(super) fn with_made<R>(f: impl FnOnce() -> R) -> R {
+-    let was = MADE.replace(true);
+-    let r = f();
+-    MADE.set(was);
+-    r
++    crate::with_translation_setting(&MADE, true, f)
+ }
+ 
+ /// Whether [`with_made`] holds on this thread.
+@@ -3310,10 +3307,7 @@ pub(super) fn made_on() -> bool {
+ /// depend on the other half. Those rules are only on here, so every other program is lowered
+ /// as before.
+ pub(super) fn with_console_branches<R>(f: impl FnOnce() -> R) -> R {
+-    let was = CONSOLE_BRANCHES.replace(true);
+-    let r = f();
+-    CONSOLE_BRANCHES.set(was);
+-    r
++    crate::with_translation_setting(&CONSOLE_BRANCHES, true, f)
+ }
+ 
+ /// As [`with_local_waves`], with every other use of a lane mask as a number
+@@ -3324,10 +3318,7 @@ pub(super) fn with_console_branches<R>(f: impl FnOnce() -> R) -> R {
+ /// thread group gets per-half results. The last resort for programs that
+ /// do not translate otherwise.
+ pub(super) fn with_local_waves_any<R>(f: impl FnOnce() -> R) -> R {
+-    let was = LOCAL_ANY.replace(true);
+-    let r = with_local_waves(f);
+-    LOCAL_ANY.set(was);
+-    r
++    crate::with_translation_setting(&LOCAL_ANY, true, || with_local_waves(f))
+ }
+ 
+ /// Runs `f` with (`on`) the LDS reads of lanes outside EXEC kept inside the group's memory:
+@@ -3336,10 +3327,7 @@ pub(super) fn with_local_waves_any<R>(f: impl FnOnce() -> R) -> R {
+ /// [`super::by_hash::idle_lds_reads`] names, so that every other program is lowered as
+ /// before.
+ pub(super) fn with_idle_lds_reads<R>(on: bool, f: impl FnOnce() -> R) -> R {
+-    let was = IDLE_LDS_READS.replace(on);
+-    let r = f();
+-    IDLE_LDS_READS.set(was);
+-    r
++    crate::with_translation_setting(&IDLE_LDS_READS, on, f)
+ }
+ 
+ /// Runs `f` with console wave64 programs on 32-lane hosts lowered with each
+@@ -3359,10 +3347,7 @@ pub(super) fn with_idle_lds_reads<R>(on: bool, f: impl FnOnce() -> R) -> R {
+ /// say, with one wave per thread group) gets its half's result. It is used
+ /// only for programs that do not translate otherwise.
+ pub(super) fn with_local_waves<R>(f: impl FnOnce() -> R) -> R {
+-    let was = LOCAL_WAVES.replace(true);
+-    let r = f();
+-    LOCAL_WAVES.set(was);
+-    r
++    crate::with_translation_setting(&LOCAL_WAVES, true, f)
+ }
+ 
+ /// The refusal of a descriptor load that no instruction uses.
+@@ -3379,10 +3364,7 @@ thread_local! {
+ /// harmless where nothing needs its dwords, and those programs must keep translating as
+ /// they did.
+ pub(super) fn with_measured_descriptors<R>(f: impl FnOnce() -> R) -> R {
+-    let was = MEASURED.replace(true);
+-    let r = f();
+-    MEASURED.set(was);
+-    r
++    crate::with_translation_setting(&MEASURED, true, f)
+ }
+ 
+ thread_local! {
+@@ -3418,10 +3400,7 @@ pub(super) fn with_kills_going_on<R>(f: impl FnOnce() -> R) -> R {
+ /// depth-tested before it runs (a killed pixel must not write depth or
+ /// stencil). Every other translation is as before.
+ pub(super) fn with_quad_mask<R>(f: impl FnOnce() -> R) -> R {
+-    let was = QUAD_MASK.replace(true);
+-    let r = f();
+-    QUAD_MASK.set(was);
+-    r
++    crate::with_translation_setting(&QUAD_MASK, true, f)
+ }
+ 
+ /// Runs `f` with console wave64 compute programs lowered as for a host of 64-lane waves and
+@@ -3430,10 +3409,7 @@ pub(super) fn with_quad_mask<R>(f: impl FnOnce() -> R) -> R {
+ /// For the program as the console runs it (every branch on a lane mask taken by the wave,
+ /// [`crate::structure::structure_wide`]); other programs are refused by the rewrite.
+ pub(super) fn with_lane_pairs<R>(f: impl FnOnce() -> R) -> R {
+-    let was = LANE_PAIRS.replace(true);
+-    let r = f();
+-    LANE_PAIRS.set(was);
+-    r
++    crate::with_translation_setting(&LANE_PAIRS, true, f)
+ }
+ 
+ 
+@@ -18747,3 +18723,68 @@ mod emulated_corner_tests {
+         assert!(emulated_corner_input(&mut inputs, 0, 0).is_err());
+     }
+ }
++
++// Adapted from hodenbaer's #1505 at bbc4959765855a2c1938f800e5d4c37eae6aa3af.
++#[cfg(all(test, panic = "unwind"))]
++mod worker_unwind {
++    use super::*;
++    use std::panic::{catch_unwind, panic_any};
++
++    fn modes() -> [bool; 8] {
++        [
++            made_on(),
++            CONSOLE_BRANCHES.get(),
++            LOCAL_WAVES.get(),
++            LOCAL_ANY.get(),
++            MEASURED.get(),
++            QUAD_MASK.get(),
++            in_lane_pairs(),
++            IDLE_LDS_READS.get(),
++        ]
++    }
++
++    fn with_modes<R>(idle: bool, f: impl FnOnce() -> R) -> R {
++        with_made(|| {
++            with_console_branches(|| {
++                with_local_waves_any(|| {
++                    with_measured_descriptors(|| {
++                        with_quad_mask(|| with_lane_pairs(|| with_idle_lds_reads(idle, f)))
++                    })
++                })
++            })
++        })
++    }
++
++    #[test]
++    fn lowering_restores_enclosing_modes_and_then_worker_defaults() {
++        assert_eq!(modes(), [false; 8]);
++        with_modes(true, || {
++            let failed = catch_unwind(|| with_modes(false, || panic_any(modes()))).unwrap_err();
++            let mut inner = [true; 8];
++            inner[7] = false;
++            assert_eq!(failed.downcast_ref(), Some(&inner));
++            assert_eq!(modes(), [true; 8]);
++        });
++        assert_eq!(modes(), [false; 8]);
++
++        let failed = catch_unwind(|| with_modes(true, || panic_any(modes()))).unwrap_err();
++        assert_eq!(failed.downcast_ref(), Some(&[true; 8]));
++        assert_eq!(modes(), [false; 8]);
++    }
++
++    #[test]
++    fn next_translation_on_the_same_worker_uses_host_wave32_again() {
++        struct RestoreHost(Option<bool>);
++        impl Drop for RestoreHost {
++            fn drop(&mut self) {
++                TEST_HOST_WAVE32.set(self.0);
++            }
++        }
++        let _restore = RestoreHost(TEST_HOST_WAVE32.replace(Some(true)));
++        assert!(host_uses_wave32());
++        let failed =
++            catch_unwind(|| with_lane_pairs(|| panic_any(host_uses_wave32()))).unwrap_err();
++        assert_eq!(failed.downcast_ref(), Some(&false));
++        assert!(host_uses_wave32());
++    }
++}
+diff --git a/crates/larp-shader/src/emit/meshexact.rs b/crates/larp-shader/src/emit/meshexact.rs
+index 1f85543..23c021c 100644
+--- a/crates/larp-shader/src/emit/meshexact.rs
++++ b/crates/larp-shader/src/emit/meshexact.rs
+@@ -101,10 +101,7 @@ pub(super) fn forced() -> bool {
+ /// Runs `f` with lowerings on this thread in mode `m` (verify's second,
+ /// exact lowering).
+ pub(super) fn with_mode<R>(m: MeshExact, f: impl FnOnce() -> R) -> R {
+-    let was = FORCE.replace(Some(m));
+-    let r = f();
+-    FORCE.set(was);
+-    r
++    crate::with_translation_setting(&FORCE, Some(m), f)
+ }
+ 
+ /// Where the counts are and where the call goes.
+diff --git a/crates/larp-shader/src/ir.rs b/crates/larp-shader/src/ir.rs
+index 20acba5..e2e4411 100644
+--- a/crates/larp-shader/src/ir.rs
++++ b/crates/larp-shader/src/ir.rs
+@@ -1139,11 +1139,9 @@ pub(crate) fn stall_guard_off() -> bool {
+ }
+ 
+ pub(crate) fn without_stall_guard<R>(f: impl FnOnce() -> R) -> (R, bool) {
+-    let before = STALL_GUARD_OFF.replace(true);
+-    let wide = STILL_WIDE.replace(false);
+-    let r = f();
+-    STALL_GUARD_OFF.set(before);
+-    (r, STILL_WIDE.replace(wide))
++    crate::with_translation_setting(&STALL_GUARD_OFF, true, || {
++        crate::with_translation_setting(&STILL_WIDE, false, || (f(), STILL_WIDE.get()))
++    })
+ }
+ 
+ pub(crate) fn note_still_wide() {
+@@ -1160,18 +1158,12 @@ pub(crate) fn loops_open() -> bool {
+ 
+ /// Runs `f` with [`loops_open`] for the program being translated on this thread.
+ pub(crate) fn with_loops_open<R>(on: bool, f: impl FnOnce() -> R) -> R {
+-    let before = LOOPS_OPEN.replace(on);
+-    let r = f();
+-    LOOPS_OPEN.set(before);
+-    r
++    crate::with_translation_setting(&LOOPS_OPEN, on, f)
+ }
+ 
+ /// Runs `f` with [`gone_on`] for the program being translated on this thread.
+ pub(crate) fn with_gone<R>(on: bool, f: impl FnOnce() -> R) -> R {
+-    let before = GONE.replace(on);
+-    let r = f();
+-    GONE.set(before);
+-    r
++    crate::with_translation_setting(&GONE, on, f)
+ }
+ 
+ /// The natural loops of a reducible graph: per header, the blocks of its loop (the header,
+@@ -2606,3 +2598,53 @@ fn add_regs(op: &Operand, lanes: u8, out: &mut Vec<Reg>) -> Result<(), ()> {
+ 
+ #[cfg(test)]
+ mod tests;
++
++// Adapted from hodenbaer's #1505 at bbc4959765855a2c1938f800e5d4c37eae6aa3af.
++#[cfg(all(test, panic = "unwind"))]
++mod worker_unwind {
++    use super::*;
++    use std::panic::{catch_unwind, panic_any};
++
++    fn modes() -> [bool; 4] {
++        [stall_guard_off(), STILL_WIDE.get(), loops_open(), gone_on()]
++    }
++
++    #[test]
++    fn failed_retry_restores_all_four_worker_flags() {
++        assert_eq!(modes(), [false; 4]);
++        let failed = catch_unwind(|| {
++            without_stall_guard(|| {
++                note_still_wide();
++                with_loops_open(true, || with_gone(true, || panic_any(modes())))
++            })
++        })
++        .unwrap_err();
++        assert_eq!(failed.downcast_ref(), Some(&[true; 4]));
++        assert_eq!(modes(), [false; 4]);
++    }
++
++    #[test]
++    fn nested_retry_preserves_the_outer_result_and_reports_its_own_width() {
++        let result = without_stall_guard(|| {
++            note_still_wide();
++            with_loops_open(true, || {
++                with_gone(true, || {
++                    let failed = catch_unwind(|| {
++                        without_stall_guard(|| {
++                            with_loops_open(false, || with_gone(false, || panic_any(modes())))
++                        })
++                    })
++                    .unwrap_err();
++                    assert_eq!(failed.downcast_ref(), Some(&[true, false, false, false]));
++                    assert_eq!(modes(), [true; 4]);
++                    let retry = without_stall_guard(|| 42);
++                    assert_eq!(retry, (42, false));
++                    assert_eq!(modes(), [true; 4]);
++                    retry.0
++                })
++            })
++        });
++        assert_eq!(result, (42, true));
++        assert_eq!(modes(), [false; 4]);
++    }
++}
+diff --git a/crates/larp-shader/src/lib.rs b/crates/larp-shader/src/lib.rs
+index ca6357a..cda89fa 100644
+--- a/crates/larp-shader/src/lib.rs
++++ b/crates/larp-shader/src/lib.rs
+@@ -24,6 +24,27 @@ pub use native::{
+     HwStage, NativeProgram, ResourceType, RootParam, RootType, UsedResource, native_programs,
+ };
+ 
++// Adapted from hodenbaer's #1505 (bbc4959765855a2c1938f800e5d4c37eae6aa3af).
++/// Pipeline workers catch translation panics and reuse the thread. Restore
++/// each temporary mode on unwind too, before another shader can inherit it.
++fn with_translation_setting<T: Copy + 'static, R>(
++    key: &'static std::thread::LocalKey<std::cell::Cell<T>>,
++    value: T,
++    f: impl FnOnce() -> R,
++) -> R {
++    struct Restore<'a, T: Copy>(&'a std::cell::Cell<T>, T);
++    impl<T: Copy> Drop for Restore<'_, T> {
++        fn drop(&mut self) {
++            self.0.set(self.1);
++        }
++    }
++
++    key.with(|cell| {
++        let _restore = Restore(cell, cell.replace(value));
++        f()
++    })
++}
++
+ #[derive(Debug, thiserror::Error, PartialEq, Eq)]
+ pub enum ShaderError {
+     #[error("not a DXBC container")]
+diff --git a/crates/larp-shader/src/structure.rs b/crates/larp-shader/src/structure.rs
+index a2afb98..c458d8e 100644
+--- a/crates/larp-shader/src/structure.rs
++++ b/crates/larp-shader/src/structure.rs
+@@ -742,10 +742,7 @@ thread_local! {
+ /// lane-mask branch is taken ([`Atom::QuadLive`] not made): for a program whose form with
+ /// them going on with their quad does not translate.
+ pub fn without_live_quads<T>(f: impl FnOnce() -> T) -> T {
+-    let was = LIVE_QUADS.replace(false);
+-    let r = f();
+-    LIVE_QUADS.set(was);
+-    r
++    crate::with_translation_setting(&LIVE_QUADS, false, f)
+ }
+ 
+ /// Builds the per-lane form of `program`.
+@@ -1868,3 +1865,28 @@ fn check_reducible(p: &Program, order: &[usize], index: &[usize]) -> Result<(),
+         None => Ok(()),
+     }
+ }
++
++// Adapted from hodenbaer's #1505 at bbc4959765855a2c1938f800e5d4c37eae6aa3af.
++#[cfg(all(test, panic = "unwind"))]
++mod worker_unwind {
++    use super::{LIVE_QUADS, without_live_quads};
++    use std::panic::{catch_unwind, panic_any};
++
++    #[test]
++    fn live_quads_return_only_after_the_outer_scope_exits() {
++        let fail_translation = || {
++            let failed =
++                catch_unwind(|| without_live_quads(|| panic_any(LIVE_QUADS.get()))).unwrap_err();
++            assert_eq!(failed.downcast_ref(), Some(&false));
++        };
++        assert!(LIVE_QUADS.get());
++        without_live_quads(|| {
++            fail_translation();
++            assert!(!LIVE_QUADS.get());
++        });
++        assert!(LIVE_QUADS.get());
++
++        fail_translation();
++        assert!(LIVE_QUADS.get());
++    }
++}
+diff --git a/shaders/replace/e4a9f58e3acfcf7b.compute.interface b/shaders/replace/e4a9f58e3acfcf7b.compute.interface
+new file mode 100644
+index 0000000..680ff78
+--- /dev/null
++++ b/shaders/replace/e4a9f58e3acfcf7b.compute.interface
+@@ -0,0 +1,3 @@
++user 8 group-base
++strides
++sampler 0 00000092 00c00000 14500000 00000000

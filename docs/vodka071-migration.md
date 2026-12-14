@@ -19,10 +19,17 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - Removed duplicate HDR entry and restored launch-only resolution semantics matching the launcher and ultrawide setup.
 - Replay tree `a854fd12233e7fef91f1143b52dbe874c8d6d3bb` matches the independently staged tree. Launcher TypeScript build and 83/83 frontend tests pass; Rust larp-game 67/67, larp-shader 241 passed / 7 ignored, larp-formats 82 passed / 2 ignored. Windows runtime compilation and GPU validation remain separate.
 
+## Particle and compiler-worker checkpoint
+
+- Ported the upstream single-wave lane-pair transform with group-memory ordering checks, retaining existing NoMesh tests. Track unsafe split-wave atomics and divergent-loop barriers per attempted form; on wave32-only hosts retry the paired form instead of silently dispatching a known unsafe split.
+- Restored scoped compiler modes on unwinding in lowering, IR retries, live quads, and mesh-exact verify. Added upstream decal replacement interface so translation refusal can fall back to the existing replacement.
+- Shader cache hashes the changed source files automatically; no old binary cache can mask the change. GPU validation is still required.
+- 257 shader tests pass, 7 ignored. Replayed source tree `0673b0aa5dde4225a562874a61b452967c77dbff` matches the independent staged tree. The preceding particle/launcher checkpoint passed Windows-target Rust type checking of both larp-gpu and larp-hle (including test code), with native C/DXC build scripts bypassed only in a separate scratch worktree; this is not a native build or runtime test.
+
 ## Remaining integration and audit gates
 
 - GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
-- Shader translator: upstream single-wave particle ordering and split-wave loop hang avoidance require merging with NoMesh native/emulated mesh, barycentric fallback, quad masks, precision policy and cache fingerprint. Do not weaken AMD tested workarounds.
+- Shader translator: remaining AMD heap descriptor/nonuniform and water ray-query corrections require matching GPU descriptor semantics; retain NoMesh native/emulated mesh, barycentric fallback, quad masks and precision policy.
 - FSR/DLSS and generation: upstream reset carry and list disposal must coexist with XeSS, Ditto, MVFG and NoMesh temporal epochs.
 - Paging/texture: combine upstream complete-slice visibility and disjoint refusal counters with NoMesh headroom/GCN constraints, then validate 3D volume rebasing.
 - Host and pipeline cache: preserve explicit adapter selection, legacy barriers, no-ray and no-mesh capability fallback; adapt newer worker/cache APIs without discarding the previous guards.
