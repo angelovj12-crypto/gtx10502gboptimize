@@ -1,4 +1,4 @@
-name: Vodka 0.7.0 full migration validation
+name: Vodka 0.7.1 full migration validation
 on:
   push:
     branches: [vodka-performance-dev, gcn-compat-dev, peer-integration-dev, peer-rendering-dev, peer-performance-dev, peer-upload-dev, vodka-latest-audit-dev]
@@ -29,12 +29,12 @@ jobs:
         shell: pwsh
         run: |
           git init vodka-base
-          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head 0585b4086b34ce767e0e2e16274ddab240ceba9a:refs/heads/vodka071
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C vodka-base checkout --detach refs/heads/replay-base
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Rebuild full development source
-        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full070.json
+        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -44,11 +44,18 @@ jobs:
       - name: Native Windows runtime and test code
         working-directory: vodka-integration
         run: cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests
+      - name: Native diagnostics and replay type check
+        working-directory: vodka-integration
+        run: cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests --features larp/diagnostics,larp/replay
       - name: GPU regression tests
         working-directory: vodka-integration
         env:
           LARP_D3D12_DEBUG: 1
         run: |
+          cargo test --locked -p larp-gpu --lib emulated_mesh_records_preserve_valid_tail_without_relaxing_native_bounds
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shader_cache::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib zero_buffer_failure_retries_next_frame
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib recorded_piece_rejects_reuse_and_padding
@@ -181,12 +188,12 @@ jobs:
         shell: pwsh
         run: |
           git init vodka-base
-          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head 0585b4086b34ce767e0e2e16274ddab240ceba9a:refs/heads/vodka071
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C vodka-base checkout --detach refs/heads/replay-base
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Rebuild full development source
-        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full070.json
+        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
       - uses: pnpm/action-setup@v4
         with:
           version: 10

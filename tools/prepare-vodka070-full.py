@@ -1,4 +1,6 @@
 import argparse
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -15,6 +17,9 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 TARGET = "ad61e45734ef790fe2de3f16e425eb566e48fc2d"
 UPSTREAM_HEAD = "18918459d5c196a6a7704b281de2ac7b06334567"
+LATEST = "0585b4086b34ce767e0e2e16274ddab240ceba9a"
+FULL_PATCH_SHA256 = "d7c21fe68df8b4e487931d09bf4ed2c430b784bf4061300227679a4f627b9ad1"
+FULL_SOURCE_TREE = "1e703d4619ac962e802d45c8a23d4eac4b4548f3"
 SCAFFOLD = "8c65543e1b02bdb7c3c84e28a6f285f5685c7121"
 BASE_TREE = "71c8984e9eb91b4a2623b7efcdac05ad23925c31"
 RULES = HERE / "vodka070_merge"
@@ -37,6 +42,8 @@ def main():
         raise SystemExit("fetch full 0.7.0 history; shallow or incorrect history")
     if git(vodka, "merge-base", TARGET, UPSTREAM_HEAD, capture=True).stdout.strip() != TARGET:
         raise SystemExit("fetch pinned post-release Vodka history")
+    if git(vodka, "merge-base", UPSTREAM_HEAD, LATEST, capture=True).stdout.strip() != UPSTREAM_HEAD:
+        raise SystemExit("fetch pinned Vodka 0.7.1 history")
     delta = set(git(vodka, "diff", "--name-only", TARGET, UPSTREAM_HEAD, capture=True).stdout.splitlines())
     if delta != {"crates/larp-gpu/src/ownedslab.rs", "crates/larp-gpu/src/pipeline/make.rs",
                  "crates/larp-shader/src/emit/bitcode/opt.rs", "crates/larp-shader/src/emit/by_hash.rs"}:
@@ -98,6 +105,13 @@ def main():
         for patch in ["upstream071-controls.patch", "upstream071-launcher-backend.patch", "upstream071-launcher-frontend.patch", "upstream071-particles.patch", "upstream071-worker-unwind.patch", "upstream071-textures.patch", "upstream071-pager.patch", "upstream071-amd-descriptors.patch", "upstream071-frame-history.patch", "upstream071-hle-lifetimes.patch", "upstream071-amd-branches.patch"]:
             git(merge, "apply", "--check", str(RULES / patch))
             git(merge, "apply", str(RULES / patch))
+        packed = b"".join((RULES / f"upstream071-full.patch.gz.{i:02d}").read_bytes() for i in range(4))
+        if hashlib.sha256(packed).hexdigest() != FULL_PATCH_SHA256:
+            raise RuntimeError("full 0.7.1 merge patch checksum mismatch")
+        full_patch = work / "full071.patch"
+        full_patch.write_bytes(gzip.decompress(packed))
+        git(merge, "apply", "--check", str(full_patch))
+        git(merge, "apply", str(full_patch))
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
@@ -115,10 +129,12 @@ def main():
         prepare(merge, REPO / "larp" / "shaders" / "replace")
         git(merge, "add", "-A")
         source_tree = git(merge, "write-tree", capture=True).stdout.strip()
+        if source_tree != FULL_SOURCE_TREE:
+            raise RuntimeError(f"full 0.7.1 replay differs: {source_tree}, expected {FULL_SOURCE_TREE}")
         shutil.copytree(merge, out, ignore=shutil.ignore_patterns(".git"))
         ledger.parent.mkdir(parents=True, exist_ok=True)
-        ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM_HEAD, vodka_release_commit=TARGET, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), partial_backport_commit="0585b4086b34ce767e0e2e16274ddab240ceba9a", production_ready=False), indent=2)+"\n", encoding="utf-8")
-        print(f"Vodka 0.7.0 + {UPSTREAM_HEAD[:8]} development tree: {source_tree}")
+        ledger.write_text(json.dumps(dict(vodka_commit=LATEST, vodka_release_commit=LATEST, previous_backport_base=UPSTREAM_HEAD, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), upstream071_merge_conflicts=45, source_integration_complete=True, production_ready=False), indent=2)+"\n", encoding="utf-8")
+        print(f"Vodka 0.7.1 full NoMesh development tree: {source_tree}")
 
 if __name__ == "__main__":
     main()

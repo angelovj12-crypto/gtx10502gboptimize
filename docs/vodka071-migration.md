@@ -1,6 +1,23 @@
-# Vodka 0.7.1 migration checkpoint
+# Vodka 0.7.1 full NoMesh source migration
 
-Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Previous NoMesh generated baseline: `42aaf58866c015cb2b8b5680667d16536d18062f` (tree `3ba4ecd246a0b05df22c601ef45caae20a93b5e3`). The upstream delta from `18918459d5c196a6a7704b281de2ac7b06334567` changes 233 files. A real three-way merge produced 42 conflicted files. This checkpoint is deliberately a partial backport, NOT a claim of full 0.7.1 integration.
+Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. The full source integration is complete, not a selective backport. A real three-way merge of the complete release into the generated NoMesh development source resolved 45 conflicted files. The independently reconstructed source tree is `1e703d4619ac962e802d45c8a23d4eac4b4548f3`.
+
+## Full integration
+
+- The upstream release changes 233 files relative to the earlier Vodka head. The complete generated source differs from the pre-0.7.1 development baseline in 240 files, with 40,350 insertions and 5,062 deletions, including regenerated replacement variants.
+- Integrates the remaining runtime, translator, host, descriptor, shadow, memory, indirect, presentation, cache, diagnostics/replay, packaging, Linux tools and launcher changes. NoMesh-specific emulation, legacy barriers, no-ray/barycentric fallbacks, adapter selection, GPU lifetime protections, temporal epochs, XeSS, Ditto and MVFG options remain.
+- Indirect mesh emulation accepts a bounded valid tail without relaxing the native dispatch record bounds. Explicit FrameWarp misses invalidate prediction. Shader cache persistence includes emulation metadata and changed translation scopes.
+- Launcher's own NoMesh identity and update source remain separate from upstream; mirror publishing rejects the upstream repository. The port is not a binary release.
+- Deterministic source reconstruction applies the complete merge delta, stored as four ordered gzip segments under `tools/vodka070_merge`, verifies its SHA-256 and verifies the final Git tree. The pinned upstream release must be fetched along with the earlier history. The ledger identifies 0.7.1 as the source release, not a partial backport.
+- Verification: 308 shader tests passed, 7 ignored; launcher TypeScript production build and 83 frontend tests passed; Linux tool tests 19 passed / 1 skipped; script tests 23 passed. The Windows-target Rust GPU/HLE/game/app and diagnostic/replay checks passed in a separate scratch-only worktree with C/DXC/native build script bypasses. Full native Windows CI and multiple real GPUs remain validation gates, not claimed successes.
+
+## Remaining validation
+
+Windows native compilation, official SDK linkage, launcher Rust validation, WARP mesh emulation, real V100/AMD GCN/RDNA regression, 1–2 GB memory pressure, long sessions, mobile rendering and frame-generation quality. Do not merge to main or publish solely on the basis of source integration or cross-target type checks.
+
+## Historical checkpoints
+
+The sections below describe intermediate backports before the complete source merge.
 
 ## Adopted in first safety checkpoint
 
@@ -62,16 +79,3 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - Preserve the strict output/check dataflow cone even when local divisions or nonfinite-sensitive arithmetic already have strict flags. Backport bounded shared offset shifts and the integer-conversion/positive-scale guard, without introducing explicit FMad.
 - Include the new optimizer source in the shader and pipeline cache identity. Shader regression suite: 290 passed / 7 ignored (including vendor gating, phi/handle lifetimes, guards, and randomized pass preservation). Windows-target GPU/HLE Rust type checking of test code with the scratch-only native bypass also passes. Replay tree `4e9a03b4a2554a7753d5800efc352384003aad89` matches independent staging.
 - This is not proof that all Radeon shadow/lighting defects are fixed. Hardware regression is still required.
-
-## Remaining integration and audit gates
-
-- GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
-- Shader translator: remaining water ray-query corrections and newer rule variants require dedicated integration; retain NoMesh native/emulated mesh, barycentric fallback, quad masks and precision policy.
-- FSR/DLSS and generation: the core reset/list-disposal backport now preserves NoMesh temporal epochs, XeSS and FrameWarp; upstream presentation/replay and remaining NGX changes need review and native gameplay validation.
-- Paging/texture: native Windows and real GPU validation (particularly constrained Radeon/GCN, long sessions and 3D volume rebasing) remain.
-- Host and pipeline cache: preserve explicit adapter selection, legacy barriers, no-ray and no-mesh capability fallback; adapt newer worker/cache APIs without discarding the previous guards.
-- Launcher: Windows native check and device validation remain; shader-prep protocol requires corresponding GPU cache migration.
-
-The migration may not be labelled v0.7.1 until these coupled groups are integrated and validated. Rebuild uses the pinned 0.7.0 baseline plus explicitly tracked backports, with the actual upstream release still accurately reported in the ledger.
-
-Local verification: the full old replay and the staged replay succeeded; staged tree `c762769479cec25c0baaae5c9bd18d402ee802c2` matches an independent application to the previous generated baseline. Patch and Python syntax checks passed. Windows Rust compilation and actual hardware validation are separate; no release.
