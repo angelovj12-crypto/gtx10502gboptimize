@@ -53,10 +53,7 @@ def main():
         work = Path(temporary)
         replay = work / "replay"
         base_ledger = work / "baseline.json"
-        subprocess.run([sys.executable, str(HERE / "prepare-vodka-port.py"), "--vodka", str(vodka), "--out", str(replay), "--ledger", str(base_ledger)], check=True)
-        git(replay, "init", "-q")
-        for name in ["v083-14-vodka070-shader-policy.patch", "v083-13-vodka070-shader-sync.patch"]:
-            git(replay, "apply", "--reverse", str(REPO / "vodka-port" / name))
+        subprocess.run([sys.executable, str(HERE / "prepare-vodka-port.py"), "--vodka", str(vodka), "--out", str(replay), "--ledger", str(base_ledger), "--full-migration-base"], check=True)
         merge = work / "merge070"
         git(work, "clone", "--no-checkout", "--no-hardlinks", "--quiet", str(vodka), str(merge))
         git(merge, "checkout", "--detach", SCAFFOLD)
@@ -138,9 +135,14 @@ def main():
         source_tree = git(merge, "write-tree", capture=True).stdout.strip()
         if source_tree != FOLLOWUP_SOURCE_TREE:
             raise RuntimeError(f"issue follow-up replay differs: {source_tree}, expected {FOLLOWUP_SOURCE_TREE}")
+        source_files = {
+            name: hashlib.sha256((merge / name).read_bytes()).hexdigest()
+            for name in git(merge, "ls-files", "-z", capture=True).stdout.split("\0")
+            if name
+        }
         shutil.copytree(merge, out, ignore=shutil.ignore_patterns(".git"))
         ledger.parent.mkdir(parents=True, exist_ok=True)
-        ledger.write_text(json.dumps(dict(vodka_commit=LATEST, vodka_release_commit=LATEST, previous_backport_base=UPSTREAM_HEAD, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, baseline_source_tree=FULL_SOURCE_TREE, resolved_conflict_files=len(conflicts), upstream071_merge_conflicts=45, source_integration_complete=True, production_ready=False), indent=2)+"\n", encoding="utf-8")
+        ledger.write_text(json.dumps(dict(vodka_commit=LATEST, vodka_release_commit=LATEST, previous_backport_base=UPSTREAM_HEAD, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, baseline_source_tree=FULL_SOURCE_TREE, source_files_sha256=source_files, resolved_conflict_files=len(conflicts), upstream071_merge_conflicts=45, source_integration_complete=True, production_ready=False), indent=2)+"\n", encoding="utf-8")
         print(f"Vodka 0.7.1 full NoMesh development tree: {source_tree}")
 
 if __name__ == "__main__":

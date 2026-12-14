@@ -8,6 +8,8 @@ on:
       - 'tools/prepare_vodka_shaders.py'
       - 'tools/test-vodka-crash.py'
       - 'tools/test-dsp-portable.py'
+      - 'tools/verify-vodka071-source.py'
+      - 'tools/test-verify-vodka071-source.py'
       - 'tools/verify-vodka071-deployment.py'
       - 'tools/test-verify-vodka071-deployment.py'
       - 'tools/memory-lifecycle.py'
@@ -38,7 +40,12 @@ jobs:
           git -C vodka-base checkout --detach refs/heads/replay-base
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Rebuild full development source
-        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+        run: |
+          python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test-verify-vodka071-source.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 97a903488bf71076bc684dd5f6edd236c8bafddd
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -218,7 +225,12 @@ jobs:
           git -C vodka-base checkout --detach refs/heads/replay-base
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Rebuild full development source
-        run: python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+        run: |
+          python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test-verify-vodka071-source.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 97a903488bf71076bc684dd5f6edd236c8bafddd
       - uses: pnpm/action-setup@v4
         with:
           version: 10

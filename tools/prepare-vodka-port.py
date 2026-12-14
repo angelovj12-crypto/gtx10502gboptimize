@@ -20,7 +20,7 @@ def run(args, cwd=None, check=True, **kw):
     return subprocess.run(args, cwd=cwd, check=check, **kw)
 
 def git(cwd, *args, **kw):
-    return run(["git", *args], cwd=cwd, **kw)
+    return run(["git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], cwd=cwd, **kw)
 
 def content(p):
     return p.read_bytes().replace(b"\r\n", b"\n") if p.is_file() else None
@@ -38,7 +38,7 @@ def paths_and_patches():
                 paths.add(line.split(" b/", 1)[1])
     return sorted(paths), patches
 
-def materialize(vodka, destination, ledger, omit_manual=False):
+def materialize(vodka, destination, ledger, omit_manual=False, full_migration_base=False):
     if destination.exists():
         raise SystemExit(f"destination already exists: {destination}")
     actual = git(vodka, "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip()
@@ -60,6 +60,7 @@ def materialize(vodka, destination, ledger, omit_manual=False):
     report = {}
     with tempfile.TemporaryDirectory() as d:
         base = Path(d)
+        git(base, "init", "-q")
         source = REPO / "larp"
         for path in paths:
             p = source / path
@@ -114,9 +115,15 @@ def materialize(vodka, destination, ledger, omit_manual=False):
             if (source / item).exists():
                 shutil.copy2(source / item, destination / item)
     if not omit_manual:
+        late_patches = sorted((REPO / "vodka-port").glob("v083-*.patch"))
+        if full_migration_base:
+            expected_tail = ["v083-13-vodka070-shader-sync.patch", "v083-14-vodka070-shader-policy.patch"]
+            if [p.name for p in late_patches[-2:]] != expected_tail:
+                raise RuntimeError("unexpected final backports for the full migration base")
+            late_patches = late_patches[:-2]
         git(destination, "init", "-q")
         try:
-            for patch in (*MANUAL, *(str(p.relative_to(REPO)) for p in sorted((REPO / "vodka-port").glob("upstream-061-*.patch"))), "vodka-port/issue48-49-source.patch", "vodka-port/fg-inputs-source.patch", "vodka-port/all-fg-source.patch", "vodka-port/ditto-sr-source.patch", "vodka-port/crash-shader-guard-source.patch", "vodka-port/xess-fg-sdk302-source.patch", "vodka-port/stage-dxil-source.patch", "vodka-port/client-size-source.patch", "vodka-port/mesh-list-context-source.patch", "vodka-port/screen-emissive-bounded-source.patch", "vodka-port/mesh-targets-source.patch", "vodka-port/v080-fixes-source.patch", "vodka-port/shader-prepare-native-source.patch", "vodka-port/v082-amd-compile-source.patch", *(str(p.relative_to(REPO)) for p in sorted((REPO / "vodka-port").glob("v083-*.patch")))):
+            for patch in (*MANUAL, *(str(p.relative_to(REPO)) for p in sorted((REPO / "vodka-port").glob("upstream-061-*.patch"))), "vodka-port/issue48-49-source.patch", "vodka-port/fg-inputs-source.patch", "vodka-port/all-fg-source.patch", "vodka-port/ditto-sr-source.patch", "vodka-port/crash-shader-guard-source.patch", "vodka-port/xess-fg-sdk302-source.patch", "vodka-port/stage-dxil-source.patch", "vodka-port/client-size-source.patch", "vodka-port/mesh-list-context-source.patch", "vodka-port/screen-emissive-bounded-source.patch", "vodka-port/mesh-targets-source.patch", "vodka-port/v080-fixes-source.patch", "vodka-port/shader-prepare-native-source.patch", "vodka-port/v082-amd-compile-source.patch", *(str(p.relative_to(REPO)) for p in late_patches)):
                 git(destination, "apply", "--check", str(REPO / patch))
                 git(destination, "apply", str(REPO / patch))
                 git(destination, "apply", "--reverse", "--check", str(REPO / patch))
@@ -139,8 +146,9 @@ def main():
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--ledger", required=True, type=Path)
     p.add_argument("--omit-manual", action="store_true")
+    p.add_argument("--full-migration-base", action="store_true")
     a = p.parse_args()
-    materialize(a.vodka.resolve(), a.out.resolve(), a.ledger.resolve(), a.omit_manual)
+    materialize(a.vodka.resolve(), a.out.resolve(), a.ledger.resolve(), a.omit_manual, a.full_migration_base)
 
 if __name__ == "__main__":
     main()
