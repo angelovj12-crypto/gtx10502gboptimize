@@ -1,0 +1,70 @@
+name: Vodka 0.7.2 candidate validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf-comprehensive-dev]
+    paths:
+      - 'tools/prepare-vodka072.py'
+      - 'tools/vodka072_candidate/**'
+      - '.github/workflows/vodka-072-candidate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vodka-072-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pinned source
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git eeb86aeed707beb080e1be68b2aec411ac8d9cbd:refs/heads/vodka072
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/prepare-vodka072.py --vodka vodka-base --out vodka-candidate --ledger candidate072.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree 7a92ef713ef1a1cd76cfab22a9f2e56e48b29374
+      - name: Fetch SDK
+        working-directory: vodka-candidate
+        run: ./tools/fetch-ffx.ps1
+      - name: Shader tests
+        working-directory: vodka-candidate
+        run: cargo test --locked -p larp-shader --lib
+      - name: Runtime checks
+        working-directory: vodka-candidate
+        run: |
+          cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests --features larp/diagnostics,larp/replay
+      - name: Runtime regression tests
+        working-directory: vodka-candidate
+        env:
+          LARP_D3D12_DEBUG: 1
+        run: |
+          cargo test --locked -p larp-gpu --lib cardmem::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shader_cache::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib dlssfg::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pressure_trim_releases_current_only_after_all_work_and_idle_grace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib fence_backlog_distinguishes_pending_work_from_device_removal
+      - name: Launcher
+        working-directory: vodka-candidate/launcher
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo check --manifest-path src-tauri/Cargo.toml --locked --tests
