@@ -8,6 +8,10 @@ on:
       - 'tools/prepare_vodka_shaders.py'
       - 'tools/test-vodka-crash.py'
       - 'tools/test-dsp-portable.py'
+      - 'tools/verify-vodka071-deployment.py'
+      - 'tools/test-verify-vodka071-deployment.py'
+      - 'tools/memory-lifecycle.py'
+      - 'tools/test-memory-lifecycle.py'
       - 'tools/vodka070_merge/**'
       - '.github/workflows/vodka-070-full.yml'
   workflow_dispatch:
@@ -47,11 +51,32 @@ jobs:
       - name: Native diagnostics and replay type check
         working-directory: vodka-integration
         run: cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests --features larp/diagnostics,larp/replay
+      - name: NoMesh deployment and memory report regressions
+        working-directory: vodka-integration
+        run: |
+          python ../tools/test-verify-vodka071-deployment.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ../tools/test-memory-lifecycle.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ../tools/verify-vodka071-deployment.py --source . --deployment target/shader-replace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp --test untranslated_replacements
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: GPU regression tests
         working-directory: vodka-integration
         env:
           LARP_D3D12_DEBUG: 1
         run: |
+          cargo test --locked -p larp-gpu --lib present_delta_keeps_native_and_generated_separate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib fence_backlog_distinguishes_pending_work_from_device_removal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib zero_retirement_backlogs_are_distinguished_from_missing_samples
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pressure_trim_releases_current_only_after_all_work_and_idle_grace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib invalid_context_is_refused_before_opening_the_sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib emulated_mesh_records_preserve_valid_tail_without_relaxing_native_bounds
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib shader_cache::tests
@@ -214,4 +239,8 @@ jobs:
           cargo check --locked --tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked nomesh_rejects_upstream_update_and_rollback
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked nomesh_release_accepts_only_known_variant_layouts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked partial_bundled_shaders_are_reported_without_a_cleanup_action
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

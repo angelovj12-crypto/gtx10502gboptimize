@@ -1,0 +1,690 @@
+diff --git a/apps/larp/build.rs b/apps/larp/build.rs
+index b84dade..15e36cf 100644
+--- a/apps/larp/build.rs
++++ b/apps/larp/build.rs
+@@ -255,10 +255,15 @@ fn replacements() {
+         let to = out.join(format!("{name}.{extension}"));
+         built.push(to.clone());
+         if kind != "hlsl" {
+-            if modified(&to) < from
+-                && let Err(e) = std::fs::copy(path, &to)
+-            {
+-                failed.push(format!("{}: {e}", to.display()));
++            match std::fs::read(path) {
++                Ok(bytes) if modified(&to).is_some_and(|made| Some(made) >= from)
++                    && std::fs::read(&to).ok().as_deref() == Some(bytes.as_slice()) => {}
++                Ok(bytes) => {
++                    if let Err(e) = std::fs::write(&to, bytes) {
++                        failed.push(format!("{}: {e}", to.display()));
++                    }
++                }
++                Err(e) => failed.push(format!("{}: {e}", path.display())),
+             }
+             continue;
+         }
+diff --git a/apps/larp/tests/untranslated_replacements.rs b/apps/larp/tests/untranslated_replacements.rs
+index d937bf9..868b2e4 100644
+--- a/apps/larp/tests/untranslated_replacements.rs
++++ b/apps/larp/tests/untranslated_replacements.rs
+@@ -110,7 +110,11 @@ fn a_program_that_does_not_translate_takes_its_replacement_only_with_an_interfac
+         assert_eq!(host.samplers, vec![[0x92, 0x00c0_0000, 0x1450_0000, 0]]);
+         let path = shader_replace::apply(DECAL_RESOLVE, "compute", &mut host)
+             .unwrap_or_else(|| panic!("{DECAL_RESOLVE}: replacement refused, heap limit {limit}"));
+-        let expected = dir.join(format!("{DECAL_RESOLVE}.compute.dxil"));
++        let expected = if limit == 2_097_151 {
++            dir.join("heap-2097152").join(format!("{DECAL_RESOLVE}.compute.dxil"))
++        } else {
++            dir.join(format!("{DECAL_RESOLVE}.compute.dxil"))
++        };
+         assert_eq!(path, expected);
+         assert_eq!(host.user_data_dwords(), 12);
+         let mut bytes = std::fs::read(&expected).unwrap();
+diff --git a/crates/larp-gpu/src/benchmark.rs b/crates/larp-gpu/src/benchmark.rs
+index b0846d4..6251971 100644
+--- a/crates/larp-gpu/src/benchmark.rs
++++ b/crates/larp-gpu/src/benchmark.rs
+@@ -22,6 +22,46 @@ static NATIVE_PRESENT: AtomicU64 = AtomicU64::new(0);
+ static GENERATED_PRESENT: AtomicU64 = AtomicU64::new(0);
+ static FAILED_PRESENT: AtomicU64 = AtomicU64::new(0);
+ 
++fn present_counts() -> [u64; 3] {
++    [&NATIVE_PRESENT, &GENERATED_PRESENT, &FAILED_PRESENT].map(|v| v.load(Relaxed))
++}
++
++fn present_delta(before: [u64; 3], after: [u64; 3]) -> [u64; 3] {
++    std::array::from_fn(|i| after[i].saturating_sub(before[i]))
++}
++
++pub(crate) fn report_presents() {
++    static PREVIOUS: Mutex<Option<(Instant, [u64; 3])>> = Mutex::new(None);
++    let now = Instant::now();
++    let counts = present_counts();
++    let mut previous = PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
++    let Some((last, before)) = *previous else {
++        *previous = Some((now, counts));
++        return;
++    };
++    let elapsed = now.duration_since(last).as_secs_f64();
++    if elapsed < 4.0 { return; }
++    *previous = Some((now, counts));
++    let [native, generated, nonzero] = present_delta(before, counts);
++    if generated == 0 && nonzero == 0 && crate::dlssfg::generated_each() == 0 { return; }
++    tracing::info!(
++        elapsed_s = format_args!("{elapsed:.3}"),
++        native_present_ok = native,
++        generated_present_ok = generated,
++        present_nonzero = nonzero,
++        native_present_fps = format_args!("{:.1}", native as f64 / elapsed),
++        generated_present_fps = format_args!("{:.1}", generated as f64 / elapsed),
++        application_present_fps = format_args!("{:.1}", (native + generated) as f64 / elapsed),
++        "application swap-chain presents (not compositor/display FPS)"
++    );
++}
++
++#[test]
++fn present_delta_keeps_native_and_generated_separate() {
++    assert_eq!(present_delta([100, 50, 2], [240, 183, 3]), [140, 133, 1]);
++    assert_eq!(present_delta([100, 50, 2], [0, 0, 0]), [0, 0, 0]);
++}
++
+ pub(crate) fn present_result(generated: bool, result: i32) {
+     let counter = if result != 0 { &FAILED_PRESENT } else if generated { &GENERATED_PRESENT } else { &NATIVE_PRESENT };
+     counter.fetch_add(1, Relaxed);
+diff --git a/crates/larp-gpu/src/fsrfg.rs b/crates/larp-gpu/src/fsrfg.rs
+index e2245cf..a83526c 100644
+--- a/crates/larp-gpu/src/fsrfg.rs
++++ b/crates/larp-gpu/src/fsrfg.rs
+@@ -342,6 +342,10 @@ impl Context {
+     /// A context for pictures of `size` and `format`, from inputs of
+     /// `render` at most, with creation `flags` ([`flags`]).
+     pub(crate) fn make(library: ffx::Library, size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
++        let surface = ffx::surface_format(format);
++        if let Some(why) = unfit_context(size, render, surface) {
++            return Err(why);
++        }
+         let api = ffx::api_for(library).ok_or("no FidelityFX runtime")?;
+         let mut backend = ffx::backend().ok_or("no host device")?;
+         let mut version =
+@@ -351,7 +355,7 @@ impl Context {
+             flags,
+             display: size,
+             max_render: render,
+-            format: ffx::surface_format(format),
++            format: surface,
+         };
+         let mut handle: ffx::Context = std::ptr::null_mut();
+         // SAFETY: a chain of descriptions that live until the call returns;
+@@ -385,6 +389,12 @@ impl Context {
+     /// Records the generation of the frame before `f`'s picture on `list`;
+     /// Err: the call that failed and its code.
+     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
++        if let Some(why) = unfit_frame(
++            self.size, self.max_render, f.size, f.render,
++            dims(f.depth), dims(f.vectors), dims(f.picture), dims(f.output),
++        ) {
++            return Err(why);
++        }
+         let api = ffx::api_for(self.library).ok_or("no FidelityFX runtime")?;
+         let frame = self.next.fetch_add(1, Relaxed);
+         let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
+@@ -484,6 +494,16 @@ mod tests {
+         assert!(unfit_context([2560, 1440], [1712, 960], 0).is_some());
+     }
+ 
++    #[test]
++    fn invalid_context_is_refused_before_opening_the_sdk() {
++        let result = super::Context::make(
++            crate::ffx::Library::Amd, [0, 720],
++            windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
++            [640, 360], 0,
++        );
++        assert!(result.err().is_some_and(|why| why.contains("a size of nothing")));
++    }
++
+     #[test]
+     fn a_frame_is_given_only_as_the_context_was_made() {
+         let (size, render) = ([2560, 1440], [1712, 960]);
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 3a79906..3fca97c 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -7598,7 +7598,12 @@ fn relay_worker() {
+                 // SAFETY: plain queries.
+                 let completed = host.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
+                 if completed.iter().any(|&value| crate::fence::completed_fence(value).is_none()) {
++                    let blocked = line.line.iter().find_map(|item| match item {
++                        Late::Run(flight) => Some((flight.number, flight.queue, flight.fence)),
++                        _ => None,
++                    });
+                     drop(line);
++                    tracing::error!(?blocked, ?completed, "submission retirement: first queued submission and queue fence snapshot");
+                     fail(format_args!("submission retirement: fence reports device removal"));
+                 }
+                 let n = landable(&fences, completed);
+@@ -16500,6 +16505,7 @@ impl Meter {
+         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
+             self.logged = std::time::Instant::now();
+             self.intervals_line();
++            crate::benchmark::report_presents();
+             crate::submitahead::line(frames);
+             crate::reflex::line();
+             #[cfg(feature = "diagnostics")]
+@@ -19616,6 +19622,28 @@ fn touches_other(
+ 
+ pub(crate) fn retired_waiting() -> usize { RETIRED.lock().unwrap_or_else(|e| e.into_inner()).len() }
+ 
++fn fence_backlog(signalled: u64, completed: u64) -> Option<u64> {
++    crate::fence::completed_fence(completed).map(|value| signalled.saturating_sub(value))
++}
++
++pub(crate) fn queue_retirement_backlogs() -> [Option<u64>; 2] {
++    let Some(host) = host_if_initialized() else { return [None; 2] };
++    std::array::from_fn(|queue| {
++        let signalled = host.signalled[queue].load(Ordering::Acquire);
++        fence_backlog(signalled, unsafe { host.fences[queue].GetCompletedValue() })
++    })
++}
++
++#[test]
++fn fence_backlog_distinguishes_pending_work_from_device_removal() {
++    assert_eq!(fence_backlog(42, 39), Some(3));
++    assert_eq!(fence_backlog(42, 42), Some(0));
++    assert_eq!(fence_backlog(42, 43), Some(0));
++    assert_eq!(fence_backlog(42, u64::MAX), None);
++}
++
++
++
+ /// Deduplicates upload buffers by key and sums each unique buffer's width
+ /// once (larpcity/larp#5399).
+ fn dedup_buffers_by_key<T>(
+diff --git a/crates/larp-gpu/src/sessionwatch.rs b/crates/larp-gpu/src/sessionwatch.rs
+index 2466e28..a83af63 100644
+--- a/crates/larp-gpu/src/sessionwatch.rs
++++ b/crates/larp-gpu/src/sessionwatch.rs
+@@ -201,7 +201,16 @@ fn changes(from: &[Figure], to: &[Figure]) -> String {
+ /// Every figure with its change since `from` (where there is one).
+ fn all(from: Option<&[Figure]>, to: &[Figure]) -> String {
+     to.iter()
+-        .filter(|t| t.value != 0)
++        .filter(|t| {
++            t.value != 0
++                || matches!(
++                    t.name,
++                    "retirement queue objects"
++                        | "unretired submission tags"
++                        | "graphics queue fence backlog"
++                        | "compute queue fence backlog"
++                )
++        })
+         .map(|t| {
+             let d = from
+                 .and_then(|f| f.iter().find(|f| f.name == t.name))
+@@ -436,6 +445,12 @@ fn figures() -> Vec<Figure> {
+     out.push(Figure::bytes("shader cache containers", shader_bytes));
+     out.push(Figure::bytes("shader cache translations", translation_bytes));
+     out.push(Figure::count("retirement queue objects", crate::host::retired_waiting() as u64));
++    out.push(Figure::count("unretired submission tags", crate::host::started().saturating_sub(crate::host::finished())));
++    for (name, backlog) in ["graphics queue fence backlog", "compute queue fence backlog"].into_iter().zip(crate::host::queue_retirement_backlogs()) {
++        if let Some(count) = backlog {
++            out.push(Figure::count(name, count));
++        }
++    }
+     // Last, so the figures before keep their places: the process's commit
+     // (its private bytes), then the system's, to tell the two apart.
+     out.push(Figure::bytes("the process's commit", crate::host::private_bytes()));
+@@ -620,6 +635,29 @@ mod tests {
+         lines
+     }
+ 
++    #[test]
++    fn zero_retirement_backlogs_are_distinguished_from_missing_samples() {
++        let before = [
++            Figure::count("retirement queue objects", 20),
++            Figure::count("unretired submission tags", 5),
++            Figure::count("graphics queue fence backlog", 2),
++            Figure::count("compute queue fence backlog", 1),
++        ];
++        let after = [
++            Figure::count("retirement queue objects", 0),
++            Figure::count("unretired submission tags", 0),
++            Figure::count("graphics queue fence backlog", 0),
++            Figure::count("compute queue fence backlog", 0),
++            Figure::count("unrelated empty pool", 0),
++        ];
++        let line = all(Some(&before), &after);
++        assert_eq!(
++            line,
++            "retirement queue objects 0 (-20), unretired submission tags 0 (-5), graphics queue fence backlog 0 (-2), compute queue fence backlog 0 (-1)"
++        );
++        assert!(all(None, &[]).is_empty());
++    }
++
+     #[test]
+     fn the_switch_is_on_unless_turned_off() {
+         use std::ffi::OsStr;
+diff --git a/crates/larp-gpu/src/staging.rs b/crates/larp-gpu/src/staging.rs
+index d5457fd..1f03de6 100644
+--- a/crates/larp-gpu/src/staging.rs
++++ b/crates/larp-gpu/src/staging.rs
+@@ -110,18 +110,24 @@ impl<B> Staging<B> {
+         let mut idle = 0usize;
+         let mut released = Vec::new();
+         for (i, slot) in self.arenas.iter_mut().enumerate() {
+-            if Some(i) == self.current {
+-                continue;
+-            }
++            let current = Some(i) == self.current;
+             let Some(arena) = slot.as_mut() else {
+                 continue;
+             };
+-            if arena.usage.reusable(finished) {
+-                if pressure || arena.usage.expired(finished, now) || idle >= MAX_IDLE_ARENAS {
+-                    released.push(slot.take().unwrap().buffer);
+-                } else {
+-                    idle += 1;
++            let expired = arena.usage.expired(finished, now);
++            if !arena.usage.reusable(finished) {
++                continue;
++            }
++            if release_arena(expired, current, pressure)
++                || (!current && pressure)
++                || excess_idle(true, current, idle)
++            {
++                released.push(slot.take().unwrap().buffer);
++                if current {
++                    self.current = None;
+                 }
++            } else if !current {
++                idle += 1;
+             }
+         }
+         while self.arenas.last().is_some_and(Option::is_none) {
+@@ -391,6 +397,31 @@ mod tests {
+         assert!(usage.expired(12, 100 + IDLE_MS));
+     }
+ 
++    #[test]
++    fn pressure_trim_releases_current_only_after_all_work_and_idle_grace() {
++        let mut staging = Staging {
++            arenas: vec![Some(Arena {
++                buffer: 7,
++                data: std::ptr::null_mut(),
++                used: ARENA,
++                usage: Usage { waiting: 1, sent_in: 10, idle_since: None },
++            })],
++            current: Some(0),
++            name: "test upload",
++            made: |_, _| {},
++        };
++        assert!(staging.trim_with_pressure(10, 0, true).is_empty());
++        staging.arenas[0].as_mut().unwrap().usage.waiting = 0;
++        assert!(staging.trim_with_pressure(9, IDLE_MS, true).is_empty());
++        assert!(staging.trim_with_pressure(10, IDLE_MS, true).is_empty());
++        assert!(staging.trim_with_pressure(10, 2 * IDLE_MS - 1, true).is_empty());
++        assert!(staging.trim_with_pressure(10, 2 * IDLE_MS, false).is_empty());
++        assert_eq!(staging.current, Some(0));
++        assert_eq!(staging.trim_with_pressure(10, 2 * IDLE_MS, true), vec![7]);
++        assert_eq!(staging.current, None);
++        assert!(staging.arenas.is_empty());
++    }
++
+     #[test]
+     fn trim_evicts_excess_idle_arenas_and_pops_trailing_none() {
+         let make_arena = |id: usize, waiting: u32, sent_in: u64, idle_since: Option<u64>| {
+diff --git a/launcher/src-tauri/build.rs b/launcher/src-tauri/build.rs
+index 1eb46f1..8f6523d 100644
+--- a/launcher/src-tauri/build.rs
++++ b/launcher/src-tauri/build.rs
+@@ -44,6 +44,24 @@ fn emit_shipped_shaders() {
+         }
+     }
+     code.push_str("];\n");
++    let variants_dir = shaders_dir.parent().unwrap().join("nomesh-variants");
++    println!("cargo:rerun-if-changed={}", variants_dir.display());
++    let mut variants = Vec::new();
++    for label in ["heap-2097152", "no-ray", "no-ray/heap-2097152"] {
++        for entry in fs::read_dir(variants_dir.join(label)).expect("generated NoMesh variants") {
++            let path = entry.unwrap().path();
++            if path.extension().and_then(|s| s.to_str()) == Some("hlsl") {
++                variants.push(format!("{label}/{}", path.with_extension("dxil").file_name().unwrap().to_str().unwrap()));
++            }
++        }
++    }
++    variants.extend(["nvidia-od/191ecaed66eea3b1.compute.dxil".to_owned(), "nvidia-od/heap-2097152/191ecaed66eea3b1.compute.dxil".to_owned()]);
++    variants.sort();
++    code.push_str("pub(crate) const RELEASE_VARIANTS: &[&str] = &[\n");
++    for name in variants {
++        code.push_str(&format!("    {name:?},\n"));
++    }
++    code.push_str("];\n");
+     fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
+ }
+ 
+diff --git a/launcher/src-tauri/src/pcsetup.rs b/launcher/src-tauri/src/pcsetup.rs
+index 79fca7a..bb86ea1 100644
+--- a/launcher/src-tauri/src/pcsetup.rs
++++ b/launcher/src-tauri/src/pcsetup.rs
+@@ -617,7 +617,8 @@ fn check_game_files(game_dir: &Path) -> Check {
+ #[derive(Debug, Default)]
+ pub struct ShaderPackAudit {
+     pub vodka_files: usize,
+-    release_files: usize,
++    pub release_files: usize,
++    pub missing_variants: usize,
+     /// Shader files and pack markers that are not VODKA's (see [`release_shader_name`]).
+     pub foreign_files: Vec<PathBuf>,
+     pub foreign_dxil: usize,
+@@ -685,6 +686,7 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
+             audit.foreign_files.push(path);
+         }
+     }
++    audit.missing_variants = RELEASE_VARIANTS.iter().filter(|name| !dir.join(name).is_file()).count();
+     audit.foreign_files.sort();
+     audit
+ }
+@@ -732,9 +734,9 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
+         );
+     }
+     if config.paths.shader_replace.as_os_str().is_empty() && !audit.is_source_tree
+-        && audit.release_files < RELEASE_SHADERS.len()
++        && (audit.release_files < RELEASE_SHADERS.len() || audit.missing_variants != 0)
+     {
+-        let missing = RELEASE_SHADERS.len() - audit.release_files;
++        let missing = RELEASE_SHADERS.len().saturating_sub(audit.release_files) + audit.missing_variants;
+         return Check::new(
+             "shaders",
+             title,
+@@ -1406,12 +1408,20 @@ mod tests {
+         config.paths.shader_replace.clear();
+         assert!(!RELEASE_SHADERS.is_empty());
+         assert!(!RELEASE_SHADERS.contains(&"64ea0f3428db6a24.pixel.dxil"));
+-        assert!(SHIPPED_SHADERS.contains(&"6697dff15287e544.compute.dxil"));
+         assert!(!RELEASE_SHADERS.contains(&"6697dff15287e544.compute.dxil"));
+         for name in RELEASE_SHADERS {
+             fs::write(dir.join(name), b"fixture").unwrap();
+         }
++        for name in RELEASE_VARIANTS {
++            let path = dir.join(name);
++            fs::create_dir_all(path.parent().unwrap()).unwrap();
++            fs::write(path, b"fixture").unwrap();
++        }
+         assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
++        let variant = dir.join(RELEASE_VARIANTS[0]);
++        fs::remove_file(&variant).unwrap();
++        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Warn);
++        fs::write(variant, b"fixture").unwrap();
+         for name in SHIPPED_SHADERS {
+             fs::write(dir.join(name), b"fixture").unwrap();
+         }
+diff --git a/launcher/src-tauri/src/updater.rs b/launcher/src-tauri/src/updater.rs
+index 5da4b29..cde81d2 100644
+--- a/launcher/src-tauri/src/updater.rs
++++ b/launcher/src-tauri/src/updater.rs
+@@ -479,15 +479,17 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
+         ) => Some(clean),
+         ("shader-replace", Some(file)) => {
+             let name = file.as_os_str().to_str()?;
+-            if name == "nvidia-od" {
+-                let nested = iter.next()?.as_os_str().to_str()?;
+-                if nested != "191ecaed66eea3b1.compute.dxil" {
+-                    return None;
+-                }
+-            } else if !crate::pcsetup::release_shader_name(name) {
+-                return None;
+-            }
+-            iter.next().is_none().then_some(clean)
++            let rest: Vec<&str> = iter.map(|x| x.as_os_str().to_str()).collect::<Option<_>>()?;
++            let valid = match (name, rest.as_slice()) {
++                ("nvidia-od", ["191ecaed66eea3b1.compute.dxil"]) |
++                ("nvidia-od", ["heap-2097152", "191ecaed66eea3b1.compute.dxil"]) => true,
++                ("heap-2097152" | "no-ray", [file]) |
++                ("no-ray", ["heap-2097152", file]) =>
++                    file.ends_with(".dxil") && crate::pcsetup::release_shader_name(file),
++                (_, []) => crate::pcsetup::release_shader_name(name),
++                _ => false,
++            };
++            valid.then_some(clean)
+         }
+         _ => None,
+     }
+@@ -706,6 +708,19 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn nomesh_release_accepts_only_known_variant_layouts() {
++        let file = "e4a9f58e3acfcf7b.compute.dxil";
++        for dir in ["heap-2097152", "no-ray", "no-ray/heap-2097152"] {
++            assert!(allowed_release_entry(&format!("shader-replace/{dir}/{file}")).is_some());
++        }
++        assert!(allowed_release_entry("shader-replace/nvidia-od/heap-2097152/191ecaed66eea3b1.compute.dxil").is_some());
++        for dir in ["unknown", "heap-2097152/no-ray", "nvidia-od", "no-ray/../heap-2097152"] {
++            assert!(allowed_release_entry(&format!("shader-replace/{dir}/{file}")).is_none());
++        }
++        assert!(allowed_release_entry("shader-replace/no-ray/e4a9f58e3acfcf7b.compute.interface").is_none());
++    }
++
+     #[test]
+     fn release_allowlist_excludes_win32_aliases() {
+         for path in [
+diff --git a/linux/package.py b/linux/package.py
+index bb5598b..13dd5fa 100644
+--- a/linux/package.py
++++ b/linux/package.py
+@@ -54,6 +54,26 @@ def payload(root: Path) -> dict[str, Path]:
+     if SHADOW in names:
+         checked(shaders / "nvidia-od", directory=True)
+         names.append(f"nvidia-od/{SHADOW}")
++    base_dxil = [name for name in names if "/" not in name and name.endswith(".dxil")]
++    for label in ("heap-2097152", "no-ray", "no-ray/heap-2097152", "nvidia-od/heap-2097152"):
++        folder = shaders / label
++        if not folder.exists():
++            continue
++        current = shaders
++        for part in label.split("/"):
++            current = checked(current / part, directory=True)
++        for name in base_dxil:
++            if label.startswith("nvidia-od") and name != SHADOW:
++                continue
++            if (folder / name).exists():
++                names.append(f"{label}/{name}")
++    for name in base_dxil:
++        if f"heap-2097152/{name}" not in names:
++            raise ValueError(f"Missing wide replacement shader: {name}")
++        if (f"no-ray/{name}" in names) != (f"no-ray/heap-2097152/{name}" in names):
++            raise ValueError(f"Incomplete no-ray replacement pair: {name}")
++    if SHADOW in base_dxil and f"nvidia-od/heap-2097152/{SHADOW}" not in names:
++        raise ValueError("Missing wide Blackwell shader")
+     files = {name: checked(root / name) for name in REQUIRED}
+     for name in sorted(names):
+         files[f"shader-replace/{name}"] = checked(shaders / name)
+diff --git a/linux/tests/test_package.py b/linux/tests/test_package.py
+index 341ee75..b5d3320 100644
+--- a/linux/tests/test_package.py
++++ b/linux/tests/test_package.py
+@@ -14,6 +14,11 @@ SHADOW = "191ecaed66eea3b1.compute.dxil"
+ SHADERS = (
+     f"shader-replace/{SHADOW}",
+     f"shader-replace/nvidia-od/{SHADOW}",
++    f"shader-replace/nvidia-od/heap-2097152/{SHADOW}",
++    f"shader-replace/heap-2097152/{SHADOW}",
++    "shader-replace/heap-2097152/0123456789abcdef.pixel.dxil",
++    "shader-replace/no-ray/0123456789abcdef.pixel.dxil",
++    "shader-replace/no-ray/heap-2097152/0123456789abcdef.pixel.dxil",
+     "shader-replace/0123456789abcdef.pixel.dxil",
+     "shader-replace/0123456789abcdef.pixel.views",
+     "shader-replace/0123456789abcdef.pixel.interface",
+@@ -87,6 +92,10 @@ class PackageTests(unittest.TestCase):
+                 elif not executable:
+                     self.assertEqual(content, (self.portable / name).read_bytes())
+ 
++    def test_missing_wide_shader_rejected(self):
++        (self.portable / f"shader-replace/heap-2097152/{SHADOW}").unlink()
++        self.package(success=False)
++
+     def test_deterministic(self):
+         self.package()
+         expected = self.output.read_bytes()
+diff --git a/scripts/build-release.ps1 b/scripts/build-release.ps1
+index 50ca3a6..9c960e2 100644
+--- a/scripts/build-release.ps1
++++ b/scripts/build-release.ps1
+@@ -325,6 +325,32 @@ foreach ($source in $sources) {
+     }
+ }
+ 
++$variantDirs = @('heap-2097152', 'no-ray', 'no-ray/heap-2097152')
++foreach ($variant in $variantDirs) {
++    $variantSource = Join-Path (Join-Path $repo 'shaders/nomesh-variants') $variant
++    if (-not (Test-Path -LiteralPath $variantSource -PathType Container)) { throw "Missing generated shader directory '$variantSource'." }
++    foreach ($source in Get-ChildItem -LiteralPath $variantSource -File -Filter '*.hlsl') {
++        $base = [IO.Path]::ChangeExtension($source.Name, '.dxil')
++        if (-not $shaderFiles.Contains($base)) { throw "Variant has no packaged base shader: $base" }
++        $name = "$variant/$base"
++        $shaderFiles[$name] = Get-ShaderOutput $source $name
++        if ($variant -eq 'heap-2097152' -and $base -eq $shadowName) {
++            $odName = "nvidia-od/heap-2097152/$base"
++            $od = Get-ShaderOutput $source $odName
++            if ((Get-FileHash -LiteralPath $od.FullName).Hash -eq (Get-FileHash -LiteralPath $shaderFiles[$name].FullName).Hash) {
++                throw "Blackwell shader '$odName' is identical to the optimized shader."
++            }
++            $shaderFiles[$odName] = $od
++        }
++    }
++}
++foreach ($name in @($shaderFiles.Keys | Where-Object { $_ -notmatch '/' -and $_ -like '*.dxil' })) {
++    if (-not $shaderFiles.Contains("heap-2097152/$name")) { throw "Missing wide variant for $name." }
++}
++foreach ($name in @($shaderFiles.Keys | Where-Object { $_ -match '^no-ray/[^/]+\.dxil$' })) {
++    if (-not $shaderFiles.Contains($name.Replace('no-ray/', 'no-ray/heap-2097152/'))) { throw "Missing wide no-ray variant for $name." }
++}
++
+ $package = 'vodka-win64'
+ $zipName = "$package.zip"
+ $setupName = 'VODKA-Setup.exe'
+@@ -369,20 +395,33 @@ if (Test-Path -LiteralPath $release) {
+             throw "Move '$($item.FullName)' out of the release folder before rebuilding."
+         }
+         if ($item.PSIsContainer -and $subfolders.ContainsKey($item.Name)) {
+-            foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Force) {
+-                if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and $file.Name -eq 'nvidia-od' -and
+-                    -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+-                    foreach ($od in Get-ChildItem -LiteralPath $file.FullName -Force) {
+-                        if ($od.PSIsContainer -or ($od.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+-                            $od.Name -ne $shadowName) {
+-                            throw "Move '$($od.FullName)' out of the release folder before rebuilding."
++            if ($item.Name -eq 'shader-replace') {
++                $knownDirs = @('heap-2097152', 'no-ray', 'no-ray/heap-2097152', 'nvidia-od', 'nvidia-od/heap-2097152')
++                $pending = [System.Collections.Generic.Queue[IO.DirectoryInfo]]::new()
++                $pending.Enqueue($item)
++                while ($pending.Count -gt 0) {
++                    $parent = $pending.Dequeue()
++                    foreach ($file in Get-ChildItem -LiteralPath $parent.FullName -Force) {
++                        $relative = $file.FullName.Substring($item.FullName.Length + 1).Replace('\', '/')
++                        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Move '$($file.FullName)' out of the release folder before rebuilding." }
++                        if ($file.PSIsContainer) {
++                            if ($relative -notin $knownDirs) { throw "Move '$($file.FullName)' out of the release folder before rebuilding." }
++                            $pending.Enqueue($file)
++                        } elseif ($relative -match '^nvidia-od/(?:heap-2097152/)?' -and $file.Name -ne $shadowName) {
++                            throw "Move '$($file.FullName)' out of the release folder before rebuilding."
++                        } elseif ($relative -match '/' -and -not $shaderFiles.Contains($relative)) {
++                            throw "Move '$($file.FullName)' out of the release folder before rebuilding."
++                        } elseif ($relative -notmatch '/' -and $file.Name -notmatch $subfolders[$item.Name]) {
++                            throw "Move '$($file.FullName)' out of the release folder before rebuilding."
+                         }
+                     }
+-                    continue
+                 }
+-                if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+-                    $file.Name -notmatch $subfolders[$item.Name]) {
+-                    throw "Move '$($file.FullName)' out of the release folder before rebuilding."
++            } else {
++                foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Force) {
++                    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
++                        $file.Name -notmatch $subfolders[$item.Name]) {
++                        throw "Move '$($file.FullName)' out of the release folder before rebuilding."
++                    }
+                 }
+             }
+         } elseif ($item.PSIsContainer -or $item.Name -notin $rootFiles) {
+@@ -401,11 +440,10 @@ try {
+     foreach ($name in $copies.Keys) {
+         Copy-Item -LiteralPath (Join-Path $repo $copies[$name]) -Destination (Join-Path $payload $name)
+     }
+-    if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
+-        New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\nvidia-od') | Out-Null
+-    }
+     foreach ($name in $shaderFiles.Keys) {
+-        Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination (Join-Path $payload "shader-replace/$name")
++        $destination = Join-Path $payload "shader-replace/$name"
++        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
++        Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination $destination
+     }
+ 
+     Add-Type -AssemblyName System.IO.Compression
+@@ -458,8 +496,8 @@ try {
+             }
+             'Delete "$INSTDIR\' + $entryName.Replace('/', '\') + '"'
+         }
+-        if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
+-            $deletes += 'RMDir "$INSTDIR\shader-replace\nvidia-od"'
++        foreach ($variant in @('no-ray/heap-2097152', 'nvidia-od/heap-2097152', 'heap-2097152', 'no-ray', 'nvidia-od')) {
++            $deletes += 'RMDir "$INSTDIR\shader-replace\' + $variant.Replace('/', '\') + '"'
+         }
+         Set-Content -LiteralPath $uninstallFiles -Value $deletes -Encoding ascii
+         Invoke-Build $repo @{} {
+diff --git a/scripts/tests/build-release.ps1 b/scripts/tests/build-release.ps1
+index b710e1e..4c8fcf2 100644
+--- a/scripts/tests/build-release.ps1
++++ b/scripts/tests/build-release.ps1
+@@ -68,6 +68,18 @@ try {
+         Set-FixtureFile "target/shader-replace/$shader.dxil" ('0' * 32)
+     }
+     Set-FixtureFile "target/$odName" ('2' * 32)
++    $variants = @()
++    foreach ($variant in @('heap-2097152', 'no-ray', 'no-ray/heap-2097152')) {
++        $names = if ($variant -eq 'heap-2097152') { @('bbbbbbbbbbbbbbbb.compute', $shadow) } else { @('bbbbbbbbbbbbbbbb.compute') }
++        foreach ($shader in $names) {
++            Set-FixtureFile "shaders/nomesh-variants/$variant/$shader.hlsl" 'fixture'
++            Set-FixtureFile "target/shader-replace/$variant/$shader.dxil" ('3' * 32)
++            $variants += "shader-replace/$variant/$shader.dxil"
++        }
++    }
++    $wideOd = "shader-replace/nvidia-od/heap-2097152/$shadow.dxil"
++    Set-FixtureFile "target/$wideOd" ('4' * 32)
++    $variants += $wideOd
+     Set-FixtureFile 'target/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil' 'unrelated'
+     $id = 'VODKA-BUILD-ID:aaaaaaaaaaaa-20260101000000;'
+     Set-FixtureFile 'target/x86_64-pc-windows-msvc/release/vodka.exe' $id
+@@ -140,7 +152,7 @@ try {
+         $scripts = @($archive.Entries.FullName -like 'linux/*')
+         if (Compare-Object $linux $scripts) { throw "Unexpected Linux files: $scripts" }
+         $shaders = @($archive.Entries.FullName -like 'shader-replace/*')
+-        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName)
++        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName) + $variants
+         if (Compare-Object $expected $shaders) {
+             throw "Unexpected packaged shaders: $shaders"
+         }
+@@ -177,6 +189,10 @@ try {
+     Copy-Item -LiteralPath $zip -Destination $linuxArchive
+     Assert-MirrorFailure 'does not match vodka-linux-x86_64\.tar\.gz'
+ 
++    $widePath = Join-Path $fixture "target/shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.dxil"
++    Remove-Item -LiteralPath $widePath
++    Assert-PackageFailure 'Missing shader output .*heap-2097152'
++    Set-FixtureFile "target/shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.dxil" ('3' * 32)
+     $odPath = Join-Path $fixture "target/$odName"
+     Remove-Item -LiteralPath $odPath
+     Assert-PackageFailure 'Missing shader output .*nvidia-od'
+@@ -216,6 +232,10 @@ try {
+     Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.dxil' ('1' * 32)
+     Set-FixtureFile "target/shader-replace/$shadow.dxil" ('0' * 32)
+     Set-FixtureFile "target/$odName" ('2' * 32)
++    foreach ($variant in $variants) {
++        Set-FixtureFile "target/$variant" ('3' * 32)
++    }
++    Set-FixtureFile "target/$wideOd" ('4' * 32)
+     & $packager -TargetDir $target -SkipBuild -SkipInstaller -AllowDirty
+     Write-Host 'Release packaging checks passed.'
+ } finally {
