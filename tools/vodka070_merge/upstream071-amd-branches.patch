@@ -1,0 +1,1250 @@
+diff --git a/crates/larp-shader/src/emit/bitcode.rs b/crates/larp-shader/src/emit/bitcode.rs
+index d676fb2..69d5e59 100644
+--- a/crates/larp-shader/src/emit/bitcode.rs
++++ b/crates/larp-shader/src/emit/bitcode.rs
+@@ -555,8 +555,35 @@ impl Module {
+         }
+     }
+ 
+-    /// Instructions whose f32 binary ops must stay strictly IEEE-exact (no
+-    /// LLVM `fast` flags and no `FMad` contraction):
++    /// Protect both the strict dataflow cone and local operations that can
++    /// produce or consume non-finite values from `fast` and `FMad` contraction.
++    pub(super) fn strict_fp_insts(&self) -> Vec<bool> {
++        // Cone split adapted from Arkenoz's vodka PR #1141 (1dad346e).
++        // The walk uses the strict bit as its visited marker. Setting it for
++        // local guards first would stop the walk before their operands.
++        let mut strict = self.strict_fp_cone();
++        // Even outside the cone, keep expected infinities such as 1.0 / 0.0
++        // in ShallowWaterSim and log2(0.0) * 0.25 in PS_FoamIntensity.
++        for blk in &self.blocks {
++            for &i in &blk.body {
++                let inst = &self.insts[i as usize];
++                if strict[i as usize] || !matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
++                {
++                    continue;
++                }
++                strict[i as usize] = match &inst.op {
++                    Op::Bin(Bin::SDiv, _, _) => true,
++                    Op::Bin(Bin::Add | Bin::Sub | Bin::Mul, a, b) => {
++                        self.may_be_non_finite(*a, 2) || self.may_be_non_finite(*b, 2)
++                    }
++                    _ => false,
++                };
++            }
++        }
++        strict
++    }
++
++    /// Instructions contributing to outputs and checks that require strict math:
+     /// - The full backward dataflow cone of every `storeOutput` /
+     ///   `storeVertexOutput` targeting `self.strict_outputs` (`SV_Position`,
+     ///   `SV_Depth*`, `SV_ClipDistance`, `SV_CullDistance`), including through
+@@ -564,12 +591,7 @@ impl Module {
+     /// - The full backward dataflow cone of `dx.op.isSpecialFloat.*` and
+     ///   `fcmp ord` / `uno` so `nnan`/`ninf` never eliminates NaN/Inf checks
+     ///   in iterative simulations (`ShallowWaterSim`, `PS_InteractionFoam`).
+-    /// - Float `fdiv` (`v_rcp_f32`) and float binary ops directly consuming a
+-    ///   potentially non-finite operand (`fdiv`, `log2`, `rsqrt`, `exp2`) so
+-    ///   expected `±Inf` values (e.g. `log2(0.0) * 0.25 -> exp2(-Inf) = 0.0`
+-    ///   in `PS_FoamIntensity`, or `1.0 / 0.0` in `ShallowWaterSim`) are never
+-    ///   poisoned by LLVM `ninf`/`nnan`.
+-    pub(super) fn strict_fp_insts(&self) -> Vec<bool> {
++    fn strict_fp_cone(&self) -> Vec<bool> {
+         let mut strict = vec![false; self.insts.len()];
+         let mut work: Vec<u32> = Vec::new();
+         let mark = |v: V, strict: &mut [bool], work: &mut Vec<u32>| {
+@@ -583,21 +605,8 @@ impl Module {
+         let mut has_stores = false;
+         for blk in &self.blocks {
+             for &i in &blk.body {
+-                let inst = &self.insts[i as usize];
+-                match &inst.op {
++                match &self.insts[i as usize].op {
+                     Op::Store(..) => has_stores = true,
+-                    Op::Bin(Bin::SDiv, _, _)
+-                        if matches!(self.types[inst.ty.0 as usize], TypeDef::Float) =>
+-                    {
+-                        strict[i as usize] = true;
+-                    }
+-                    Op::Bin(Bin::Add | Bin::Sub | Bin::Mul, a, b)
+-                        if matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
+-                            && (self.may_be_non_finite(*a, 2)
+-                                || self.may_be_non_finite(*b, 2)) =>
+-                    {
+-                        strict[i as usize] = true;
+-                    }
+                     Op::Cmp(p, a, b) if matches!(*p, pred::ORD | pred::UNO) => {
+                         mark(*a, &mut strict, &mut work);
+                         mark(*b, &mut strict, &mut work);
+@@ -1783,6 +1792,69 @@ impl Writer {
+ mod tests {
+     use super::*;
+ 
++    fn is_strict(strict: &[bool], value: V) -> bool {
++        let V::Inst(i) = value else { unreachable!() };
++        strict[i as usize]
++    }
++
++    #[test]
++    fn strict_fp_traces_denominator_through_division() {
++        let mut m = Module::default();
++        let b = m.new_block();
++        let float = m.float();
++        let ptr = m.global("in", float, 3);
++        let [a, x, y] = std::array::from_fn(|_| m.load(b, ptr));
++        let one = m.f32(1.0f32.to_bits());
++        let product = m.bin(b, Bin::Mul, a, x);
++        let denominator = m.bin(b, Bin::Add, product, y);
++        let reciprocal = m.bin(b, Bin::SDiv, one, denominator);
++        m.cmp(b, pred::UNO, reciprocal, one);
++
++        let strict = m.strict_fp_insts();
++        assert!(is_strict(&strict, reciprocal));
++        assert!(is_strict(&strict, denominator));
++        assert!(is_strict(&strict, product));
++    }
++
++    #[test]
++    fn strict_fp_traces_both_inputs_of_guarded_output_consumers() {
++        for op in [Bin::Add, Bin::Sub, Bin::Mul] {
++            let mut s = crate::emit::shader::Shader::new(false);
++            let b = s.entry;
++            let ptr = s.m.global("in", s.t.f32, 3);
++            let [x, y] = std::array::from_fn(|_| s.m.load(b, ptr));
++            let one = s.m.f32(1.0f32.to_bits());
++            let denominator = s.m.bin(b, Bin::Add, x, one);
++            let reciprocal = s.m.bin(b, Bin::SDiv, one, denominator);
++            let scale = s.m.bin(b, Bin::Mul, x, y);
++            let output = s.m.bin(b, op, reciprocal, scale);
++            let zero = s.m.i32(0);
++            let col = s.m.i8(0);
++            s.op(
++                b,
++                "storeOutput.f32",
++                Attr::NoUnwind,
++                s.t.void,
++                5,
++                &[zero, zero, col, output],
++            );
++            s.m.set_strict_outputs(vec![0]);
++
++            let strict = s.m.strict_fp_insts();
++            assert!(is_strict(&strict, output));
++            assert!(is_strict(&strict, denominator));
++            assert!(is_strict(&strict, scale));
++
++            // Ordinary shading keeps the local guards without making their inputs strict.
++            s.m.set_strict_outputs(vec![]);
++            let local = s.m.strict_fp_insts();
++            assert!(is_strict(&local, reciprocal));
++            assert!(is_strict(&local, output));
++            assert!(!is_strict(&local, denominator));
++            assert!(!is_strict(&local, scale));
++        }
++    }
++
+     #[test]
+     fn writer_record_bytes_and_finish_match_reference() {
+         let payloads: &[(&[u64], &[u8])] = &[
+diff --git a/crates/larp-shader/src/emit/bitcode/opt.rs b/crates/larp-shader/src/emit/bitcode/opt.rs
+index 7b954ce..b45f1fd 100644
+--- a/crates/larp-shader/src/emit/bitcode/opt.rs
++++ b/crates/larp-shader/src/emit/bitcode/opt.rs
+@@ -62,6 +62,9 @@ use crate::emit::shader::{
+     SLOT_TABLES, USER_DATA_SPACE,
+ };
+ 
++mod amd_branches;
++use amd_branches::AmdBranches;
++
+ /// Dead-code elimination.
+ pub const DEAD: u32 = 1;
+ /// Constants folded, identities removed.
+@@ -605,6 +608,23 @@ fn signed(bits: u32, x: u64) -> i64 {
+     }
+ }
+ 
++/// Both operands have the same integer width and the predicate is EQ through SLE.
++fn integer_compare(p: u8, x: u64, y: u64, bits: u32) -> bool {
++    match p {
++        pred::EQ => x == y,
++        pred::NE => x != y,
++        pred::IUGT => x > y,
++        pred::IUGE => x >= y,
++        pred::IULT => x < y,
++        pred::IULE => x <= y,
++        pred::SGT => signed(bits, x) > signed(bits, y),
++        pred::SGE => signed(bits, x) >= signed(bits, y),
++        pred::SLT => signed(bits, x) < signed(bits, y),
++        pred::SLE => signed(bits, x) <= signed(bits, y),
++        _ => unreachable!("non-integer comparison"),
++    }
++}
++
+ /// What `v` stands for after the replacements so far.
+ fn resolve(repl: &[Option<V>], mut v: V) -> V {
+     while let V::Inst(i) = v {
+@@ -677,17 +697,32 @@ pub(super) fn effect(f: &Func) -> Effect {
+ impl Module {
+     /// Runs the clean-up passes named in `passes` ([`ALL`]: established defaults).
+     pub(crate) fn optimise(&mut self, passes: u32) {
++        let branches = AmdBranches::for_shader(
++            crate::emit::host_is_amd(),
++            crate::emit::by_hash::current_hash(),
++        );
++        self.optimise_with_branches(passes, branches);
++    }
++
++    fn optimise_with_branches(&mut self, passes: u32, branches: AmdBranches) {
++        let mut ped_search = branches == AmdBranches::Skinning && passes & FACTS != 0;
+         if passes & (MODULE & !DEAD & !WIDE) != 0 {
+             // Values merged in one round can make two joins the same in
+             // the next (a loop's registers that only go round), and a
+             // branch that goes one way leaves blocks with one way in.
+             for _ in 0..6 {
+                 let mut changed = self.merge(passes);
++                if ped_search && self.fold_ped_search() {
++                    ped_search = false;
++                    changed = true;
++                }
+                 if passes & FOLD != 0 {
+                     changed |= self.simplify_select_trees();
+                     changed |= self.narrow_guarded_selects();
+                     changed |= self.prune();
+-                    changed |= self.branch_on_plain_conditions();
++                    if branches == AmdBranches::Classifier {
++                        changed |= self.branch_on_plain_conditions();
++                    }
+                     let reached = if passes & DEAD != 0 {
+                         let effects = self.effects();
+                         Some(self.drop_dead_insts(&effects))
+@@ -741,12 +776,18 @@ impl Module {
+             self.contract_non_strict_fmad();
+         }
+         if passes & (FOLD | DEAD) == (FOLD | DEAD) {
++            // Run after our explicit DXIL FMad pass. Driver contraction
++            // under fast-math flags is still up to the driver.
++            self.fold_scaled_integer_guards();
+             self.merge_linear_blocks();
+         }
+         if passes & LOADS != 0 {
+             self.coalesce_raw_reads();
+         }
+         if passes & GUARDS != 0 && passes & (REUSE | FIXED) != 0 {
++            if passes & (INT_RANGE | REUSE) == (INT_RANGE | REUSE) {
++                self.share_view_shift_bounds();
++            }
+             // Retyping and widening can expose matches after the first walk.
+             self.merge(passes & (REUSE | FIXED));
+         }
+@@ -2058,6 +2099,77 @@ impl Module {
+         }
+     }
+ 
++    fn instruction_uses(&self) -> Vec<u32> {
++        let mut uses = vec![0u32; self.insts.len()];
++        for blk in &self.blocks {
++            for &id in blk.phis.iter().chain(&blk.body) {
++                for_each_operand(&self.insts[id as usize].op, |v| {
++                    if let V::Inst(u) = v {
++                        uses[u as usize] += 1;
++                    }
++                });
++            }
++            if let Some(Term::CondBr(V::Inst(c), _, _)) = blk.term {
++                uses[c as usize] += 1;
++            }
++        }
++        uses
++    }
++
++    /// Share the remaining address range across reads of the same shifted view.
++    /// For shift <= L <= INT_MAX, min(max(off, off + shift), L) is exactly
++    /// min(off, L - shift) + shift. If off <= L the sum cannot wrap, and
++    /// otherwise both forms return L, even when the original sum wrapped.
++    /// Preserve each lane's own offset arithmetic and the Blackwell clamp.
++    fn share_view_shift_bounds(&mut self) {
++        let mut uses = None;
++        for blk in &self.blocks {
++            for &id in &blk.body {
++                let op = &self.insts[id as usize].op;
++                let Some((V::Inst(max), limit @ 0x7fff_ffc0)) = self.umin_limit(op) else {
++                    continue;
++                };
++                let Some((a, b)) = self.binary_i32_operands(&self.insts[max as usize].op, 39)
++                else {
++                    continue;
++                };
++                for (sum, off) in [(a, b), (b, a)] {
++                    let V::Inst(add) = sum else { continue };
++                    let Op::Bin(Bin::Add, x, y) = self.insts[add as usize].op else {
++                        continue;
++                    };
++                    let shift = if off == x {
++                        y
++                    } else if off == y {
++                        x
++                    } else {
++                        continue;
++                    };
++                    if !matches!(shift, V::Inst(_)) || self.unsigned_max(shift, 32, 6) > limit {
++                        continue;
++                    }
++                    let counts = uses.get_or_insert_with(|| self.instruction_uses());
++                    if counts[add as usize] != 1 || counts[max as usize] != 1 {
++                        continue;
++                    }
++                    let Op::Call(f, args) = &self.insts[id as usize].op else {
++                        unreachable!()
++                    };
++                    let bound = if args[1] == V::Inst(max) {
++                        args[2]
++                    } else {
++                        args[1]
++                    };
++                    let clamp = Op::Call(*f, vec![args[0], off, sum]);
++                    self.insts[add as usize].op = Op::Bin(Bin::Sub, bound, shift);
++                    self.insts[max as usize].op = clamp;
++                    self.insts[id as usize].op = Op::Bin(Bin::Add, V::Inst(max), shift);
++                    break;
++                }
++            }
++        }
++    }
++
+     /// The sum in UMax(sum, term) is already at least term if it cannot wrap.
+     fn nonwrapping_max_sum(&self, op: &Op) -> Option<V> {
+         let (a, b) = self.binary_i32_operands(op, 39)?;
+@@ -2549,21 +2661,7 @@ impl Module {
+                 if !(pred::EQ..=pred::SLE).contains(&p) {
+                     return None;
+                 }
+-                let holds = |x: u64, y: u64, bits: u32| {
+-                    let (sx, sy) = (signed(bits, x), signed(bits, y));
+-                    match p {
+-                        pred::EQ => x == y,
+-                        pred::NE => x != y,
+-                        pred::IUGT => x > y,
+-                        pred::IUGE => x >= y,
+-                        pred::IULT => x < y,
+-                        pred::IULE => x <= y,
+-                        pred::SGT => sx > sy,
+-                        pred::SGE => sx >= sy,
+-                        pred::SLT => sx < sy,
+-                        _ => sx <= sy,
+-                    }
+-                };
++                let holds = |x, y, bits| integer_compare(p, x, y, bits);
+                 if let (Some((bits, x)), Some((_, y))) = (self.int_k(a), self.int_k(b)) {
+                     return Some(self.bool(holds(x, y, bits)));
+                 }
+@@ -4808,40 +4906,6 @@ impl Module {
+         }
+     }
+ 
+-    /// A branch on the negation of a condition goes on the condition, its two
+-    /// ways exchanged: `br (xor c, true), a, b` is `br c, b, a`. One
+-    /// instruction less where nothing else reads the negation.
+-    ///
+-    /// It is also the only form measured to hold on AMD's compiler (an RX
+-    /// 7800 XT, driver of December 2026): the shadow tile classifier
+-    /// (9991e29feaa26e3e) branched on `xor (icmp ne 0, phi), true` once the
+-    /// facts of its early exit had made a `select c, exit, true` the plain
+-    /// negation, and the scene lost its direct sunlight. The two forms compute
+-    /// the same for every input, so the host's compiler is what tells them
+-    /// apart. From iceboerg00/larp-amd 5414ec2 (amd-4.7).
+-    fn branch_on_plain_conditions(&mut self) -> bool {
+-        let mut changed = false;
+-        for b in 0..self.blocks.len() {
+-            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else {
+-                continue;
+-            };
+-            if t == f {
+-                continue;
+-            }
+-            let mut plain = false;
+-            while let Some(x) = self.bool_not(c) {
+-                c = x;
+-                std::mem::swap(&mut t, &mut f);
+-                plain = true;
+-            }
+-            if plain {
+-                self.blocks[b].term = Some(Term::CondBr(c, t, f));
+-                changed = true;
+-            }
+-        }
+-        changed
+-    }
+-
+     /// Simplifies the CFG in place by folding identical-target conditional
+     /// branches (`CondBr(_, t, t)` -> `Br(t)`), threading empty phi-free
+     /// trampolines into phi-free targets, and coalescing single-predecessor
+@@ -5798,6 +5862,62 @@ impl Module {
+         any_changed
+     }
+ 
++    /// Arkenoz #1065 identified costly legacy zero guards in deferred shaders.
++    /// When unpacking an integer channel, the conversion can only yield +0
++    /// or a normal number. At zero, scaling by a positive normal constant
++    /// already gives exactly +0. This proof is local to the two operands.
++    fn fold_scaled_integer_guards(&mut self) {
++        let mut replacements = None;
++        for block in &self.blocks {
++            for &id in &block.body {
++                let Op::Select(V::Inst(test), zero, V::Inst(product)) = self.insts[id as usize].op
++                else {
++                    continue;
++                };
++                if self.f32_value(zero).map(f32::to_bits) != Some(0) {
++                    continue;
++                }
++                let Op::Cmp(pred::OEQ, lhs, rhs) = self.insts[test as usize].op else {
++                    continue;
++                };
++                let x = if rhs == zero {
++                    lhs
++                } else if lhs == zero {
++                    rhs
++                } else {
++                    continue;
++                };
++                let V::Inst(convert) = x else { continue };
++                if !matches!(
++                    self.insts[convert as usize].op,
++                    Op::Cast(Cast::UiToFp | Cast::SiToFp, _)
++                ) {
++                    continue;
++                }
++                let Op::Bin(Bin::Mul, a, b) = self.insts[product as usize].op else {
++                    continue;
++                };
++                let scale = if a == x {
++                    b
++                } else if b == x {
++                    a
++                } else {
++                    continue;
++                };
++                if self
++                    .float_k(scale)
++                    .is_some_and(|k| k > 0.0 && k.is_normal())
++                {
++                    let repl = replacements.get_or_insert_with(|| vec![None; self.insts.len()]);
++                    repl[id as usize] = Some(V::Inst(product));
++                }
++            }
++        }
++        if let Some(repl) = replacements {
++            self.rewrite_values(&repl);
++        }
++    }
++
+     /// Contracts single-use, same-block `fmul` + `fadd` (and `fmul` + `fsub` with
+     /// a finite constant) into `dx.op.tertiary.f32(FMad)` ONLY for instructions
+     /// outside [`Module::strict_fp_insts`], preserving 100% bit-exact `SV_Position`
+@@ -6772,20 +6892,7 @@ impl Module {
+                 preds[s].push(b);
+             }
+         }
+-        let mut uses = vec![0u32; self.insts.len()];
+-        for blk in &self.blocks {
+-            for &id in blk.phis.iter().chain(&blk.body) {
+-                for_each_operand(&self.insts[id as usize].op, |v| {
+-                    if let V::Inst(u) = v {
+-                        uses[u as usize] += 1;
+-                    }
+-                });
+-            }
+-            if let Some(Term::CondBr(V::Inst(c), _, _)) = blk.term {
+-                uses[c as usize] += 1;
+-            }
+-        }
+-
++        let uses = self.instruction_uses();
+         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
+         let mut any = false;
+ 
+@@ -8298,6 +8405,7 @@ mod tests {
+                     })
+                 }
+                 31 => eval(args[1]).count_ones(),
++                39 => eval(args[1]).max(eval(args[2])),
+                 40 => eval(args[1]).min(eval(args[2])),
+                 op @ (51 | 52) => {
+                     let offset = eval(args[2]) & 31;
+@@ -9265,6 +9373,107 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn shifted_reads_share_one_bound_and_keep_per_lane_wrap() {
++        const LIMIT: u32 = 0x7fff_ffc0;
++        for mask in [12, 0x7fff_0000, LIMIT] {
++            let mut s = Shader::new(false);
++            let b = s.entry;
++            let p = s.m.global("offset", s.t.i32, 3);
++            let base = s.m.load(b, p);
++            let bits = s.m.i32(mask);
++            let shift = s.m.bin(b, Bin::And, base, bits);
++            let limit = s.m.i32(LIMIT);
++            for lane in 0..8 {
++                let delta = s.m.i32(lane * 4);
++                let off = s.m.bin(b, Bin::Add, base, delta);
++                let sum = s.m.bin(b, Bin::Add, shift, off);
++                let args = if lane % 2 == 0 {
++                    [off, sum]
++                } else {
++                    [sum, off]
++                };
++                let max = s.op(b, "binary.i32", Attr::ReadNone, s.t.i32, 39, &args);
++                let addr = s.op(b, "binary.i32", Attr::ReadNone, s.t.i32, 40, &[limit, max]);
++                s.m.store(b, p, addr);
++            }
++            s.m.terminate(b, Term::Ret);
++            s.m.optimise(INT_RANGE | GUARDS | REUSE | DEAD);
++            let mut bounds = 0;
++            let mut lanes = 0;
++            for &id in &s.m.blocks[b].body {
++                match s.m.insts[id as usize].op {
++                    Op::Bin(Bin::Sub, ..) => bounds += 1,
++                    Op::Store(_, addr) => {
++                        for base in [
++                            0u32,
++                            4,
++                            12,
++                            LIMIT / 2,
++                            LIMIT - 4,
++                            LIMIT,
++                            LIMIT + 4,
++                            0x8000_0000,
++                            0xffff_fff8,
++                            u32::MAX,
++                        ] {
++                            let off = base.wrapping_add(lanes * 4);
++                            let expected = off.max(off.wrapping_add(base & mask)).min(LIMIT);
++                            assert_eq!(eval_integer(&s.m, addr, base), expected);
++                        }
++                        lanes += 1;
++                    }
++                    _ => {}
++                }
++            }
++            assert_eq!((lanes, bounds), (8, 1));
++        }
++    }
++
++    #[test]
++    fn shifted_reads_preserve_unbounded_shifts_and_shared_intermediates() {
++        for (bounded, keep_sum, keep_max) in [
++            (false, false, false),
++            (true, true, false),
++            (true, false, true),
++        ] {
++            let mut s = Shader::new(false);
++            let b = s.entry;
++            let p = s.m.global("offset", s.t.i32, 3);
++            let q = s.m.global("shift", s.t.i32, 3);
++            let off = s.m.load(b, p);
++            let input = s.m.load(b, q);
++            let mask = s.m.i32(12);
++            let shift = if bounded {
++                s.m.bin(b, Bin::And, input, mask)
++            } else {
++                input
++            };
++            let sum = s.m.bin(b, Bin::Add, off, shift);
++            let max = s.op(b, "binary.i32", Attr::ReadNone, s.t.i32, 39, &[off, sum]);
++            let limit = s.m.i32(0x7fff_ffc0);
++            let addr = s.op(b, "binary.i32", Attr::ReadNone, s.t.i32, 40, &[max, limit]);
++            if keep_sum {
++                s.m.store(b, p, sum);
++            }
++            if keep_max {
++                s.m.store(b, p, max);
++            }
++            s.m.store(b, p, addr);
++            s.m.terminate(b, Term::Ret);
++            s.m.share_view_shift_bounds();
++            assert!(matches!(instruction(&s.m, sum), Op::Bin(Bin::Add, ..)));
++            assert_eq!(
++                s.m.binary_i32_operands(instruction(&s.m, max), 39),
++                Some((off, sum))
++            );
++            assert_eq!(
++                s.m.binary_i32_operands(instruction(&s.m, addr), 40),
++                Some((max, limit))
++            );
++        }
++    }
++
+     #[test]
+     fn raw_coalescing_does_not_assume_wrapping_or_saturating_adds_are_affine() {
+         for bound in [u32::MAX - 3, 0x7fff_fffc] {
+@@ -9705,6 +9914,91 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn scaled_integer_guard_requires_the_same_conversion_and_positive_scale() {
++        for cast in [Cast::UiToFp, Cast::SiToFp] {
++            for passes in [DEAD, FOLD | DEAD] {
++                let mut s = Shader::new(false);
++                let b = s.entry;
++                let p = s.m.global("bits", s.t.i32, 3);
++                let out = s.m.global("out", s.t.f32, 3);
++                let raw = s.m.load(b, p);
++                let x = s.m.cast(b, cast, raw, s.t.f32);
++                let bits = s.m.cast(b, Cast::Bitcast, raw, s.t.f32);
++                let zero = s.m.f32(0);
++                let neg_zero = s.m.f32((-0.0f32).to_bits());
++                let k = s.m.f32((1.0f32 / 255.0).to_bits());
++                let check = s.m.cmp(b, pred::OEQ, x, zero);
++                let other = s.m.cmp(b, pred::OEQ, zero, bits);
++                let mut expected = Vec::new();
++                for (test, z, a, bval, safe) in [
++                    (check, zero, x, k, true),
++                    (check, zero, k, x, true),
++                    (other, zero, x, k, false),
++                    (other, zero, bits, k, false),
++                    (check, neg_zero, x, k, false),
++                    (check, zero, x, bits, false),
++                ] {
++                    let product = s.m.bin(b, Bin::Mul, a, bval);
++                    let guarded = s.m.select(b, test, z, product);
++                    s.m.store(b, out, guarded);
++                    expected.push(if safe && passes & FOLD != 0 {
++                        product
++                    } else {
++                        guarded
++                    });
++                }
++                for k in [-2.0, -0.0, f32::INFINITY, f32::NAN, f32::from_bits(1)] {
++                    let scale = s.m.f32(k.to_bits());
++                    let product = s.m.bin(b, Bin::Mul, x, scale);
++                    let guarded = s.m.select(b, check, zero, product);
++                    s.m.store(b, out, guarded);
++                    expected.push(guarded);
++                }
++                s.m.terminate(b, Term::Ret);
++                s.m.optimise(passes);
++                let stored: Vec<_> = s.m.blocks[b]
++                    .body
++                    .iter()
++                    .filter_map(|&i| match s.m.insts[i as usize].op {
++                        Op::Store(_, value) => Some(value),
++                        _ => None,
++                    })
++                    .collect();
++                assert_eq!(stored, expected, "{cast:?} passes={passes}");
++            }
++        }
++    }
++
++    #[test]
++    fn scaled_integer_guard_does_not_introduce_explicit_fmad() {
++        let mut s = Shader::new(false);
++        let b = s.entry;
++        let p = s.m.global("bits", s.t.i32, 3);
++        let out = s.m.global("out", s.t.f32, 3);
++        let raw = s.m.load(b, p);
++        let x = s.m.cast(b, Cast::UiToFp, raw, s.t.f32);
++        let zero = s.m.f32(0);
++        let k = s.m.f32((1.0f32 / 255.0).to_bits());
++        let bias = s.m.f32(0.5f32.to_bits());
++        let test = s.m.cmp(b, pred::OEQ, zero, x);
++        let product = s.m.bin(b, Bin::Mul, x, k);
++        let guarded = s.m.select(b, test, zero, product);
++        let sum = s.m.bin(b, Bin::Add, guarded, bias);
++        s.m.store(b, out, sum);
++        s.m.terminate(b, Term::Ret);
++        s.m.set_fast_fp(true);
++        s.m.set_allow_fmad_contract(true);
++        s.m.optimise(FOLD | DEAD);
++
++        let V::Inst(id) = sum else { unreachable!() };
++        assert!(s.m.blocks[b].body.contains(&id));
++        assert!(matches!(
++            s.m.insts[id as usize].op,
++            Op::Bin(Bin::Add, a, b) if a == product && b == bias
++        ));
++    }
++
+     #[test]
+     fn fast_float_peep_holes_keep_strict_operations_and_nontrivial_clamps() {
+         for fast in [false, true] {
+@@ -10104,6 +10398,157 @@ mod pr3145_tests {
+             .collect()
+     }
+ 
++    // Adapted from hodenbaer's ped_searches fixture in skuza-oss/vodka#1489
++    // (44b30536e3cb58bc90af7e2ae3f7816ff3a7c020). AMD skinning issue:
++    // LeagueRaINi (larp-amd#1026) and VGLALALA (vodka#1162).
++    const PED_VELOCITY: u64 = 0xdd24_ff46_af3a_e6ee;
++
++    // The loop and the later write request identical non-uniform handles.
++    // The second store operand tags the loop (1), work (2) or wrong arm (3).
++    fn ped_searches(inverted: bool, repeat: bool, bypass: bool) -> (Module, [V; 4]) {
++        let Kit {
++            mut m,
++            b: entry,
++            reads,
++            writes,
++            ..
++        } = kit();
++        let [skip, start, header, latch, join, body, wrong, work, exit] =
++            [(); 9].map(|_| m.new_block());
++        let i32t = m.int(32);
++        let i1t = m.int(1);
++        let ty = m.func_ty(i32t, vec![i32t, i32t, i1t, i1t]);
++        m.ptr(ty);
++        let heap = m.function("dx.op.createHandleFromHeap", ty, Some(Attr::ReadNone), false);
++        let (zero, one, two, three) = (m.i32(0), m.i32(1), m.i32(2), m.i32(3));
++        let missing = m.i32(u32::MAX);
++        let count = m.call(entry, reads, vec![zero, zero]);
++        let heap_args = [m.i32(218), count, m.bool(false), m.bool(true)];
++        let predicate = if inverted { pred::NE } else { pred::EQ };
++        let branch = |c, empty, nonempty| {
++            if inverted {
++                Term::CondBr(c, nonempty, empty)
++            } else {
++                Term::CondBr(c, empty, nonempty)
++            }
++        };
++        let test = m.cmp(entry, predicate, count, zero);
++        m.terminate(entry, branch(test, skip, start));
++        if bypass {
++            let x = m.call(skip, reads, vec![one, one]);
++            let direct = m.cmp(skip, pred::EQ, x, zero);
++            m.terminate(skip, Term::CondBr(direct, body, join));
++        } else {
++            m.terminate(skip, Term::Br(join));
++        }
++        m.terminate(start, Term::Br(header));
++        let index = m.phi(header, i32t);
++        let first = m.call(header, heap, heap_args.to_vec());
++        m.call(header, writes, vec![first, one]);
++        let result = m.call(header, reads, vec![index, count]);
++        let more = m.cmp(header, pred::IULT, index, count);
++        m.terminate(header, Term::CondBr(more, latch, join));
++        let next = m.bin(latch, Bin::Add, index, one);
++        m.set_phi(index, vec![(zero, start), (next, latch)]);
++        m.terminate(latch, Term::Br(header));
++
++        let record = m.phi(join, i32t);
++        m.set_phi(record, vec![(missing, skip), (result, header)]);
++        let sentinel = m.cmp(join, predicate, missing, record);
++        m.terminate(join, branch(sentinel, exit, body));
++        let again = if repeat {
++            test
++        } else {
++            m.cmp(body, predicate, count, three)
++        };
++        m.terminate(body, branch(again, wrong, work));
++        m.call(wrong, writes, vec![count, three]);
++        m.terminate(wrong, Term::Br(exit));
++        let second = m.call(work, heap, heap_args.to_vec());
++        m.call(work, writes, vec![second, two]);
++        m.terminate(work, Term::Br(exit));
++        m.terminate(exit, Term::Ret);
++        (m, heap_args)
++    }
++
++    // Inspect reachable uses after optimisation, independent of block numbering
++    // or join placement. Keep duplicate tags visible.
++    fn ped_writes(m: &Module) -> Vec<(u64, V)> {
++        let mut writes: Vec<_> = m
++            .dominator_tree()
++            .order
++            .into_iter()
++            .flat_map(|b| stores(m, b))
++            .map(|args| {
++                let Some((32, tag)) = m.int_k(args[1]) else {
++                    panic!("expected an i32 store tag, got {args:?}");
++                };
++                (tag, args[0])
++            })
++            .collect();
++        writes.sort_unstable_by_key(|&(tag, _)| tag);
++        writes
++    }
++
++    fn check_ped_searches(passes: u32, inverted: bool) {
++        let (mut m, heap_args) = ped_searches(inverted, true, false);
++        m.optimise_with_branches(passes, AmdBranches::for_shader(true, PED_VELOCITY));
++        let writes = ped_writes(&m);
++        let [(1, first), (2, second)] = writes[..] else {
++            panic!("expected only the loop and work stores [1, 2], got {writes:?}");
++        };
++        for handle in [first, second] {
++            assert_eq!(
++                m.call_args(handle, "dx.op.createHandleFromHeap"),
++                Some(heap_args.as_slice()),
++                "each store must use a non-uniform heap handle indexed by count"
++            );
++        }
++        assert_ne!(first, second, "the loop supplied the later store's handle");
++        m.write();
++    }
++
++    #[test]
++    fn ped_searches_fold_facts_eq() {
++        check_ped_searches(FOLD | FACTS, false);
++    }
++
++    #[test]
++    fn ped_searches_fold_facts_ne() {
++        check_ped_searches(FOLD | FACTS, true);
++    }
++
++    #[test]
++    fn ped_searches_all_eq() {
++        check_ped_searches(ALL, false);
++    }
++
++    #[test]
++    fn ped_searches_all_ne() {
++        check_ped_searches(ALL, true);
++    }
++
++    #[test]
++    fn ped_searches_keep_both_successors_without_the_gate_or_proof() {
++        for (passes, amd, hash, repeat, bypass) in [
++            (ALL, false, PED_VELOCITY, true, false),
++            (ALL, true, PED_VELOCITY ^ 1, true, false),
++            (ALL, true, 0, true, false),
++            (ALL & !FACTS, true, PED_VELOCITY, true, false),
++            (ALL, true, PED_VELOCITY, false, false),
++            (ALL, true, PED_VELOCITY, true, true),
++        ] {
++            let (mut m, _) = ped_searches(false, repeat, bypass);
++            m.optimise_with_branches(passes, AmdBranches::for_shader(amd, hash));
++            let writes = ped_writes(&m);
++            assert!(
++                matches!(writes[..], [(1, _), (2, _), (3, _)]),
++                "passes={passes:#x} amd={amd} hash={hash:#x} repeat={repeat} bypass={bypass}: {writes:?}"
++            );
++            m.write();
++        }
++    }
++
+     #[test]
+     fn constants_and_identities_fold() {
+         let Kit {
+@@ -10380,59 +10825,6 @@ mod pr3145_tests {
+         m.write();
+     }
+ 
+-    #[test]
+-    fn branch_on_negated_condition_swaps_targets() {
+-        let Diamond {
+-            k: Kit { mut m, b, writes, .. },
+-            x,
+-            y,
+-            c,
+-            then,
+-            other,
+-            ..
+-        } = diamond();
+-        m.call(then, writes, vec![x, x]);
+-        m.call(other, writes, vec![y, y]);
+-        let i1t = m.int(1);
+-        let one = m.int_const(i1t, 1);
+-
+-        // Single negation: br (xor c, true), then, other -> br c, other, then.
+-        let not_c = m.bin(b, Bin::Xor, c, one);
+-        m.blocks[b].term = Some(Term::CondBr(not_c, then, other));
+-        assert!(m.branch_on_plain_conditions());
+-        assert!(matches!(
+-            m.blocks[b].term,
+-            Some(Term::CondBr(cond, t, f)) if cond == c && t == other && f == then
+-        ));
+-        assert!(!m.branch_on_plain_conditions());
+-
+-        // Stacked negation: br (xor (xor c, true), true), then, other -> br c, then, other.
+-        let not_not_c = m.bin(b, Bin::Xor, one, not_c);
+-        m.blocks[b].term = Some(Term::CondBr(not_not_c, then, other));
+-        assert!(m.branch_on_plain_conditions());
+-        assert!(matches!(
+-            m.blocks[b].term,
+-            Some(Term::CondBr(cond, t, f)) if cond == c && t == then && f == other
+-        ));
+-
+-        // Identical targets (t == f) are skipped.
+-        m.blocks[b].term = Some(Term::CondBr(not_c, then, then));
+-        assert!(!m.branch_on_plain_conditions());
+-        assert!(matches!(
+-            m.blocks[b].term,
+-            Some(Term::CondBr(cond, t, f)) if cond == not_c && t == then && f == then
+-        ));
+-
+-        // End-to-end under FOLD | DEAD: branch uses plain `c` with swapped targets.
+-        m.blocks[b].term = Some(Term::CondBr(not_c, then, other));
+-        m.optimise(FOLD | DEAD);
+-        assert!(matches!(
+-            m.blocks[b].term,
+-            Some(Term::CondBr(cond, t, f)) if cond == c && t == other && f == then
+-        ));
+-        m.write();
+-    }
+-
+     #[test]
+     fn a_read_is_reused_within_its_block_until_a_store() {
+         let Diamond {
+diff --git a/crates/larp-shader/src/emit/bitcode/opt/amd_branches.rs b/crates/larp-shader/src/emit/bitcode/opt/amd_branches.rs
+new file mode 100644
+index 0000000..25376cd
+--- /dev/null
++++ b/crates/larp-shader/src/emit/bitcode/opt/amd_branches.rs
+@@ -0,0 +1,339 @@
++//! Driver workarounds for two specific Radeon programs. Adapted from
++//! iceboerg00/larp-amd 5414ec2 and LeagueRaINi's larp-amd #1026, via
++//! VGLALALA/vodka-rdna 6b35050 and 1d86ea3. Keep other programs and WARP
++//! on their usual control flow, including divergent-loop handle lifetimes.
++
++use super::{Module, Op, Term, V, pred};
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(super) enum AmdBranches {
++    Off,
++    Classifier,
++    Skinning,
++}
++
++impl AmdBranches {
++    pub(super) fn for_shader(amd: bool, hash: u64) -> Self {
++        match (amd, hash) {
++            (true, 0x9991e29feaa26e3e) => Self::Classifier,
++            (true, 0xdd24ff46af3ae6ee) => Self::Skinning,
++            _ => Self::Off,
++        }
++    }
++}
++
++impl Module {
++    /// The shadow classifier loses direct light on an RX 7800 XT when a
++    /// branch consumes `xor i1 c, true`. Keep the edges and phi predecessors
++    /// identical by exchanging the destinations once per negation.
++    pub(super) fn branch_on_plain_conditions(&mut self) -> bool {
++        let mut changed = false;
++        for b in 0..self.blocks.len() {
++            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else {
++                continue;
++            };
++            if t == f {
++                continue;
++            }
++            while let Some(inner) = self.bool_not(c) {
++                c = inner;
++                std::mem::swap(&mut t, &mut f);
++                changed = true;
++            }
++            self.blocks[b].term = Some(Term::CondBr(c, t, f));
++        }
++        changed
++    }
++
++    // Adapted from hodenbaer's #1489 (44b30536). Keep the existing AMD and shader gates.
++    /// RDNA 3 can take the wrong side of a repeated count test after a
++    /// record search (LeagueRaINi, larp-amd#1026, VGLALALA, vodka#1162).
++    /// A record other than -1 proves the first search ran. Fold only the
++    /// repeated branch. Keeping the skip edge into the join is important:
++    /// otherwise REUSE can share a handle from inside the divergent search
++    /// loop with code after it, losing lanes on some compilers.
++    pub(super) fn fold_ped_search(&mut self) -> bool {
++        if self.blocks.is_empty() {
++            return false;
++        }
++        let tree = self.dominator_tree();
++        let compare = |test: V, k: u32| {
++            let V::Inst(i) = test else { return None };
++            let Op::Cmp(op, a, b) = self.insts[i as usize].op else {
++                return None;
++            };
++            if !matches!(op, pred::EQ | pred::NE) {
++                return None;
++            }
++            let constant = Some((32, u64::from(k)));
++            if self.int_k(a) == constant {
++                Some((b, op == pred::EQ))
++            } else if self.int_k(b) == constant {
++                Some((a, op == pred::EQ))
++            } else {
++                None
++            }
++        };
++        for &join in &tree.order {
++            let Some(Term::CondBr(test, yes, no)) = self.blocks[join].term else {
++                continue;
++            };
++            let Some((V::Inst(phi), equal)) = compare(test, u32::MAX) else {
++                continue;
++            };
++            let found = if equal { no } else { yes };
++            if yes == no
++                || found == 0
++                || tree.preds[found][..] != [join]
++                || !self.blocks[join].phis.contains(&phi)
++            {
++                continue;
++            }
++            let Op::Phi(incoming) = &self.insts[phi as usize].op else {
++                continue;
++            };
++            let missing = |v| self.int_k(v) == Some((32, u64::from(u32::MAX)));
++            if !incoming.iter().any(|&(v, _)| missing(v))
++                || incoming.len() != tree.preds[join].len()
++                || incoming
++                    .iter()
++                    .any(|&(_, from)| !tree.preds[join].contains(&from))
++                || tree.preds[join]
++                    .iter()
++                    .any(|p| !incoming.iter().any(|(_, from)| from == p))
++            {
++                continue;
++            }
++            // Every incoming edge that could give a record must be on the
++            // non-empty side of the same count test. Search its dominators.
++            let Some(mut arm) = incoming
++                .iter()
++                .filter_map(|&(v, from)| (!missing(v)).then_some(from))
++                .reduce(|a, b| tree.common(a, b))
++            else {
++                continue;
++            };
++            while arm != 0 {
++                if let [first] = tree.preds[arm][..]
++                    && Self::dominates(&tree.idom, first, join)
++                    && !Self::dominates(&tree.idom, arm, join)
++                    && let Some(Term::CondBr(c, t, f)) = self.blocks[first].term
++                    && t != f
++                    && let Some((V::Inst(_), empty)) = compare(c, 0)
++                    && arm == (if empty { f } else { t })
++                    && let Some((again, t, f)) =
++                        tree.order.iter().find_map(|&b| match self.blocks[b].term {
++                            Some(Term::CondBr(test, t, f))
++                                if test == c && t != f && Self::dominates(&tree.idom, found, b) =>
++                            {
++                                Some((b, t, f))
++                            }
++                            _ => None,
++                        })
++                {
++                    let known = self.bool(!empty);
++                    self.blocks[again].term = Some(Term::CondBr(known, t, f));
++                    return true;
++                }
++                arm = tree.idom[arm];
++            }
++        }
++        false
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::{FACTS, FOLD};
++    use super::*;
++    use crate::emit::bitcode::{Attr, Bin};
++
++    /// The shape of dd24ff46af3ae6ee's two record searches, cut down: `count == 0` skips
++    /// the first search with "not found" (-1), the join of that with what it found is asked
++    /// whether it is -1, and the "found" side tests `count == 0` again (or, without
++    /// `second_on_same_test`, another value). Returns the module and the blocks (skip, body,
++    /// work, exit).
++    fn searches(second_on_same_test: bool) -> (Module, [usize; 4]) {
++        let mut m = Module::default();
++        let i32t = m.int(32);
++        let tid_ty = m.func_ty(i32t, vec![i32t, i32t]);
++        let tid_fn = m.function("dx.op.threadId.i32", tid_ty, Some(Attr::ReadNone), false);
++        let void_ty = m.void();
++        let barrier_ty = m.func_ty(void_ty, vec![i32t, i32t]);
++        let barrier_fn = m.function("dx.op.barrier", barrier_ty, Some(Attr::NoUnwind), false);
++        let [entry, skip, search, join, body, skip2, work, exit] = [(); 8].map(|_| m.new_block());
++        let (op_tid, op_bar, zero, one, seven, none) = (
++            m.i32(93),
++            m.i32(80),
++            m.i32(0),
++            m.i32(1),
++            m.i32(7),
++            m.i32(u32::MAX),
++        );
++        let count = m.call(entry, tid_fn, vec![op_tid, zero]);
++        let empty = m.cmp(entry, pred::EQ, count, zero);
++        m.terminate(entry, Term::CondBr(empty, skip, search));
++        m.terminate(skip, Term::Br(join));
++        let found = m.bin(search, Bin::Add, count, one);
++        m.terminate(search, Term::Br(join));
++        let record = m.phi(join, i32t);
++        m.set_phi(record, vec![(none, skip), (found, search)]);
++        let some = m.cmp(join, pred::NE, none, record);
++        m.terminate(join, Term::CondBr(some, body, exit));
++        let again = if second_on_same_test {
++            empty
++        } else {
++            m.cmp(body, pred::EQ, count, seven)
++        };
++        m.bin(body, Bin::Add, record, one);
++        m.terminate(body, Term::CondBr(again, skip2, work));
++        m.terminate(skip2, Term::Br(exit));
++        m.call(work, barrier_fn, vec![op_bar, one]);
++        m.terminate(work, Term::Br(exit));
++        m.terminate(exit, Term::Ret);
++        (m, [skip, body, work, exit])
++    }
++
++    /// `searches(second_on_same_test)` optimised as on an AMD host or another.
++    fn optimised(second_on_same_test: bool, amd: bool) -> (Module, [usize; 4]) {
++        let (mut m, blocks) = searches(second_on_same_test);
++        m.optimise_with_branches(
++            FOLD | FACTS,
++            AmdBranches::for_shader(amd, 0xdd24ff46af3ae6ee),
++        );
++        (m, blocks)
++    }
++
++    #[test]
++    fn a_test_made_again_behind_a_not_found_join_is_folded_on_amd() {
++        let (m, [skip, body, _, exit]) = optimised(true, true);
++        let (orig, _) = searches(true);
++        let Some(Term::Br(join)) = orig.blocks[skip].term else {
++            unreachable!()
++        };
++        assert!(
++            matches!(m.blocks[skip].term, Some(Term::Br(to)) if to == join),
++            "the skip still joins the record search"
++        );
++        // simplify_cfg merges single-predecessor work into the body. Check
++        // that only the found path executes the barrier and then exits.
++        let reached = m.reached();
++        let barriers: Vec<_> = m
++            .blocks
++            .iter()
++            .enumerate()
++            .filter(|(b, _)| reached[*b])
++            .flat_map(|(b, block)| block.body.iter().map(move |&i| (b, i)))
++            .filter_map(|(b, i)| match m.insts[i as usize].op {
++                Op::Call(f, _) if m.funcs[f as usize].name == "dx.op.barrier" => Some(b),
++                _ => None,
++            })
++            .collect();
++        assert_eq!(barriers, [body]);
++        assert!(matches!(m.blocks[body].term, Some(Term::Br(to)) if to == exit));
++    }
++
++    #[test]
++    fn other_hosts_keep_the_test_made_again() {
++        let (m, [_, body, ..]) = optimised(true, false);
++        assert!(matches!(m.blocks[body].term, Some(Term::CondBr(..))));
++    }
++
++    #[test]
++    fn a_not_found_join_without_a_test_made_again_is_left_alone() {
++        let (m, [skip, body, ..]) = optimised(false, true);
++        let (unchanged, _) = searches(false);
++        assert!(matches!(
++            (m.blocks[skip].term, unchanged.blocks[skip].term),
++            (Some(Term::Br(a)), Some(Term::Br(b))) if a == b
++        ));
++        assert!(matches!(m.blocks[body].term, Some(Term::CondBr(..))));
++    }
++
++    #[test]
++    fn workarounds_are_scoped_to_the_vendor_and_program() {
++        use AmdBranches::{Classifier, Off, Skinning};
++        for (hash, expected) in [
++            (0x9991e29feaa26e3e, Classifier),
++            (0xdd24ff46af3ae6ee, Skinning),
++            (0x67353810417f6c19, Off),
++            (0, Off),
++        ] {
++            assert_eq!(AmdBranches::for_shader(true, hash), expected);
++            assert_eq!(AmdBranches::for_shader(false, hash), Off);
++        }
++    }
++
++    #[test]
++    fn classifier_exchanges_targets_and_preserves_the_loop_phi() {
++        let mut m = Module::default();
++        let [entry, head, end] = [(); 3].map(|_| m.new_block());
++        let i1 = m.int(1);
++        let cond = m.phi(head, i1);
++        let yes = m.bool(true);
++        m.terminate(entry, Term::Br(head));
++        let not = m.bin(head, Bin::Xor, yes, cond);
++        m.set_phi(cond, vec![(yes, entry), (not, head)]);
++        m.terminate(head, Term::CondBr(not, head, end));
++        m.terminate(end, Term::Ret);
++        assert!(m.branch_on_plain_conditions());
++        assert!(
++            matches!(m.term(head), Some(Term::CondBr(c, t, f)) if (c, t, f) == (cond, end, head))
++        );
++        assert!(!m.branch_on_plain_conditions());
++        let V::Inst(p) = cond else { unreachable!() };
++        assert!(
++            matches!(&m.insts[p as usize].op, Op::Phi(inc) if inc.as_slice() == [(yes, entry), (not, head)])
++        );
++    }
++
++    #[test]
++    fn an_empty_search_that_can_still_supply_a_record_keeps_the_count_test() {
++        let (mut m, [skip, body, ..]) = searches(true);
++        let Some(Term::Br(join)) = m.term(skip) else {
++            unreachable!()
++        };
++        let extra = m.new_block();
++        let zero = m.i32(0);
++        let one = m.i32(1);
++        let Op::Phi(ref mut incoming) = m.insts[m.blocks[join].phis[0] as usize].op else {
++            unreachable!()
++        };
++        incoming.push((one, extra));
++        let gate = m.cmp(skip, pred::EQ, zero, one);
++        m.blocks[skip].term = Some(Term::CondBr(gate, join, extra));
++        m.terminate(extra, Term::Br(join));
++
++        let Some(Term::CondBr(before, ..)) = m.term(body) else {
++            unreachable!()
++        };
++        assert!(!m.fold_ped_search());
++        assert!(matches!(m.term(body), Some(Term::CondBr(after, ..)) if after == before));
++    }
++
++    #[test]
++    fn the_fold_preserves_exit_phis_and_join_values_used_after_the_search() {
++        let (mut m, [skip, _, _, exit]) = searches(true);
++        let Some(Term::Br(join)) = m.term(skip) else {
++            unreachable!()
++        };
++        let i32t = m.int(32);
++        let z = m.i32(0);
++        let p = m.phi(exit, i32t);
++        let tree = m.dominator_tree();
++        let expected: Vec<_> = tree.preds[exit].iter().map(|&from| (z, from)).collect();
++        m.set_phi(p, expected.clone());
++        let record = V::Inst(m.blocks[join].phis[0]);
++        let one = m.i32(1);
++        let sum = m.bin(exit, Bin::Add, record, one);
++        assert!(m.fold_ped_search());
++        assert!(matches!(m.term(skip), Some(Term::Br(b)) if b == join));
++        let V::Inst(phi) = p else { unreachable!() };
++        let Op::Phi(incoming) = &m.insts[phi as usize].op else {
++            unreachable!()
++        };
++        assert_eq!(incoming, &expected);
++        let V::Inst(add) = sum else { unreachable!() };
++        assert!(matches!(m.insts[add as usize].op, Op::Bin(Bin::Add, v, _) if v == record));
++    }
++}
+diff --git a/crates/larp-shader/src/lib.rs b/crates/larp-shader/src/lib.rs
+index 588894d..3038572 100644
+--- a/crates/larp-shader/src/lib.rs
++++ b/crates/larp-shader/src/lib.rs
+@@ -75,6 +75,7 @@ pub fn sources() -> &'static [&'static str] {
+         include_str!("emit/bitcode.rs"),
+         include_str!("emit/bitcode/loops.rs"),
+         include_str!("emit/bitcode/opt.rs"),
++        include_str!("emit/bitcode/opt/amd_branches.rs"),
+         include_str!("emit/bitcode/pairs.rs"),
+         include_str!("emit/by_hash.rs"),
+         include_str!("emit/container.rs"),

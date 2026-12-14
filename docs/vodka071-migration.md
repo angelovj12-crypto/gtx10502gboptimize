@@ -56,10 +56,17 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - Windows-target GPU/HLE Rust type checking with tests passes using the scratch-only native build bypass described above. Three standalone scratch-buffer tests pass. Native CI additionally selects DSP, APU worker, DirectStorage and XAsync tests.
 - Deterministic replay and staging both yield source tree `3545ebcccb0634fe35310d9413bc5e8fa42e4df7`.
 
+## Shader optimizer and Radeon branch checkpoint
+
+- Port the scoped AMD shadow classifier branch normalization for shader `9991e29feaa26e3e` (swap the branch destinations while retaining phi predecessors) and the skinning repeated-search proof for `dd24ff46af3ae6ee`. Neither is a global branch rewrite: NVIDIA, other Radeon shaders and WARP retain the existing policy.
+- Preserve the strict output/check dataflow cone even when local divisions or nonfinite-sensitive arithmetic already have strict flags. Backport bounded shared offset shifts and the integer-conversion/positive-scale guard, without introducing explicit FMad.
+- Include the new optimizer source in the shader and pipeline cache identity. Shader regression suite: 290 passed / 7 ignored (including vendor gating, phi/handle lifetimes, guards, and randomized pass preservation). Windows-target GPU/HLE Rust type checking of test code with the scratch-only native bypass also passes. Replay tree `4e9a03b4a2554a7753d5800efc352384003aad89` matches independent staging.
+- This is not proof that all Radeon shadow/lighting defects are fixed. Hardware regression is still required.
+
 ## Remaining integration and audit gates
 
 - GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
-- Shader translator: remaining water ray-query corrections, AMD branch optimizer and newer rule variants require dedicated integration; retain NoMesh native/emulated mesh, barycentric fallback, quad masks and precision policy.
+- Shader translator: remaining water ray-query corrections and newer rule variants require dedicated integration; retain NoMesh native/emulated mesh, barycentric fallback, quad masks and precision policy.
 - FSR/DLSS and generation: the core reset/list-disposal backport now preserves NoMesh temporal epochs, XeSS and FrameWarp; upstream presentation/replay and remaining NGX changes need review and native gameplay validation.
 - Paging/texture: native Windows and real GPU validation (particularly constrained Radeon/GCN, long sessions and 3D volume rebasing) remain.
 - Host and pipeline cache: preserve explicit adapter selection, legacy barriers, no-ray and no-mesh capability fallback; adapt newer worker/cache APIs without discarding the previous guards.
