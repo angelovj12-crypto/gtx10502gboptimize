@@ -45,7 +45,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 97a903488bf71076bc684dd5f6edd236c8bafddd
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree e90e6c0e674f03f0e867db4d4140ee9f363d9775
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -85,6 +85,10 @@ jobs:
           cargo test --locked -p larp-gpu --lib invalid_context_is_refused_before_opening_the_sdk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib emulated_mesh_records_preserve_valid_tail_without_relaxing_native_bounds
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib indirect::guarded_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib runtime_changes_reuse_entries_but_description_inputs_do_not
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib shader_cache::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -230,7 +234,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 97a903488bf71076bc684dd5f6edd236c8bafddd
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree e90e6c0e674f03f0e867db4d4140ee9f363d9775
       - uses: pnpm/action-setup@v4
         with:
           version: 10

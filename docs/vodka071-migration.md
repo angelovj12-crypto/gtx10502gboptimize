@@ -79,3 +79,15 @@ The sections below describe intermediate backports before the complete source me
 - Preserve the strict output/check dataflow cone even when local divisions or nonfinite-sensitive arithmetic already have strict flags. Backport bounded shared offset shifts and the integer-conversion/positive-scale guard, without introducing explicit FMad.
 - Include the new optimizer source in the shader and pipeline cache identity. Shader regression suite: 290 passed / 7 ignored (including vendor gating, phi/handle lifetimes, guards, and randomized pass preservation). Windows-target GPU/HLE Rust type checking of test code with the scratch-only native bypass also passes. Replay tree `4e9a03b4a2554a7753d5800efc352384003aad89` matches independent staging.
 - This is not proof that all Radeon shadow/lighting defects are fixed. Hardware regression is still required.
+
+
+## Scoped indirect-light guard (Vodka PR #1531)
+
+Backport [Vodka PR #1531](https://github.com/skuza-oss/vodka/pull/1531) by [hodenbaer](https://github.com/hodenbaer), for the local-light dispatch identified in [issue #1462](https://github.com/skuza-oss/vodka/issues/1462). The patch is applied after the verified issue follow-up tree and retains NoMesh's validated buffer ranges, emulated mesh tail handling, drop counters, and binding diagnostics.
+
+- Add only `7a071f906f98311b` (GatherRaymarchedLocalLightsClassified20) to the sorted, existing lighting guard allowlist. Keep the original writer classification and the optional guard default off. `LARP_GUARD_RT_DISPATCH=1` is a runtime-only setting; toggling it does not invalidate the pipeline manifest.
+- Diagnostics inspect the writer's original lighting record rather than the clamped output, without changing expanded/split draw handling. Dropped-signature warnings report argument types, not unused descriptor-union words masquerading as live GPU counts.
+- Carry over the upstream guard-list, cache-identity, and D3D12 readback regression tests. The hardware readback test is ignored by default and requires a real D3D12 device.
+- Reproducible post-patch tree: `e90e6c0e674f03f0e867db4d4140ee9f363d9775`. This is not a claim that all seven indirect drops are fixed: the upstream guard treats a specific compute program, not all rejected signatures. No real-game or GPU performance results are claimed for this backport.
+
+For physical testing, generate and verify a fresh source tree, use the same save and rendering settings, and compare unset vs `LARP_GUARD_RT_DISPATCH=1`. Look for `indirect lighting guard recorded for classified local lights`, and record indirect drops, frame time, visual differences, and GPU removal. If that log never appears, the guard was not confirmed to record for the target shader. Do not make the guard default-on or suppress the dropped-work counter based only on a guard-recorded message.

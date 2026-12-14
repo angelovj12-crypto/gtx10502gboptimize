@@ -1,0 +1,205 @@
+diff --git a/README.md b/README.md
+index 8169b6f..09167f9 100644
+--- a/README.md
++++ b/README.md
+@@ -217,6 +217,7 @@ Optional environment variables for troubleshooting are listed below. Restart the
+ | `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
+ | `LARP_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
+ | `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
++| `LARP_GUARD_RT_DISPATCH=1` | Off by default. Bound indirect work for selected lighting programs, including `7a071f906f98311b` in [#1462](https://github.com/skuza-oss/vodka/issues/1462). Compare the same scene with the variable unset. A guard log confirms recording only. The extra pass can cost GPU time or reduce lighting work. The types logged for a dropped signature do not contain live group counts. |
+ | `LARP_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |
+ | `LARP_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
+ | `LARP_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave Lazy Pipeline Compilation off for the smoothest first visit to a scene. |
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index 351dab9..7fce2e5 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -10437,6 +10437,13 @@ impl State {
+                     .map(|(b, o)| {
+                         static LOGGED: std::sync::Once = std::sync::Once::new();
+                         LOGGED.call_once(|| tracing::info!("RT lighting dispatch guard recorded (LARP_GUARD_RT_DISPATCH=1)"));
++                        if p.stages[0].shader.hash.as_str() == crate::indirect::LOCAL_LIGHTS_20 {
++                            static LIGHTS: std::sync::Once = std::sync::Once::new();
++                            LIGHTS.call_once(|| tracing::info!(
++                                shader = crate::indirect::LOCAL_LIGHTS_20, stride, max,
++                                "indirect lighting guard recorded for classified local lights"
++                            ));
++                        }
+                         (Some(b), o, kind, stride)
+                     })
+             } else {
+@@ -10453,8 +10460,14 @@ impl State {
+             #[cfg(feature = "diagnostics")]
+             let checked = exempt.is_some() && {
+                 let tag = p.stages.first().and_then(|s| u32::from_str_radix(s.shader.hash.get(..8)?, 16).ok());
+-                let bounded_ref = clamped.as_ref().unwrap_or(&args.buffer);
+-                crate::indirect::record_check(list, (bounded_ref, at), tag.unwrap_or(u32::MAX))
++                // Only the lighting guard needs the original count. For split
++                // dispatches and expanded draws keep checking the executed copy.
++                let observed = if kind == DISPATCH && parts.is_none() && clamped.is_some() {
++                    (&args.buffer, offset)
++                } else {
++                    (clamped.as_ref().unwrap_or(&args.buffer), at)
++                };
++                crate::indirect::record_check(list, observed, tag.unwrap_or(u32::MAX))
+             };
+             #[cfg(not(feature = "diagnostics"))]
+             let checked = false;
+diff --git a/crates/larp-gpu/src/indirect.rs b/crates/larp-gpu/src/indirect.rs
+index a33c98f..ae2b468 100644
+--- a/crates/larp-gpu/src/indirect.rs
++++ b/crates/larp-gpu/src/indirect.rs
+@@ -747,7 +747,7 @@ const BOUNDED: &[(&str, Bound)] = &[
+     ("764ca63daec9c616", Bound::Cpu), // BatchCullMeshlets_ParaboloidShadows
+     ("776d835da5ffa646", Bound::Writer), // Gather_Classified_18
+     ("782e8e19cfa21ce1", Bound::Writer), // GatherRaymarchedLocalLightsClassified12
+-    ("7a071f906f98311b", Bound::Writer), // GatherRaymarchedLocalLightsClassified20
++    (LOCAL_LIGHTS_20, Bound::Writer),
+     ("7c1419b5888b6d38", Bound::Writer), // Gather_Classified_4
+     ("7cd148448c6f5f5e", Bound::Screen), // ClearTileSingleRender
+     ("84eafa50504bc9ef", Bound::Writer), // Gather_Classified_16
+@@ -798,6 +798,10 @@ const BOUNDED: &[(&str, Bound)] = &[
+     ("ff6fdf23ce0b9048", Bound::Screen), // SpatialFilter
+ ];
+ 
++/// GatherRaymarchedLocalLightsClassified20. The breadcrumb in #1462
++/// identifies the command, not the contents of its argument buffer.
++pub(crate) const LOCAL_LIGHTS_20: &str = "7a071f906f98311b";
++
+ /// RT lighting dispatches that normally bypass the clamp. Adapted from
+ /// shadow9owo's iceboerg00/larp-amd#873 (82e580c). Keep sorted by hash.
+ const GUARDED: &[&str] = &[
+@@ -813,6 +817,7 @@ const GUARDED: &[&str] = &[
+     "3d121c93c7f9a057", // GatherAlphaVBuffer
+     "41d9434155880e8a", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed
+     "6d7fe7745ab9c6d8", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar
++    LOCAL_LIGHTS_20,
+     "8e5d070d8d4793ea", // RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar
+     "9ac4b1d124bf5473", // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning
+     "a74a0746279f960d", // IrradianceCache_GatherVBuffer
+@@ -1045,6 +1050,9 @@ mod guarded_tests {
+ 
+     #[test]
+     fn every_guarded_program_is_found() {
++        assert_eq!(bounded("7a071f906f98311b"), Some(Bound::Writer));
++        assert!(guarded("7a071f906f98311b"));
++        assert!(!guarded("7a071f906f98311c"));
+         assert!(guarded("3592426e3e9142d8"));
+         assert!(guarded("b58eb3ca6ee46427"));
+         for h in GUARDED {
+@@ -1362,6 +1370,10 @@ mod tests {
+     }
+ 
+     fn split_on_card_for(hash: &str, given: [u32; 3]) -> [[u32; 3]; SPLIT as usize] {
++        clamp_on_card::<{ SPLIT as usize }>(hash, given)
++    }
++
++    fn clamp_on_card<const N: usize>(hash: &str, given: [u32; 3]) -> [[u32; 3]; N] {
+         use crate::hostmem::Pool;
+ 
+         let host = host().expect("D3D12 host");
+@@ -1369,14 +1381,20 @@ mod tests {
+         // SAFETY: the mapped upload buffer holds one dispatch record.
+         unsafe { data.cast::<[u32; 3]>().write_unaligned(given) };
+         let clamp = host.new_list().unwrap();
+-        let (dst, at) = bound_split(&clamp, (&src, 0), hash).unwrap();
++        let (dst, at) = if N == 1 {
++            bound_guarded(&clamp, (&src, 0), PART_BYTES as u32, 1, None)
++        } else {
++            assert_eq!(N, SPLIT as usize);
++            bound_split(&clamp, (&src, 0), hash)
++        }.unwrap();
+         clamp.close();
+         host.execute(&[&clamp]);
+ 
+-        let back = host.read_back_buffer(Pool::ReadBack, SPLIT_BYTES).unwrap();
++        let bytes = PART_BYTES * N as u64;
++        let back = host.read_back_buffer(Pool::ReadBack, bytes).unwrap();
+         let copy = host.new_list().unwrap();
+-        // SAFETY: the clamp has completed and both ranges cover SPLIT records.
+-        unsafe { copy.list.CopyBufferRegion(&back, 0, &dst, at, SPLIT_BYTES) };
++        // SAFETY: the clamp has completed and both ranges cover N records.
++        unsafe { copy.list.CopyBufferRegion(&back, 0, &dst, at, bytes) };
+         copy.note_gpu_work();
+         copy.close();
+         host.execute(&[&copy]);
+@@ -1384,7 +1402,7 @@ mod tests {
+         let records = unsafe {
+             let mut mapped = std::ptr::null_mut();
+             back.Map(0, None, Some(&mut mapped)).unwrap();
+-            let records = mapped.cast::<[[u32; 3]; SPLIT as usize]>().read_unaligned();
++            let records = mapped.cast::<[[u32; 3]; N]>().read_unaligned();
+             back.Unmap(0, Some(&D3D12_RANGE::default()));
+             records
+         };
+@@ -1393,6 +1411,20 @@ mod tests {
+         records
+     }
+ 
++    #[test]
++    #[ignore = "requires D3D12 to read back guarded records without executing the indirect work"]
++    fn guarded_dispatch_keeps_valid_counts_and_limits_excess_work() {
++        for (request, expected) in [
++            ([9180, 1, 1], [9180, 1, 1]),
++            ([0, 1, 1], [0, 1, 1]),
++            ([u32::MAX, 1, 1], [PART, 1, 1]),
++            ([1, u32::MAX, 1], [1, PART, 1]),
++            ([PART, PART, PART], [0, 0, 0]),
++        ] {
++            assert_eq!(clamp_on_card::<1>(LOCAL_LIGHTS_20, request), [expected], "{request:?}");
++        }
++    }
++
+     #[test]
+     #[ignore = "requires D3D12 to run the clamp and read back its records"]
+     fn water_resolve_records_preserve_every_group_at_native_4k() {
+diff --git a/crates/larp-gpu/src/list.rs b/crates/larp-gpu/src/list.rs
+index d25a458..a517168 100644
+--- a/crates/larp-gpu/src/list.rs
++++ b/crates/larp-gpu/src/list.rs
+@@ -2635,6 +2635,7 @@ extern "system" fn execute_indirect(
+     };
+     let source = buffer(arguments, offset);
+     let counter = buffer(count, count_offset);
++    let signature_types = || args.iter().map(|arg| arg[0]).collect::<smallvec::SmallVec<[u32; 4]>>();
+     let mut ran = false;
+     let mut recording = None;
+     if let [[kind, ..]] = args {
+@@ -2679,7 +2680,7 @@ extern "system" fn execute_indirect(
+     crate::benchmark::dropped_draw();
+     #[cfg(feature = "diagnostics")]
+     if !matches!(args, [[_, ..]]) {
+-        crate::pipeline::note_why(format!("unsupported indirect signature {args:?}"));
++        crate::pipeline::note_why(format!("unsupported indirect signature types {:?}", signature_types()));
+     }
+     INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+     thread_local! {
+@@ -2698,7 +2699,7 @@ extern "system" fn execute_indirect(
+     if first {
+         tracing::warn!(
+             stride,
+-            ?args,
++            signature_types = ?signature_types(),
+             max,
+             address = ?source.and_then(|b| b.base.checked_add(b.offset)).map(|a| format!("{a:#x}")),
+             width = ?source.map(|b| b.width),
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+index 9aff534..9cde84f 100644
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -107,6 +107,7 @@ const RUNTIME_ONLY: &[&str] = &[
+     "LARP_KEEP_GRAPHICS_PIPELINES",
+     "LARP_DRIVER_CACHE_TRIM", "LARP_KEEP_MIN_FREE_MB",
+     "LARP_TILES_AFTER_COPIES", "LARP_COMPILER_GUARD",
++    "LARP_GUARD_RT_DISPATCH",
+     // Resource placement and which thread records the same command lists.
+     "LARP_SHADOW_SLABS", "LARP_COPY_SLAB", "LARP_DEFER_LISTS",
+     "LARP_KEEP_DRAWN_PIPELINES",
+@@ -890,6 +891,7 @@ mod tests {
+             "LARP_DATA_DIR", "LARP_TILES_AFTER_COPIES", "LARP_COMPILER_GUARD", "LARP_AMD_FAST_FP",
+             "LARP_SHADOW_SLABS", "LARP_COPY_SLAB", "LARP_DEFER_LISTS",
+             "LARP_DLSS_BIAS_MASK", "LARP_ALIAS_SHARE", "LARP_ALIAS_OWN", "LARP_ALIAS_WHOLE", "LARP_ALIAS_SHARE_MIN",
++            "LARP_GUARD_RT_DISPATCH",
+             "LARP_THIN_THREADS", "LARP_THIN_EARLY_PRIORITY", "LARP_THIN_LARGEST_FIRST", "LARP_THIN_TRACE_MS",
+             "LARP_DRIVER_CACHE_TRIM", "LARP_KEEP_MIN_FREE_MB", "LARP_INFLATE_CACHE_MB", "LARP_INFLATE_STATS", "LARP_ARENA_KEEP",
+             "LARP_CAPTURE", "LARP_CAPTURE_FULLRES", "LARP_CAPTURE_WORLD", "LARP_CAPTURE_WORLD_EVERY",
