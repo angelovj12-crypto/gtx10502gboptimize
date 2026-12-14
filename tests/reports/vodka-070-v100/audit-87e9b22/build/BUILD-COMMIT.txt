@@ -1,0 +1,28 @@
+﻿# Build provenance — dev audit of 87e9b22 (vodka-latest-audit-dev)
+
+commit            : 87e9b22 Restore selectable NVIDIA shader heap and reduce runtime submission overhead
+source tree       : tools/prepare-vodka070-full.py --vodka vodka-base(8c65543) --out vodka-087 --ledger full087.json
+expected tree     : 99cdafbab43f93664d375afc47ec4962086c29c9
+verify            : 1228 tracked source files OK (logs/source-verify.txt)
+development patch : nvprofile-selector+performance-followup
+
+runtime build     :
+  env LARP_FFX_DIR = D:\GTA6.CYBERLEEK\build\ffx-sdk-v240
+  env RUSTFLAGS    = -C target-cpu=x86-64-v3
+  env CARGO_PROFILE_RELEASE_LTO = fat
+  env CARGO_PROFILE_RELEASE_CODEGEN_UNITS = 1
+  env VODKA_BUILD_ID = 87e9b229418b-20261214124537
+  cmd cargo.exe build --locked --release -p larp
+  out target/release/vodka.exe  29790720 bytes  sha256 618D59CC936FC1A2EF4C4CCDC748B47A7E6551809AC7FD690DB4CC1E5BE262E6
+
+launcher build    :
+  pnpm install --frozen-lockfile ; pnpm test (84 pass) ; pnpm run build
+  env VODKA_BUILD_ID = 87e9b229418b-20261214124537
+  env CARGO_TARGET_DIR = target/launcher
+  cmd cargo.exe build --locked --release (launcher/src-tauri)
+  out larp-launcher.exe -> deploy as vodka-launcher.exe  15178752 bytes  sha256 5A7B15B3EA95F3E49A4281F7773CE6366D7B3B7A6FA352860A037B5C76125012
+
+shader package    : target/shader-replace -> deploy, 208 .dxil (base + no-ray + nvidia-od + heap-2097152 variants)
+deploy            : D:\GTA6.CYBERLEEK\build\v070test\deployDev (published 0.8.6 file layout as carrier)
+seed data         : data/7952987A from earlier audit (fsr quality, 1280x720 windowed, same camera save)
+GPU / driver      : Tesla V100-SXM2-16GB / 582.78 / 16384 MiB

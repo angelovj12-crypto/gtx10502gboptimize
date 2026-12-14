@@ -1,0 +1,298 @@
+﻿cargo.exe : [1m[93mwarning[0m[1m[97m: unused import: `history::previous_releases`[0m
+所在位置 行:15 字符: 1714
++ ... st-target'; & 'C:\Users\cgz\.cargo\bin\cargo.exe' test --locked 2>&1  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([1m[93mwarnin...s_releases`[0m:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  [1m[96m--> [0msrc\updater.rs:21:9
+   [1m[96m|[0m
+[1m[96m21[0m [1m[96m|[0m pub use history::previous_releases;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: struct `UpdateProgress` is never constructed[0m
+  [1m[96m--> [0msrc\updater.rs:90:12
+   [1m[96m|[0m
+[1m[96m90[0m [1m[96m|[0m pub struct UpdateProgress {
+   [1m[96m|[0m            [1m[93m^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `cleanup_old_launcher` is never used[0m
+   [1m[96m--> [0msrc\updater.rs:274:8
+    [1m[96m|[0m
+[1m[96m274[0m [1m[96m|[0m pub fn cleanup_old_launcher() {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `check` is never used[0m
+   [1m[96m--> [0msrc\updater.rs:298:8
+    [1m[96m|[0m
+[1m[96m298[0m [1m[96m|[0m pub fn check() -> Result<UpdateInfo> {
+    [1m[96m|[0m        [1m[93m^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `emit_progress` is never used[0m
+   [1m[96m--> [0msrc\updater.rs:312:4
+    [1m[96m|[0m
+[1m[96m312[0m [1m[96m|[0m fn emit_progress(app: &AppHandle, stage: &str, message: impl Into<String>, bytes: u64, 
+total: Option<u64>) {
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `download_verified_zip` is never used[0m
+   [1m[96m--> [0msrc\updater.rs:324:4
+    [1m[96m|[0m
+[1m[96m324[0m [1m[96m|[0m fn download_verified_zip(
+    [1m[96m|[0m    [1m[93m^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `install_and_restart` is never used[0m
+   [1m[96m--> [0msrc\updater.rs:591:8
+    [1m[96m|[0m
+[1m[96m591[0m [1m[96m|[0m pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, version: Opti
+on<&str>) -> Result<UpdateInfo> {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `rollback` is never used[0m
+   [1m[96m--> [0msrc\updater\history.rs:129:15
+    [1m[96m|[0m
+[1m[96m129[0m [1m[96m|[0m pub(super) fn rollback(tag: &str) -> Result<UpdateInfo> {
+    [1m[96m|[0m               [1m[93m^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `previous_releases` is never used[0m
+   [1m[96m--> [0msrc\updater\history.rs:158:8
+    [1m[96m|[0m
+[1m[96m158[0m [1m[96m|[0m pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `larp-launcher` (bin "larp-launcher" test) generated 9 warnings (run `cargo fix --bin "larp-launc
+her" -p larp-launcher --tests` to apply 1 suggestion)
+[1m[92m    Finished[0m ]8;;https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles\`test` profile
+ [unoptimized + debuginfo]]8;;\ target(s) in 0.32s
+[1m[92m     Running[0m unittests src\main.rs (C:\Users\cgz\AppData\Local\Temp\launcher-test-target\debug\deps\larp_l
+auncher-75439bbd3cb35b43.exe)
+
+running 189 tests
+test bindings::tests::default_bindings_roundtrip_and_preserve_rockstar_pc_defaults ... ok
+test bindings::tests::legacy_bindings_backfill_native_actions_without_clobbering_custom_keys ... ok
+test bindings::tests::legacy_aliases_preserve_overrides_and_unbound_actions ... ok
+test bindings::tests::an_unbound_row_does_not_remove_keys_from_another_row ... ok
+test bindings::tests::settings_a_file_leaves_out_keep_the_games_defaults ... ok
+test bindings::tests::normalizes_named_alpha_and_hex_keys ... ok
+test bindings::tests::reads_what_the_game_writes ... ok
+test config::tests::dlss_int8_defaults_to_off_and_validates_modes ... ok
+test bindings::tests::aircraft_defaults_match_legacy_files_and_custom_bindings_roundtrip ... ok
+test bindings::tests::settings_only_files_restore_keys_without_overwriting_explicit_unbinds ... ok
+test bindings::tests::legacy_horn_does_not_take_an_existing_key ... ok
+test config::tests::nv_shader_heap_defaults_to_one_gib_and_round_trips ... ok
+test config::tests::old_configs_keep_full_preparation_and_modes_round_trip ... ok
+test bindings::tests::legacy_focus_does_not_take_an_existing_key ... ok
+test config::tests::runner_check_uses_both_selected_and_resolved_names ... ok
+test cpu::tests::unsupported_cpu_only_blocks_identified_v3_runners ... ok
+test config::tests::playstation_input_migrates_the_checkbox_and_round_trips_one_choice ... ok
+test cpu::tests::recognizes_markers_crossing_a_read_boundary ... ok
+test config::tests::loads_a_config_saved_with_a_utf8_bom ... ok
+test mods::tests::rejects_reparse_points_for_both_files_and_directories ... ok
+test bindings::tests::only_a_missing_default_file_falls_back_to_the_data_folder ... ok
+test config::tests::existing_subdir_finds_portable_folders_only_when_present ... ok
+test config::tests::migrates_legacy_larp_exe_to_vodka_exe ... ok
+test bindings::tests::a_first_write_never_replaces_a_concurrently_created_file ... ok
+test bindings::tests::the_default_file_is_the_game_folders_unless_only_the_data_folder_has_one ... ok
+test open_cache_rejects_missing_or_relative_paths_without_creating_them ... ok
+test pcsetup::tests::a_turned_off_pagefile_is_read_as_off ... ok
+test config::tests::config_round_trips_paths_launch_and_palette ... ok
+test pcsetup::tests::fixed_pagefiles_count_each_path_once_and_saturate ... ok
+test config::tests::launcher_language_follows_windows_unless_explicitly_chosen ... ok
+test pcsetup::tests::gpu_preference_matches_whole_fields_and_preserves_other_settings ... ok
+test pcsetup::tests::nvidia_versions_come_from_the_umd_version ... ok
+test pcsetup::tests::only_explicitly_disabled_hags_offers_an_admin_fix ... ok
+test pcsetup::tests::pagefile_values_are_read ... ok
+test config::tests::migrates_legacy_rt_off_to_hardware ... ok
+test bindings::tests::save_and_reset_reject_switched_targets_and_in_game_edits ... ok
+test bindings::tests::editing_bindings_preserves_unknown_assignments_with_their_sections ... ok
+test mods::tests::selecting_the_title_as_runner_cannot_create_its_mods_folder ... ok
+test pcsetup::tests::presets_follow_vram ... ok
+test pcsetup::tests::radeon_does_not_offer_nvidia_fixes ... ok
+test pcsetup::tests::reg_query_output_is_parsed ... ok
+test mods::tests::environment_fallback_selection_precedence_and_default_deduplication ... ok
+test pcsetup::tests::game_files_require_a_readable_dos_header_and_the_startup_files ... ok
+test bindings::tests::a_default_file_the_game_folder_refuses_is_written_to_the_data_folder ... ok
+test bindings::tests::enabled_off_survives_load_save_and_reset ... ok
+test pcsetup::tests::chosen_save_folders_resolve_to_the_data_root ... ok
+test pcsetup::tests::setup_runner_allows_a_renamed_runner_beside_the_title ... ok
+test mods::tests::proxy_manifest_must_match_the_current_file ... ok
+test process::tests::breakpoint_hints_require_the_actual_game_fault_site ... ok
+test process::tests::cpp_exceptions_show_what_was_thrown ... ok
+test process::tests::crash_record_is_scoped_to_this_process_and_launch ... ok
+test bindings::tests::auto_pad_layout_round_trips_between_ini_and_launcher_without_changing_keys ... ok
+test process::tests::fast_fail_needs_evidence_before_identifying_a_cause ... ok
+test pcsetup::tests::setup_runner_rejects_invalid_checks_and_fixes ... ok
+test process::tests::gpu_exits_keep_their_code_even_after_a_caught_panic ... ok
+test process::tests::illegal_instruction_only_reports_a_matching_site ... ok
+test process::tests::import_trap_distinguishes_multiline_title_output_on_stderr_and_in_crash_log ... ok
+test process::tests::import_trap_ignores_stdout_warnings_and_quoted_or_malformed_lines ... ok
+test process::tests::import_trap_requires_the_current_childs_crash_header ... ok
+test process::tests::import_trap_requires_play_fast_fail_and_the_latest_fault ... ok
+test process::tests::mfg_first_launch_menu_is_marked_seen ... ok
+test portable_mode_accepts_a_marker_or_an_existing_configuration ... ok
+test process::tests::nvprofile_uses_the_selected_heap_and_ignores_inherited_override ... ok
+test process::tests::offline_adapter_error_keeps_only_the_matching_host_recovery ... ok
+test pcsetup::tests::picker_keeps_legacy_blobs_and_skips_empty_or_deleted_slots ... ok
+test process::tests::packs_evidence_is_recent_and_scoped_to_one_childs_stderr ... ok
+test process::tests::packs_hint_requires_terminal_file_failures_before_the_game_breakpoint ... ok
+test process::tests::panics_are_not_reported_as_vram_problems ... ok
+test process::tests::matching_crash_file_suppresses_plain_startup_recovery ... ok
+test process::tests::mfg_unlocker_auto_resolves_and_requires_streamline ... FAILED
+test mods::tests::search_order_shadows_only_active_files_and_routes_asi_to_local_host ... ok
+test process::tests::play_removal_preserves_only_the_terminal_device_reason ... ok
+test pcsetup::tests::picker_prefers_a_duplicate_choice_and_never_marks_unrelated_sources ... ok
+test process::tests::play_removal_uses_only_a_fresh_matching_crash_record_without_a_stderr_fault ... ok
+test process::tests::powershell_quoting_doubles_every_quote_powershell_reads_as_one ... ok
+test process::tests::preparation_can_process_every_container_without_preparing_any_shader ... ok
+test process::tests::preparation_detects_unsaved_shaders_even_with_successful_pipelines ... ok
+test process::tests::repeated_zero_reads_require_matching_terminal_archive_failures ... ok
+test process::tests::sdk_recovery_correlates_the_current_host_failure_with_the_final_xdxr_throw ... ok
+test mods::tests::native_and_vise_parked_suffixes_are_recoverable ... ok
+test process::tests::shader_preparation_uses_legacy_flags_where_supported ... ok
+test process::tests::shader_prepare_crashes_get_their_own_advice ... ok
+test process::tests::shader_prepare_identifies_only_the_faulting_amd_compiler ... ok
+test process::tests::shader_progress_accepts_both_cli_formats ... ok
+test process::tests::startup_recovery_follows_the_terminal_error_through_an_anyhow_backtrace ... ok
+test process::tests::startup_recovery_is_separate_from_the_original_process_message ... ok
+test process::tests::startup_recovery_matches_explicit_d3d12_play_and_preparation_failures ... ok
+test process::tests::startup_recovery_requires_the_terminal_stderr_of_the_right_command ... ok
+test process::tests::balanced_respects_xess_and_tolerates_missing_play_only_files ... FAILED
+test process::tests::every_key_prepare_command_sets_is_managed ... ok
+test process::tests::play_and_prepare_check_the_same_shader_subdirectory_before_launch ... ok
+test process::tests::unmanaged_larp_overrides_pass_through ... ok
+test process::tests::optional_overrides_preserve_auto_and_route_playstation_independently_of_effects ... ok
+test process::tests::zero_pipelines_needs_failed_or_unsupported_checks_in_the_same_shader_child ... ok
+test process::tests::truekeys_preserves_user_overrides_and_skips_non_play_commands ... ok
+test pcsetup::tests::shader_replace_audit_flags_and_removes_foreign_packs ... ok
+test runtimes::tests::download_errors_show_a_stable_reason_without_network_details ... ok
+test process::tests::play_and_the_keybinds_tab_use_the_same_default_bindings_file ... ok
+test release_only_reuses_an_existing_legacy_configuration ... ok
+test mods::tests::vise_checks_proxy_itself_even_after_listing ... ok
+test process::tests::title_executable_is_never_the_runner_for_play_or_preparation ... ok
+test process::tests::play_falls_back_only_for_missing_saved_bindings ... ok
+test pcsetup::tests::saves_import_keeps_a_backup ... ok
+test process::tests::shader_preparation_forwards_the_profile_without_creating_it ... ok
+test runtimes::tests::invalid_runtime_file_never_replaces_an_installed_file ... ok
+test process::tests::truekeys_requires_both_loaders_and_the_ini ... ok
+test runtimes::tests::sdl_license_matches_get_runtimes_layout ... ok
+test runtimes::tests::commit_creates_nested_runtime_directories ... ok
+test process::tests::play_sets_dlss_int8_environment_only_when_enabled ... ok
+test process::tests::balanced_matches_play_manifest_inputs_without_play_side_effects ... FAILED
+test save_import::tests::failed_install_restores_the_backup ... ok
+test save_import::tests::failed_rollback_keeps_and_identifies_the_backup ... ok
+test pcsetup::tests::picker_dates_the_highest_readable_version_without_cleaning_up ... ok
+test process::tests::unreadable_mfg_settings_are_left_alone ... FAILED
+test mods::tests::native_roundtrip_refuses_stale_paths_and_never_overwrites ... ok
+test settings::tests::first_person_fov_has_a_distinct_default_and_preserves_camera_mode ... ok
+test settings::tests::ini_only_warp_is_preserved_but_unavailable_to_the_launcher ... ok
+test settings::tests::removing_a_default_override_does_not_reactivate_a_duplicate ... ok
+test mods::tests::extra_folder_revalidated_on_launch_and_toggle ... ok
+test settings::tests::screen_effect_toggles_round_trip_through_settings_ini ... ok
+test settings::title::tests::every_key_is_in_the_table_once ... ok
+test settings::title::tests::native_mode_and_series_s_help_fit_the_menu ... ok
+test settings::title::tests::panel_scale_is_a_live_picture_setting ... ok
+test settings::title::tests::resolution_offers_listed_and_patched_sizes_in_descending_order ... ok
+test settings::title::tests::the_screen_effects_keep_the_titles_look_unless_asked ... ok
+test settings::title::tests::ultrawide_preset_requests_the_any_resolution_patches_at_launch ... ok
+test updater::history::tests::accepts_only_canonical_paired_older_versions ... ok
+test updater::history::tests::history_excludes_incomplete_drafts_and_duplicates_and_sorts_numerically ... ok
+test updater::history::tests::launcher_must_match_tag_and_core_stamp ... ok
+test updater::history::tests::mirror_must_match_requested_tag_and_all_urls ... ok
+test updater::history::tests::missing_or_null_title_and_notes_use_the_release_tag ... ok
+test updater::history::tests::official_history_and_mirror_tags_are_usable ... ignored, Live read-only request to both release hosts
+test save_import::tests::newer_empty_version_hides_old_story_until_a_complete_save_exists ... ok
+test save_import::tests::empty_or_overlapping_sources_leave_active_saves_in_place ... ok
+test settings::tests::round_trip_preserves_comments_sections_and_f10_edits ... ok
+test save_import::tests::locked_source_file_does_not_displace_current_saves ... ok
+test updater::install::tests::legacy_runner_cannot_be_a_rollback ... ok
+test mods::tests::vise_custom_directories_off_suffix_and_disabled_folder ... ok
+test settings::tests::upscaler_mode_native_loads_by_text_and_number ... ok
+test updater::install::tests::missing_staged_file_after_backup_restores_the_original ... ok
+test updater::install::tests::rollback_keeps_a_recreated_retired_file_and_the_original ... ok
+test save_import::tests::read_only_backup_imports_as_a_writable_save ... ok
+test updater::install::tests::verify_downloaded_history_fixture ... ignored, Pass an official release ZIP and its tag via VODKA_TEST_RELEASE_ZIP and VODKA_TEST_RELEASE_TAG
+test updater::nomesh_rejects_upstream_update_and_rollback ... ok
+test updater::tests::allowed_github_hosts_rejects_untrusted_urls ... ok
+test save_import::tests::unreadable_newer_manifest_blocks_import_even_with_an_older_save ... ok
+test updater::tests::build_metadata_is_ignored_for_ordering ... ok
+test mods::tests::vise_refuses_collisions_unsafe_names_and_unsafe_ini ... ok
+test updater::tests::close_is_blocked_through_install_and_restore_but_released_on_error ... ok
+test updater::tests::closing_during_a_download_prevents_late_installation ... ok
+test save_import::tests::repeated_imports_keep_each_previous_tree ... ok
+test updater::tests::corrupt_late_zip_member_leaves_the_installed_release_untouched ... ok
+test updater::tests::cleanup_leaves_unrelated_backups_and_runners_untouched ... ok
+test updater::tests::mirror_release_is_usable ... ignored
+test updater::tests::nomesh_release_accepts_only_known_variant_layouts ... ok
+test updater::tests::parses_sha256sums_lines ... ok
+test updater::tests::portable_zip_only_updates_known_linux_helpers ... ok
+test updater::tests::prerelease_numbers_compare_by_value ... ok
+test updater::tests::prerelease_ordering_follows_semver_spec_example ... ok
+test updater::tests::release_allowlist_excludes_win32_aliases ... ok
+test updater::tests::semver_ordering_handles_v_prefix_and_prereleases ... ok
+test updater::install::tests::rollback_targets_the_configured_core_without_migrating_settings ... ok
+test updater::tests::legacy_core_archive_still_installs ... ok
+test updater::install::tests::rollback_accepts_an_already_removed_new_file ... ok
+test updater_drains_saves_rejects_late_writes_and_reopens_only_on_failure ... ok
+test updater_rejects_a_busy_pc_probe_without_freezing_settings ... ok
+test updater::tests::incomplete_release_does_not_touch_installed_files ... ok
+test updater_runtime_install_keeps_operations_exclusive_and_settings_available ... ok
+test updater::install::tests::failed_launch_preserves_files_replaced_by_another_process ... ok
+test webview_guidance_only_appears_when_runtime_detection_fails ... ok
+test updater_success_rejects_late_operations_and_cannot_be_thawed_by_a_retry ... ok
+test updater_webview_reload_can_bootstrap_after_a_failed_install ... ok
+test updater::tests::update_target_rejects_invalid_or_changed_runners_before_writes ... ok
+test updater::tests::archive_extraction_updates_release_files_and_preserves_user_data ... ok
+test updater::install::tests::successful_install_preserves_unrelated_shader_and_user_state ... ok
+test save_import::tests::unusable_legacy_slots_never_displace_active_saves ... ok
+test bindings::tests::single_key_actions_remain_editable_but_cannot_save_multiple_keys ... ok
+test save_import::tests::good_story_sibling_cannot_mask_broken_containers ... ok
+test updater::tests::update_target_empty_selection_keeps_renamed_launcher_on_update_and_rollback ... ok
+test save_import::tests::unrelated_legacy_and_uncommitted_entries_are_copied_verbatim ... ok
+test save_import::tests::only_live_story_slots_are_discovered_and_imported ... ok
+test save_import::tests::broken_legacy_siblings_block_import_until_superseded ... ok
+test save_import::tests::read_error_in_a_sibling_stops_recovery_but_a_torn_version_does_not ... ok
+test save_import::tests::files_blocking_container_paths_reject_the_whole_import ... ok
+test updater::install::tests::failed_self_replace_or_start_restores_files_and_pruned_shaders ... ok
+test updater::install::tests::stage_before_replacing_and_retry_after_real_windows_sharing_violations ... ok
+test updater::tests::update_target_portable_restart_leaves_legacy_config_to_bootstrap ... ok
+test updater::install::tests::blocked_restore_keeps_originals_even_after_launcher_cleanup ... ok
+test pcsetup::tests::partial_bundled_shaders_are_reported_without_a_cleanup_action ... ok
+
+failures:
+
+---- process::tests::mfg_unlocker_auto_resolves_and_requires_streamline stdout ----
+
+thread 'process::tests::mfg_unlocker_auto_resolves_and_requires_streamline' (37420) panicked at src\process.rs:3343:9:
+assertion failed: launch.use_mfg_unlocker
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- process::tests::balanced_respects_xess_and_tolerates_missing_play_only_files stdout ----
+
+thread 'process::tests::balanced_respects_xess_and_tolerates_missing_play_only_files' (19924) panicked at src\process.rs:3157:9:
+assertion failed: prepare_command(&cfg, root, Kind::Play).is_err()
+
+---- process::tests::balanced_matches_play_manifest_inputs_without_play_side_effects stdout ----
+
+thread 'process::tests::balanced_matches_play_manifest_inputs_without_play_side_effects' (30884) panicked at src\process.rs:3093:69:
+Play missing LARP_MFG_UNLOCKER
+
+---- process::tests::unreadable_mfg_settings_are_left_alone stdout ----
+
+thread 'process::tests::unreadable_mfg_settings_are_left_alone' (36428) panicked at src\process.rs:3614:9:
+assertion failed: child.get_envs().any(|(key, value)|
+        key == "LARP_MFG_UNLOCKER" && value.is_some())
+
+
+failures:
+    process::tests::balanced_matches_play_manifest_inputs_without_play_side_effects
+    process::tests::balanced_respects_xess_and_tolerates_missing_play_only_files
+    process::tests::mfg_unlocker_auto_resolves_and_requires_streamline
+    process::tests::unreadable_mfg_settings_are_left_alone
+
+test result: FAILED. 182 passed; 4 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.74s
+
+[1m[91merror[0m: test failed, to rerun pass `--bin larp-launcher`

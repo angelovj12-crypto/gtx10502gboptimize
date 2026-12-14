@@ -1,0 +1,10 @@
+﻿vodka.exe : [2m2026-12-14T13:47:26.721930Z[0m [32m INFO[0m [2mvodka[0m[2m:[0m vodka build [3mbuild[0m[2m=[0
+m"VODKA-BUILD-ID:87e9b229418b-20261214124537;"
+所在位置 行:15 字符: 1786
++ ... yDev\vodka.exe'; & $exe nvprofile --shader-heap-mib 1024 2>&1 | Out-F ...
++                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2m2026-12-14T...0261214124537;":String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+NVIDIA driver profile: writing the shader heap setting needs administrator rights (NvAPI_DRS_SetSetting: status -137)
+exit=2
