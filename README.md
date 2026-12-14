@@ -177,8 +177,10 @@ git -C vodka-base config core.autocrlf false
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 8c65543e1b02bdb7c3c84e28a6f285f5685c7121:refs/heads/replay-base ad61e45734ef790fe2de3f16e425eb566e48fc2d:refs/heads/vodka070 18918459d5c196a6a7704b281de2ac7b06334567:refs/heads/vodka-head 0585b4086b34ce767e0e2e16274ddab240ceba9a:refs/heads/vodka071
 git -C vodka-base checkout --detach refs/heads/replay-base
 python tools/prepare-vodka070-full.py --vodka vodka-base --out vodka-integration --ledger full071.json
-python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree f27193039c938b96829419fcbc432210a240f063
+python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree f2a484a8409ad4ded742c68955ff1b70b2543d98
 ```
+
+**Development NVIDIA profile fix (after v0.8.6, [#18](https://github.com/cgz12345/vodka-legacy/issues/18)):** The previous build wrote `0x40000000` for undocumented NVAPI DRS setting `0x001ABC0F`. The development branch now requests `0x80000000` (2048 MiB) for missing or known legacy values and verifies exact persistent readback, rather than OR-ing bits. Existing other nonzero values are retained unless explicitly overridden. This is a driver virtual-address-space request, not proof of physical VRAM allocation or a crash fix. To explicitly apply 2 GiB, run `vodka.exe nvprofile --shader-heap-mib 2048` as administrator. If a driver or GPU has problems with this request, set `LARP_NV_SHADER_HEAP_MIB=1024` in the environment used to launch Vodka and its launcher (and use `vodka.exe nvprofile --shader-heap-mib 1024` as administrator if needed). Restart after changing the profile. No AMD/Wine profile settings are changed. Native driver validation is pending.
 
 The output directory must be new. Fetch the FidelityFX SDK and build from `vodka-integration` as in the workflow. Preserve the generated shader replacement variants when deploying. The old `prepare-vodka-port.py` path is retained only as a staged fallback.
 

@@ -1,0 +1,462 @@
+diff --git a/apps/larp/src/main.rs b/apps/larp/src/main.rs
+index 5f2995b..b0f7283 100644
+--- a/apps/larp/src/main.rs
++++ b/apps/larp/src/main.rs
+@@ -231,7 +231,10 @@ enum Command {
+     /// administrator rights, 3 nothing to do here.
+     // VILauncher reports the hyphenated spelling (#668).
+     #[command(visible_alias = "nv-profile")]
+-    Nvprofile,
++    Nvprofile {
++        #[arg(long, value_parser = ["1024", "2048"])]
++        shader_heap_mib: Option<String>,
++    },
+ }
+ 
+ #[derive(Clone, Copy, ValueEnum)]
+@@ -345,7 +348,7 @@ fn main() -> Result<()> {
+             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
+         }
+         Command::Config => show_config(),
+-        Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
++        Command::Nvprofile { shader_heap_mib } => std::process::exit(larp_hle::nvprofile::command(shader_heap_mib.as_deref())),
+     }
+ }
+ 
+@@ -386,13 +389,22 @@ mod tests {
+     fn nvprofile_answers_to_nv_profile_too() {
+         for name in ["nvprofile", "nv-profile"] {
+             let cli = Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
+-            assert!(matches!(cli.command, Command::Nvprofile), "{name}");
++            assert!(matches!(cli.command, Command::Nvprofile { shader_heap_mib: None }), "{name}");
+             let help = Cli::try_parse_from(["vodka", name, "--help"]).err().expect("subcommand help");
+             assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
+         }
+         assert!(Cli::try_parse_from(["vodka", "nv_profile"]).is_err());
+     }
+ 
++    #[test]
++    fn nvprofile_accepts_exact_heap_mib_values() {
++        for mib in ["1024", "2048"] {
++            let cli = Cli::try_parse_from(["vodka", "nvprofile", "--shader-heap-mib", mib]).unwrap();
++            assert!(matches!(cli.command, Command::Nvprofile { shader_heap_mib: Some(value) } if value == mib));
++        }
++        assert!(Cli::try_parse_from(["vodka", "nvprofile", "--shader-heap-mib", "4096"]).is_err());
++    }
++
+     #[test]
+     fn nvprofile_alias_is_visible_in_help() {
+         let help = Cli::try_parse_from(["vodka", "--help"]).err().expect("top-level help");
+diff --git a/crates/larp-gpu/src/nvprofile.rs b/crates/larp-gpu/src/nvprofile.rs
+index 071cbe6..05bbb68 100644
+--- a/crates/larp-gpu/src/nvprofile.rs
++++ b/crates/larp-gpu/src/nvprofile.rs
+@@ -4,8 +4,8 @@
+ //! NVIDIA's Windows driver keeps settings per application in profiles (its
+ //! driver settings database, by the program's file name) and applies a
+ //! process's profile to it. Setting [`SETTING`] is not in NVAPI's header;
+-//! with bit [`BIT`] the driver's heap for shaders is larger, and without it
+-//! the title under the layer is reported to crash on that driver. Until now
++//! its DWORD is treated as a requested virtual address space size in bytes.
++//! The effective driver allocation is not verified by a profile readback. Until now
+ //! each user set it by hand with NVIDIA Profile Inspector (a profile, the
+ //! setting, the program added to it). Those steps are made here through
+ //! NVAPI's driver settings calls, before the host device is made:
+@@ -15,9 +15,10 @@
+ //!   and used. With none, the program's file name is put into a profile of
+ //!   our own ([`PROFILE`]), made if it is not there, so a renamed program
+ //!   gets its own entry in the same profile.
+-//! - The bit is added to the value the profile has, and the database is
+-//!   saved only when the profile or the value changed: every start after
+-//!   the first reads and writes nothing more.
++//! - The default request is 2048 MiB. Known older 512, 1024 and 1536 MiB
++//!   values are upgraded; other nonzero values are retained unless an
++//!   explicit 1024/2048 MiB override is supplied. The database is saved
++//!   only if the profile or the requested value changes.
+ //! - The change is the user's driver configuration: it stays when the
+ //!   program is gone, and is undone by deleting the profile (Profile
+ //!   Inspector, or the driver's own settings program).
+@@ -35,7 +36,7 @@
+ //!
+ //! Not known: whether a write takes effect in the process that made it
+ //! (the driver may have read the profile already), so the line of a write
+-//! says that the next start has it for certain. Nothing is done under Wine,
++//! reports the persisted request, not the effective driver allocation. Nothing is done under Wine,
+ //! whose driver has no such database, nor where the driver is not NVIDIA's.
+ 
+ use std::ffi::c_void;
+@@ -53,20 +54,54 @@ const FIND_APPLICATION_BY_NAME: u32 = 0xEEE5_66B2;
+ const SET_SETTING: u32 = 0x577D_D202;
+ const GET_SETTING: u32 = 0x73BF_8338;
+ 
+-/// The setting and the bit of its value that is set.
+ const SETTING: u32 = 0x001A_BC0F;
+-const BIT: u32 = 0x4000_0000;
++const HEAP_1_GIB: u32 = 0x4000_0000;
++const HEAP_2_GIB: u32 = 0x8000_0000;
++
++fn parse_heap_mib(value: &str) -> Result<u32, String> {
++    match value {
++        "1024" => Ok(HEAP_1_GIB),
++        "2048" => Ok(HEAP_2_GIB),
++        _ => Err(format!("unsupported NVIDIA shader heap request {value:?}; use 1024 or 2048 MiB")),
++    }
++}
++
++fn heap_request(before: u32, requested: Option<u32>) -> u32 {
++    requested.unwrap_or(match before {
++        0 | 0x2000_0000 | HEAP_1_GIB | 0x6000_0000 => HEAP_2_GIB,
++        current => current,
++    })
++}
+ 
+ fn profile_readback_ok(expected: u32, observed: u32) -> bool {
+-    observed & expected == expected
++    observed == expected
+ }
+ 
+ #[test]
+-fn nomesh_profile_readback_preserves_existing_bits() {
+-    assert!(profile_readback_ok(0x4000_0000, 0x4000_0000));
+-    assert!(profile_readback_ok(0xc000_0000, 0xc000_0000));
+-    assert!(!profile_readback_ok(0xc000_0000, 0x4000_0000));
+-    assert!(!profile_readback_ok(0x4000_0000, 0));
++fn nomesh_profile_migrates_legacy_values_without_bitwise_or() {
++    for old in [0, 0x2000_0000, HEAP_1_GIB, 0x6000_0000] {
++        assert_eq!(heap_request(old, None), HEAP_2_GIB);
++    }
++    for existing in [HEAP_2_GIB, 0xc000_0000, 0x1234_0000] {
++        assert_eq!(heap_request(existing, None), existing);
++    }
++    assert_eq!(heap_request(HEAP_2_GIB, Some(HEAP_1_GIB)), HEAP_1_GIB);
++    assert_eq!(heap_request(HEAP_1_GIB, Some(HEAP_2_GIB)), HEAP_2_GIB);
++    assert_eq!(parse_heap_mib("1024"), Ok(HEAP_1_GIB));
++    assert_eq!(parse_heap_mib("2048"), Ok(HEAP_2_GIB));
++    for invalid in ["", "0", "1536", "4096", "2GB"] {
++        assert!(parse_heap_mib(invalid).is_err());
++    }
++}
++
++#[test]
++fn nomesh_profile_readback_requires_exact_value() {
++    assert!(profile_readback_ok(HEAP_2_GIB, HEAP_2_GIB));
++    assert!(profile_readback_ok(HEAP_1_GIB, HEAP_1_GIB));
++    assert!(!profile_readback_ok(HEAP_2_GIB, HEAP_1_GIB));
++    assert!(!profile_readback_ok(HEAP_2_GIB, 0xc000_0000));
++    assert!(!profile_readback_ok(HEAP_1_GIB, 0xc000_0000));
++    assert!(!profile_readback_ok(HEAP_2_GIB, 0));
+ }
+ 
+ /// The profile a program with none is put into.
+@@ -264,9 +299,8 @@ fn ok(status: i32, call: &str) -> Result<(), Refused> {
+     if status == 0 { Ok(()) } else { Err(Refused { why: format!("{call}: status {status}"), status }) }
+ }
+ 
+-/// Has the bit in the setting of this program's profile (the module's
+-/// comment), through `api`.
+-fn write(api: &Api) -> Result<Done, Refused> {
++/// Applies the requested setting through `api`.
++fn write(api: &Api, requested: Option<u32>) -> Result<Done, Refused> {
+     let path = std::env::current_exe().map_err(|e| format!("the program's path: {e}"))?;
+     let file = path.file_name().and_then(|n| n.to_str()).ok_or("the program's file name is not text")?;
+     let mut full = path.to_str().and_then(text).ok_or("the program's path does not fit an NVAPI string")?;
+@@ -324,7 +358,7 @@ fn write(api: &Api) -> Result<Done, Refused> {
+         SETTING_NOT_FOUND => 0,
+         _ => return Err(Refused { why: format!("NvAPI_DRS_GetSetting: status {status}"), status }),
+     };
+-    let now = before | BIT;
++    let now = heap_request(before, requested);
+     if now != before {
+         let mut setting = zeroed::<Setting>();
+         setting.version = crate::reflex::version::<Setting>();
+@@ -352,7 +386,7 @@ fn write(api: &Api) -> Result<Done, Refused> {
+         observed.version = crate::reflex::version::<Setting>();
+         ok(unsafe { (api.get_setting)(session.handle, profile, SETTING, &mut *observed) }, "NvAPI_DRS_GetSetting (readback)")?;
+         if observed.kind != 0 || !profile_readback_ok(now, observed.current.dword) {
+-            return Err(format!("NVIDIA profile readback did not preserve the requested bits ({now:#010x})").into());
++            return Err(format!("NVIDIA profile readback mismatch: requested {now:#010x}, observed {:#010x} (type {})", observed.current.dword, observed.kind).into());
+         }
+         observed.current.dword
+     } else {
+@@ -365,18 +399,20 @@ fn write(api: &Api) -> Result<Done, Refused> {
+ pub enum Outcome {
+     /// No NVAPI driver settings here (Wine, another card's driver): why.
+     NotHere(String),
+-    /// The bit was in the profile already: the setting's value.
++    /// The requested profile value was already present.
+     Set(u32),
+-    /// The bit was written.
++    /// The requested profile value was written.
+     Written(Done),
+     /// A step failed: why, and whether it was refused for want of
+     /// administrator rights.
+     Refused { why: String, needs_administrator: bool },
+ }
+ 
+-/// Has the bit in this program's profile (the module's comment), saying
+-/// what was found or done.
+ pub fn ensure() -> Outcome {
++    ensure_with_request(None)
++}
++
++fn ensure_with_request(explicit_mib: Option<&str>) -> Outcome {
+     // GPU unit tests can create a real host. Keep the test executable out
+     // of the driver's settings database (hodenbaer #1496, 15fe5a33).
+     if cfg!(test) {
+@@ -389,7 +425,20 @@ pub fn ensure() -> Outcome {
+         Ok(api) => api,
+         Err(why) => return Outcome::NotHere(why),
+     };
+-    match write(&api) {
++    let env = std::env::var("LARP_NV_SHADER_HEAP_MIB");
++    let requested = match explicit_mib {
++        Some(value) => parse_heap_mib(value).map(Some),
++        None => match env {
++            Ok(value) => parse_heap_mib(&value).map(Some),
++            Err(std::env::VarError::NotPresent) => Ok(None),
++            Err(error) => Err(error.to_string()),
++        },
++    };
++    let requested = match requested {
++        Ok(value) => value,
++        Err(why) => return Outcome::Refused { why, needs_administrator: false },
++    };
++    match write(&api, requested) {
+         Ok(Done { added: false, before, now }) if before == now => Outcome::Set(now),
+         Ok(done) => Outcome::Written(done),
+         Err(Refused { why, status }) => Outcome::Refused { why, needs_administrator: status == INVALID_USER_PRIVILEGE },
+@@ -417,11 +466,10 @@ pub(crate) fn apply() {
+             now = format_args!("{now:#010x}"),
+             program_added_to_profile = added.then_some(PROFILE),
+             "NVIDIA driver profile: the shader heap setting was written for this program; the driver may have read \
+-             the profile before this, the next start has it for certain"
++             the profile before this; effective heap size not verified"
+         ),
+         Outcome::Refused { why, needs_administrator: true } => tracing::warn!(
+             %setting,
+-            bit = format_args!("{BIT:#010x}"),
+             why,
+             "NVIDIA driver profile: the shader heap setting is not set, and writing it needs administrator rights: \
+              run `larp nvprofile` as administrator once (the package's configure.cmd does, with one prompt), or set \
+@@ -429,7 +477,6 @@ pub(crate) fn apply() {
+         ),
+         Outcome::Refused { why, needs_administrator: false } => tracing::warn!(
+             %setting,
+-            bit = format_args!("{BIT:#010x}"),
+             why,
+             "NVIDIA driver profile: the shader heap setting could not be written; set it by hand in this program's \
+              profile (NVIDIA Profile Inspector)"
+@@ -441,9 +488,9 @@ pub(crate) fn apply() {
+ /// exit code: 0 the setting is set (now or before), 1 a step failed, 2 the
+ /// write needs administrator rights, 3 nothing to do here (no NVIDIA
+ /// driver settings).
+-pub fn command() -> i32 {
++pub fn command(explicit_mib: Option<&str>) -> i32 {
+     let path = std::env::current_exe().map_or_else(|_| "this program".to_owned(), |p| p.display().to_string());
+-    match ensure() {
++    match ensure_with_request(explicit_mib) {
+         Outcome::NotHere(why) => {
+             println!("NVIDIA driver profile: nothing to set here ({why})");
+             3
+diff --git a/launcher/src-tauri/src/pcsetup.rs b/launcher/src-tauri/src/pcsetup.rs
+index bb86ea1..5e05693 100644
+--- a/launcher/src-tauri/src/pcsetup.rs
++++ b/launcher/src-tauri/src/pcsetup.rs
+@@ -414,7 +414,7 @@ fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<Check> {
+     let title = "NVIDIA shader cache profile";
+     let code = command(exe).current_dir(root).arg("nvprofile").status().ok()?.code();
+     Some(match code {
+-        Some(0) => Check::new("nvprofile", title, Status::Ok, "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified."),
++        Some(0) => Check::new("nvprofile", title, Status::Ok, "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified."),
+         Some(2) => Check::new("nvprofile", title, Status::Warn, "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.")
+             .fix("Apply NVIDIA profile", true, false),
+         _ => Check::new("nvprofile", title, Status::Info, "Could not be checked."),
+diff --git a/launcher/src-tauri/src/process.rs b/launcher/src-tauri/src/process.rs
+index 78526a0..ff844ba 100644
+--- a/launcher/src-tauri/src/process.rs
++++ b/launcher/src-tauri/src/process.rs
+@@ -93,8 +93,14 @@ fn ps_single_quote(text: &str) -> String {
+ /// A declined UAC prompt exits 1223 (ERROR_CANCELLED), not `exit $null` (0).
+ #[cfg(windows)]
+ pub(crate) fn run_nvprofile_elevated(exe: &Path, root: &Path) -> bool {
++    let args = match std::env::var("LARP_NV_SHADER_HEAP_MIB") {
++        Ok(value) if value == "1024" => "nvprofile --shader-heap-mib 1024",
++        Ok(value) if value == "2048" => "nvprofile --shader-heap-mib 2048",
++        Err(std::env::VarError::NotPresent) => "nvprofile",
++        _ => return false,
++    };
+     let script = format!(
+-        "try {{ $p = Start-Process -FilePath {} -ArgumentList 'nvprofile' -WorkingDirectory {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop }} catch {{ exit 1223 }}; if (-not $p) {{ exit 1223 }}; exit $p.ExitCode",
++        "try {{ $p = Start-Process -FilePath {} -ArgumentList '{args}' -WorkingDirectory {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop }} catch {{ exit 1223 }}; if (-not $p) {{ exit 1223 }}; exit $p.ExitCode",
+         ps_single_quote(&exe.to_string_lossy()),
+         ps_single_quote(&root.to_string_lossy()),
+     );
+diff --git a/launcher/src/locales/ar.ts b/launcher/src/locales/ar.ts
+index 50933e8..9954c0c 100644
+--- a/launcher/src/locales/ar.ts
++++ b/launcher/src/locales/ar.ts
+@@ -33,7 +33,7 @@ export default {
+   "Save extra details in launcher.log after a GPU crash. May reduce performance.": "يحفظ تفاصيل إضافية في launcher.log عند تعطل بطاقة الرسومات. قد يقلل الأداء.",
+   "This build needs an x86-64-v3 CPU. Unavailable features: {0}.": "يتطلب هذا الإصدار معالجًا يدعم x86-64-v3. الميزات غير المتاحة: {0}.",
+   "The cache folder does not exist yet. Prepare shaders first.": "مجلد ذاكرة التخزين المؤقت غير موجود بعد. حضّر المظللات أولًا.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "تم تعيين بت ملف تعريف ذاكرة المظلات في NVIDIA لـ vodka.exe. لم يتم التحقق من الحجم الفعلي.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "تم تعيين ملف تعريف ذاكرة المظلات في NVIDIA لـ vodka.exe. لم يتم التحقق من الحجم الفعلي.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "مجلد shader-replace غير موجود بجوار vodka.exe. فك ضغط أرشيف vodka-win64.zip بالكامل، بما فيه مجلد shader-replace، في مجلد واحد.",
+   "Downloading official archive": "جارٍ تنزيل الأرشيف الرسمي",
+   "Verifying SHA-256 checksum…": "جارٍ التحقق من قيمة SHA-256…",
+diff --git a/launcher/src/locales/de.ts b/launcher/src/locales/de.ts
+index 918721a..d0f5bdf 100644
+--- a/launcher/src/locales/de.ts
++++ b/launcher/src/locales/de.ts
+@@ -33,7 +33,7 @@ export default {
+   "Save extra details in launcher.log after a GPU crash. May reduce performance.": "Speichert bei einem GPU-Absturz mehr Details in launcher.log. Kann die Leistung reduzieren.",
+   "This build needs an x86-64-v3 CPU. Unavailable features: {0}.": "Diese Version benötigt eine x86-64-v3-CPU. Nicht verfügbare Funktionen: {0}.",
+   "The cache folder does not exist yet. Prepare shaders first.": "Der Cache-Ordner existiert noch nicht. Bereite zuerst die Shader vor.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Das NVIDIA-Shader-Heap-Profilbit ist für vodka.exe gesetzt. Die tatsächliche Heap-Größe ist nicht verifiziert.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "Das NVIDIA-Shader-Heap-Profil ist für vodka.exe gesetzt. Die tatsächliche Heap-Größe ist nicht verifiziert.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "Im Ordner von vodka.exe fehlt der Ordner shader-replace. Entpacke das gesamte Archiv vodka-win64.zip einschließlich shader-replace in einen einzigen Ordner.",
+   "Downloading official archive": "Offizielles Archiv wird heruntergeladen",
+   "Verifying SHA-256 checksum…": "SHA-256-Prüfsumme wird geprüft…",
+diff --git a/launcher/src/locales/es.ts b/launcher/src/locales/es.ts
+index c9461d5..556d0d2 100644
+--- a/launcher/src/locales/es.ts
++++ b/launcher/src/locales/es.ts
+@@ -33,7 +33,7 @@ export default {
+   "Save extra details in launcher.log after a GPU crash. May reduce performance.": "Guarda más detalles en launcher.log si falla la GPU. Puede reducir el rendimiento.",
+   "This build needs an x86-64-v3 CPU. Unavailable features: {0}.": "Esta versión requiere una CPU x86-64-v3. Funciones no disponibles: {0}.",
+   "The cache folder does not exist yet. Prepare shaders first.": "La carpeta de caché todavía no existe. Prepara los shaders primero.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "El bit del perfil de memoria de shaders de NVIDIA está configurado para vodka.exe. El tamaño real no está verificado.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "El perfil de memoria de shaders de NVIDIA está configurado para vodka.exe. El tamaño real no está verificado.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "Falta la carpeta shader-replace junto a vodka.exe. Extrae todo el contenido de vodka-win64.zip, incluida la carpeta shader-replace, en una sola carpeta.",
+   "Downloading official archive": "Descargando el archivo comprimido oficial",
+   "Verifying SHA-256 checksum…": "Verificando la suma de verificación SHA-256…",
+diff --git a/launcher/src/locales/fr.ts b/launcher/src/locales/fr.ts
+index 6163f99..def214d 100644
+--- a/launcher/src/locales/fr.ts
++++ b/launcher/src/locales/fr.ts
+@@ -1120,7 +1120,7 @@ export default {
+   "The change was not made (administrator approval canceled or failed).": "La modification n’a pas été effectuée (autorisation administrateur annulée ou échouée).",
+   "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.": "Le pilote démarre le tick de jeu de chaque image le plus tard possible selon ce que la carte peut absorber, pour que les actions de la manette se voient plus vite. Boost maintient aussi la carte à sa fréquence maximale. Cartes NVIDIA.",
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "L’application du profil NVIDIA nécessite une autorisation administrateur. La taille réelle du tas de shaders n’est pas vérifiée.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Le bit de profil du tas de shaders NVIDIA est défini pour vodka.exe. La taille réelle du tas n’est pas vérifiée.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "Le profil du tas de shaders NVIDIA est défini pour vodka.exe. La taille réelle du tas n’est pas vérifiée.",
+   "The files the game checks at start are there.": "Les fichiers que le jeu vérifie au démarrage sont présents.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Le jeu n’a pas pu lire packs.rpf. Vérifiez les fichiers du jeu et réessayez.",
+   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Le jeu a lu deux fois une entrée compressée d’une archive et n’a obtenu que des zéros à chaque fois. Vérifiez les fichiers du jeu et contrôlez le disque de stockage.",
+diff --git a/launcher/src/locales/it.ts b/launcher/src/locales/it.ts
+index a0b5f55..b5bd91d 100644
+--- a/launcher/src/locales/it.ts
++++ b/launcher/src/locales/it.ts
+@@ -33,7 +33,7 @@ export default {
+   "Save extra details in launcher.log after a GPU crash. May reduce performance.": "Salva più dettagli in launcher.log se la GPU si blocca. Può ridurre le prestazioni.",
+   "This build needs an x86-64-v3 CPU. Unavailable features: {0}.": "Questa versione richiede una CPU x86-64-v3. Funzioni non disponibili: {0}.",
+   "The cache folder does not exist yet. Prepare shaders first.": "La cartella della cache non esiste ancora. Prepara prima gli shader.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Il bit del profilo heap shader NVIDIA è impostato per vodka.exe. La dimensione effettiva non è verificata.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "Il profilo heap shader NVIDIA è impostato per vodka.exe. La dimensione effettiva non è verificata.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "Manca la cartella shader-replace accanto a vodka.exe. Estrai l’intero archivio vodka-win64.zip, inclusa la cartella shader-replace, in un’unica cartella.",
+   "Downloading official archive": "Download dell’archivio ufficiale in corso",
+   "Verifying SHA-256 checksum…": "Verifica della somma di controllo SHA-256…",
+diff --git a/launcher/src/locales/ko.ts b/launcher/src/locales/ko.ts
+index f017d67..77b04be 100644
+--- a/launcher/src/locales/ko.ts
++++ b/launcher/src/locales/ko.ts
+@@ -1097,7 +1097,7 @@ export default {
+   "The change was not made (administrator approval canceled or failed).": "변경 사항이 적용되지 않았습니다 (관리자 권한 승인이 취소되었거나 실패했습니다).",
+   "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.": "드라이버가 프레임 시작 시점을 최대한 늦춰 입력 지연 시간을 줄입니다. '부스트'는 GPU 클럭을 최고 수준으로 유지합니다 (NVIDIA 전용).",
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "NVIDIA 셰이더 힙 프로필 적용에는 관리자 권한이 필요합니다. 실제 힙 크기는 확인되지 않았습니다.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe의 NVIDIA 셰이더 힙 프로필 비트가 설정되었습니다. 실제 힙 크기는 확인되지 않았습니다.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "vodka.exe의 NVIDIA 셰이더 힙 프로필이 설정되었습니다. 실제 힙 크기는 확인되지 않았습니다.",
+   "The files the game checks at start are there.": "게임 시작 시 확인하는 필수 파일이 모두 존재합니다.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "게임에서 packs.rpf 파일을 읽지 못했습니다. 게임 파일의 무결성을 확인한 후 다시 시도하세요.",
+   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "게임에서 아카이브의 압축된 항목을 두 번 읽었지만 두 번 모두 0만 반환되었습니다. 게임 파일의 무결성을 확인하고 저장 장치를 점검하세요.",
+diff --git a/launcher/src/locales/pl.ts b/launcher/src/locales/pl.ts
+index 4527e60..582a3ea 100644
+--- a/launcher/src/locales/pl.ts
++++ b/launcher/src/locales/pl.ts
+@@ -33,7 +33,7 @@ export default {
+   "Save extra details in launcher.log after a GPU crash. May reduce performance.": "Zapisuje dodatkowe informacje w launcher.log po awarii GPU. Może obniżyć wydajność.",
+   "This build needs an x86-64-v3 CPU. Unavailable features: {0}.": "Ta wersja wymaga procesora x86-64-v3. Niedostępne funkcje: {0}.",
+   "The cache folder does not exist yet. Prepare shaders first.": "Folder pamięci podręcznej jeszcze nie istnieje. Najpierw przygotuj shadery.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Bit profilu sterty shaderów NVIDIA jest ustawiony dla vodka.exe. Rzeczywisty rozmiar nie został zweryfikowany.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "Profil sterty shaderów NVIDIA jest ustawiony dla vodka.exe. Rzeczywisty rozmiar nie został zweryfikowany.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "W katalogu z plikiem vodka.exe brakuje folderu shader-replace. Wypakuj całe archiwum vodka-win64.zip wraz z folderem shader-replace do jednego katalogu.",
+   "Downloading official archive": "Pobieranie oficjalnego archiwum",
+   "Verifying SHA-256 checksum…": "Weryfikowanie sumy kontrolnej SHA-256…",
+diff --git a/launcher/src/locales/pt-BR.ts b/launcher/src/locales/pt-BR.ts
+index d94f66a..af857d2 100644
+--- a/launcher/src/locales/pt-BR.ts
++++ b/launcher/src/locales/pt-BR.ts
+@@ -33,7 +33,7 @@ export default {
+   "Save extra details in launcher.log after a GPU crash. May reduce performance.": "Salva mais detalhes em launcher.log se a GPU falhar. Pode reduzir o desempenho.",
+   "This build needs an x86-64-v3 CPU. Unavailable features: {0}.": "Esta versão requer uma CPU x86-64-v3. Recursos indisponíveis: {0}.",
+   "The cache folder does not exist yet. Prepare shaders first.": "A pasta de cache ainda não existe. Prepare os shaders primeiro.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "O bit do perfil de heap de shaders NVIDIA está definido para vodka.exe. O tamanho real não foi verificado.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "O perfil de heap de shaders NVIDIA está definido para vodka.exe. O tamanho real não foi verificado.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "A pasta shader-replace não está ao lado de vodka.exe. Extraia todo o conteúdo de vodka-win64.zip, incluindo a pasta shader-replace, em uma única pasta.",
+   "Downloading official archive": "Baixando o arquivo compactado oficial",
+   "Verifying SHA-256 checksum…": "Verificando a soma de verificação SHA-256…",
+diff --git a/launcher/src/locales/ru.ts b/launcher/src/locales/ru.ts
+index 98b3b73..361f57b 100644
+--- a/launcher/src/locales/ru.ts
++++ b/launcher/src/locales/ru.ts
+@@ -1134,7 +1134,7 @@ export default {
+   "The change was not made (administrator approval canceled or failed).": "Изменение не внесено. Запрос прав администратора отменён или завершился ошибкой.",
+   "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.": "Драйвер откладывает обработку игрового ввода до момента, когда видеокарта готова принять кадр. Это сокращает задержку между действием игрока и картинкой. Режим «Усиление» также удерживает максимальную частоту видеокарты. Для NVIDIA.",
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "Для применения профиля NVIDIA нужны права администратора. Фактический размер памяти шейдеров не проверен.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Бит профиля памяти шейдеров NVIDIA установлен для vodka.exe. Фактический размер не проверен.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "Профиль памяти шейдеров NVIDIA установлен для vodka.exe. Фактический размер не проверен.",
+   "The files the game checks at start are there.": "Файлы, которые игра проверяет при запуске, на месте.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Игра не смогла прочитать файл packs.rpf. Проверьте целостность файлов игры и повторите попытку.",
+   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Игра дважды прочитала сжатую запись в архиве и оба раза получила только нули. Проверьте целостность файлов игры и состояние накопителя.",
+diff --git a/launcher/src/locales/tr.ts b/launcher/src/locales/tr.ts
+index 77b5f1b..bbecfd5 100644
+--- a/launcher/src/locales/tr.ts
++++ b/launcher/src/locales/tr.ts
+@@ -33,7 +33,7 @@ export default {
+   "Save extra details in launcher.log after a GPU crash. May reduce performance.": "GPU çökerse launcher.log dosyasına ek bilgi kaydeder. Performansı düşürebilir.",
+   "This build needs an x86-64-v3 CPU. Unavailable features: {0}.": "Bu sürüm için x86-64-v3 işlemci gerekir. Kullanılamayan özellikler: {0}.",
+   "The cache folder does not exist yet. Prepare shaders first.": "Önbellek klasörü henüz yok. Önce gölgelendiricileri hazırlayın.",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe için NVIDIA shader heap profil biti ayarlandı. Gerçek boyut doğrulanmadı.",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "vodka.exe için NVIDIA shader heap profili ayarlandı. Gerçek boyut doğrulanmadı.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "vodka.exe ile aynı dizinde shader-replace klasörü eksik. vodka-win64.zip arşivinin tamamını shader-replace klasörüyle birlikte tek bir klasöre çıkarın.",
+   "Downloading official archive": "Resmî arşiv indiriliyor",
+   "Verifying SHA-256 checksum…": "SHA-256 sağlama toplamı doğrulanıyor…",
+diff --git a/launcher/src/locales/zh-CN.ts b/launcher/src/locales/zh-CN.ts
+index 14e07d7..3ad7db7 100644
+--- a/launcher/src/locales/zh-CN.ts
++++ b/launcher/src/locales/zh-CN.ts
+@@ -1084,7 +1084,7 @@ export default {
+   "The change was not made (administrator approval canceled or failed).": "未应用更改：管理员授权已取消或失败。",
+   "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.": "减少输入延迟；「增强」还会维持显卡的高频率。适用于 NVIDIA 显卡。",
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "应用 NVIDIA 着色器堆配置需要管理员授权，实际堆容量未经验证。",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe 的 NVIDIA 着色器堆配置位已设置，实际堆容量未经验证。",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "vodka.exe 的 NVIDIA 着色器堆配置已设置，实际堆容量未经验证。",
+   "The files the game checks at start are there.": "游戏启动时所需检查的文件均已找到。",
+   "The game could not read packs.rpf. Verify your game files and try again.": "游戏无法读取 packs.rpf。请验证游戏文件的完整性后重试。",
+   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "游戏两次读取归档文件中的同一压缩条目时，读到的数据均为零。请验证游戏文件的完整性并检查存储驱动器。",
+diff --git a/launcher/src/locales/zh-TW.ts b/launcher/src/locales/zh-TW.ts
+index 13bd589..ea770b9 100644
+--- a/launcher/src/locales/zh-TW.ts
++++ b/launcher/src/locales/zh-TW.ts
+@@ -1113,7 +1113,7 @@ export default {
+   "The change was not made (administrator approval canceled or failed).": "未套用更改：系統管理員授權已取消或失敗。",
+   "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.": "減少輸入延遲；「增強」還會維持顯示卡的高頻率。適用於 NVIDIA 顯示卡。",
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "套用 NVIDIA 著色器堆設定需要系統管理員授權，實際堆容量未經驗證。",
+-  "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe 的 NVIDIA 著色器堆設定旗標已設定，實際堆容量未經驗證。",
++  "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.": "vodka.exe 的 NVIDIA 著色器堆設定已套用，實際堆容量未經驗證。",
+   "The files the game checks at start are there.": "遊戲啟動時所需檢查的檔案均已找到。",
+   "The game could not read packs.rpf. Verify your game files and try again.": "遊戲無法讀取 packs.rpf。請驗證遊戲檔案的完整性後再試一次。",
+   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "遊戲兩次讀取封存檔中的同一個壓縮項目時，讀到的資料都只有零。請驗證遊戲檔案的完整性並檢查儲存裝置。",
+diff --git a/launcher/tests/localization.test.mjs b/launcher/tests/localization.test.mjs
+index b0398c7..e590756 100644
+--- a/launcher/tests/localization.test.mjs
++++ b/launcher/tests/localization.test.mjs
+@@ -323,7 +323,7 @@ function requiredMessages() {
+   const nativeSources = ['main', 'process', 'runtimes', 'pcsetup', 'save_import']
+     .map(name => read('../src-tauri/src/' + name + '.rs')).join('\n')
+   for (const message of [
+-    "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.",
++    "The NVIDIA shader heap profile is configured for vodka.exe. The actual heap size is not verified.",
+     "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.",
+     "Downloading official archive",
+     "Verifying archive files",
