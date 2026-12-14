@@ -1,0 +1,2132 @@
+diff --git a/launcher/package.json b/launcher/package.json
+index b60dc28..2385870 100644
+--- a/launcher/package.json
++++ b/launcher/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "larp-launcher",
+-  "version": "0.7.0",
++  "version": "0.7.1",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/launcher/src/backend-text.ts b/launcher/src/backend-text.ts
+index 78d4cd4..330c469 100644
+--- a/launcher/src/backend-text.ts
++++ b/launcher/src/backend-text.ts
+@@ -3,6 +3,7 @@ import { getLanguage, t } from './i18n'
+ // The native launcher sends these formatted status strings over IPC. Localize
+ // known messages for display only; the diagnostic log still receives the original.
+ const formattedMessages: readonly [RegExp, string][] = [
++  [/^VODKA could not resolve the import (\S+) \(0xC0000409\)\. See launcher\.log for details\.$/, 'VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.'],
+   [/^containers\s+scanning for shaders \(files scanned: (\d+), unique shaders: (\d+), processed: (\d+)\)$/i, '{0} files scanned · {1} shaders found · {2} processed'],
+   [/^This build needs an x86-64-v3 CPU\. Unavailable features: ([A-Z0-9., ]+)\.$/, 'This build needs an x86-64-v3 CPU. Unavailable features: {0}.'],
+   [/^Custom, up to (\d+) GB\.$/, 'Custom, up to {0} GB.'],
+@@ -21,7 +22,8 @@ const formattedMessages: readonly [RegExp, string][] = [
+   [/^Fetching checksums for v([^\s]+)…$/, 'Fetching checksums for v{0}…'],
+   [/^Downloading VODKA v([^\s]+)…$/, 'Downloading VODKA v{0}…'],
+   [/^Installing VODKA v([^\s]+)…$/, 'Installing VODKA v{0}…'],
+-  [/^Updated to v([^\s]+) — restarting VODKA…$/, 'Updated to v{0} — restarting VODKA…'],
++  // As `updater.rs` sends it: an ASCII hyphen and three dots.
++  [/^Installed v([^\s]+) - restarting VODKA\.\.\.$/, 'Updated to v{0} — restarting VODKA…'],
+   [/^Verifying (.+)$/, 'Verifying {0}'],
+   [/^System managed, but only ([\d.]+) GB free on (.+?) — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455\.$/, "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455."],
+   [/^Custom and small \(up to (\d+) GB; commit limit ~(\d+) GB\)\. The game and shader compiler can crash with os error 1455 \/ 0xC0000409 when commit runs out\.$/, "Custom and small (up to {0} GB; commit limit ~{1} GB). The game and shader compiler can crash with os error 1455 / 0xC0000409 when commit runs out."],
+@@ -30,7 +32,8 @@ const formattedMessages: readonly [RegExp, string][] = [
+   [/^Found (\d+) unrecognized extra file\(s\) in shader-replace\. Clean them so only VODKA's shipped shaders remain\.$/, "Found {0} unrecognized extra file(s) in shader-replace. Clean them so only VODKA's shipped shaders remain."],
+   [/^Clean \((\d+) VODKA shader files, no foreign shader packs\)\.$/, "Clean ({0} VODKA shader files, no foreign shader packs)."],
+   [/^Removed (\d+) foreign file\(s\) from shader-replace\. Run Prepare Shaders once if needed\.$/, "Removed {0} foreign file(s) from shader-replace. Run Prepare Shaders once if needed."],
+-  [/^Downloading (.+)$/, "Downloading {0}"],
++  // A file name only. `Downloading x: cause` is an updater error chain, not a progress line.
++  [/^Downloading ([^:]+)$/, "Downloading {0}"],
+   [/^SHA-256 mismatch: (.+) does not match a file for (.+)$/, "SHA-256 mismatch: {0} does not match a file for {1}"],
+   [/^SHA-256 mismatch for (.+)\. Expected (.+), received (.+)$/, "SHA-256 mismatch for {0}. Expected {1}, received {2}"],
+   [/^Select an existing \.(ini|dll) file$/, 'Select an existing .{0} file'],
+@@ -43,7 +46,16 @@ const formattedMessages: readonly [RegExp, string][] = [
+ ]
+ 
+ export function backendText(source: string): string {
++  // Keep the launcher's initial label in every language until the scan reports counters.
++  if (/^containers\s+scanning for shaders$/i.test(source)) {
++    return t('Scanning game shader archives (~1–2 min on first pass)…')
++  }
+   if (getLanguage() === 'en') return source
++  // The expected directory can contain parentheses and is only shown here.
++  const missingShaders = /^Missing 'shader-replace' folder next to vodka\.exe \((.+)\)\. Extract the full vodka-win64\.zip archive \(including the shader-replace folder\) into one folder, not just the \.exe files\.$/.exec(source)
++  if (missingShaders) {
++    return t('Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.') + ' (' + missingShaders[1] + ')'
++  }
+   const singleKey = /^([A-Za-z0-9_]+) accepts only one key\. Remove extra bindings before saving\.$/.exec(source)
+   if (singleKey) return t('{0}: {1}', singleKey[1], t('Keep only one key for this action.'))
+   if (/^Could not read a valid header from .*\. Check the game folder and verify the executable\.$/.test(source)) {
+diff --git a/launcher/src/controls.ts b/launcher/src/controls.ts
+index b6f08ff..ee9018a 100644
+--- a/launcher/src/controls.ts
++++ b/launcher/src/controls.ts
+@@ -375,6 +375,13 @@ export const autoCenterOptions: SegmentedOption[] = [
+   { value: 'on', label: 'Stock' },
+ ]
+ 
++// This changes how on-foot bindings are interpreted. It has no key capture.
++export const autoPadLayoutControl = {
++  key: 'autoPadLayout',
++  label: 'Automatic controller layout',
++  description: 'Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.',
++} as const
++
+ export const keybindGroups: KeybindGroupMeta[] = [
+   {
+     title: 'Native PC Actions',
+diff --git a/launcher/src/locales/ar.ts b/launcher/src/locales/ar.ts
+index d078be3..50933e8 100644
+--- a/launcher/src/locales/ar.ts
++++ b/launcher/src/locales/ar.ts
+@@ -8,6 +8,9 @@ export default {
+   "HDR10 output": "إخراج HDR10",
+   "HDR paper white (nits)": "أبيض الورق HDR (نت)",
+   "HDR peak brightness (nits)": "ذروة سطوع HDR (نت)",
++  "Automatic controller layout": "تخطيط وحدة التحكم التلقائي",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "يطابق مفاتيح التحكم أثناء السير مع تخطيط وحدة التحكم في اللعبة. عطّل هذا الخيار لاستخدام تعيينات الأزرار مباشرةً.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "تغيّرت تعيينات الأزرار على القرص. لم يُحفظ تعديلك. أعد تحميل التعيينات وحاول مجددًا.",
+   "Aircraft Pitch Forward": "خفض مقدمة الطائرة",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "اخفض مقدمة الطائرة. عيّن مفتاحين للتحكم في الميل لاستخدام مفتاحي التقدم والتراجع للتحكم في الدفع.",
+   "Aircraft Pitch Back": "رفع مقدمة الطائرة",
+@@ -33,6 +36,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "تم تعيين بت ملف تعريف ذاكرة المظلات في NVIDIA لـ vodka.exe. لم يتم التحقق من الحجم الفعلي.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "مجلد shader-replace غير موجود بجوار vodka.exe. فك ضغط أرشيف vodka-win64.zip بالكامل، بما فيه مجلد shader-replace، في مجلد واحد.",
+   "Downloading official archive": "جارٍ تنزيل الأرشيف الرسمي",
++  "Verifying SHA-256 checksum…": "جارٍ التحقق من قيمة SHA-256…",
+   "Verifying archive files": "جارٍ التحقق من ملفات الأرشيف",
+   "Installing verified files": "جارٍ تثبيت الملفات التي تم التحقق منها",
+   "Another launcher operation is in progress": "هناك عملية أخرى قيد التنفيذ في المشغّل",
+@@ -272,6 +276,9 @@ export default {
+   "Desired frame rate": "معدل الإطارات المستهدف",
+   "Detecting…": "جارٍ الكشف…",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "تعذّر بدء Direct3D 12 ‏(0x887E0003). تحقّق من Agility SDK وثبّته أو أصلحه عند الحاجة.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "تعذّر على VODKA تهيئة Direct3D 12 ‏({0}). راجع ملف launcher.log للتفاصيل.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "تعذّر على VODKA العثور على الدالة المستوردة ‎{0}‎ (0xC0000409). راجع ملف launcher.log للتفاصيل.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "يتطلب VODKA ميزة الحواجز المحسّنة في Direct3D 12، وهي غير متاحة على معالج الرسومات المحدّد ‏(0x887A0004).",
+   "DirectStorage Cache Cap": "حد التخزين المؤقت لـ DirectStorage",
+   "Disk space for recently loaded game data.": "مساحة القرص المخصصة لبيانات اللعبة المحمّلة مؤخرًا.",
+   "Dismiss": "إغلاق",
+@@ -812,6 +819,8 @@ export default {
+   "Only used with an extra sprint key.": "يُستخدم فقط مع مفتاح إضافي للركض السريع.",
+   "Could not load previous versions. Check your connection and try again.": "تعذّر تحميل الإصدارات السابقة. تحقّق من اتصالك وحاول مجددًا.",
+   "Shader preparation": "تجهيز المظللات",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "اقترب Windows من حد الذاكرة الملتزم بها. خُفّض الحد الأقصى لعدد مهام الترجمة المتزامنة إلى {0}.",
++  "Available RAM is low. Worker limit reduced to {0}.": "ذاكرة RAM المتاحة قليلة. خُفّض الحد الأقصى لعدد مهام الترجمة المتزامنة إلى {0}.",
+   "Shader preparation finished": "اكتمل تجهيز المظللات",
+   "Shader preparation incomplete": "لم يكتمل تجهيز المظللات",
+   "Shader preparation progress": "تقدّم تجهيز المظللات",
+@@ -904,6 +913,7 @@ export default {
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "يتطلب تطبيق ملف تعريف ذاكرة المظلات في NVIDIA موافقة المسؤول. لم يتم التحقق من الحجم الفعلي.",
+   "The files the game checks at start are there.": "الملفات التي تفحصها اللعبة عند بدء التشغيل موجودة.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "تعذّرت على اللعبة قراءة ‎packs.rpf‎. تحقّق من سلامة ملفات اللعبة ثم حاول مرة أخرى.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "قرأت اللعبة أحد إدخالات الأرشيف المضغوطة مرتين، ولم تحصل في كلتا المرتين إلا على أصفار. تحقّق من سلامة ملفات اللعبة وافحص وحدة التخزين.",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "لا يحتوي مجلد shader-replace على ملفات مظللات VODKA. أعد استخراج shader-replace من vodka-win64.zip.",
+   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "يحتوي هذا الكمبيوتر على أكثر من معالج رسومات. قد يشغّل Windows اللعبة على المعالج المدمج، مما قد يسبب بطئًا شديدًا أو تعطلًا مع ظهور الخطأ 0xC0000409.",
+   "Throws equipped throwable while aiming and detonates explosives (G by default).": "يرمي الأداة المجهّزة أثناء التصويب ويفجّر المتفجرات (G افتراضيًا).",
+diff --git a/launcher/src/locales/de.ts b/launcher/src/locales/de.ts
+index 758495b..918721a 100644
+--- a/launcher/src/locales/de.ts
++++ b/launcher/src/locales/de.ts
+@@ -8,6 +8,9 @@ export default {
+   "HDR10 output": "HDR10-Ausgabe",
+   "HDR paper white (nits)": "HDR-Papierweiß (Nits)",
+   "HDR peak brightness (nits)": "HDR-Spitzenhelligkeit (Nits)",
++  "Automatic controller layout": "Automatische Controller-Belegung",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Passt die Tastatursteuerung zu Fuß an die Controller-Belegung im Spiel an. Ausschalten, um die zugewiesenen Tasten direkt zu verwenden.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Die Tastenbelegung auf dem Datenträger hat sich geändert. Deine Änderung wurde nicht gespeichert. Lade die Belegung neu und versuche es erneut.",
+   "Aircraft Pitch Forward": "Flugzeugnase senken",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Senkt die Nase. Belege beide Nickrichtungen, um den Schub mit Vorwärts/Rückwärts zu steuern.",
+   "Aircraft Pitch Back": "Flugzeugnase heben",
+@@ -33,6 +36,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Das NVIDIA-Shader-Heap-Profilbit ist für vodka.exe gesetzt. Die tatsächliche Heap-Größe ist nicht verifiziert.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "Im Ordner von vodka.exe fehlt der Ordner shader-replace. Entpacke das gesamte Archiv vodka-win64.zip einschließlich shader-replace in einen einzigen Ordner.",
+   "Downloading official archive": "Offizielles Archiv wird heruntergeladen",
++  "Verifying SHA-256 checksum…": "SHA-256-Prüfsumme wird geprüft…",
+   "Verifying archive files": "Dateien im Archiv werden geprüft",
+   "Installing verified files": "Geprüfte Dateien werden installiert",
+   "Another launcher operation is in progress": "Im Launcher läuft bereits ein anderer Vorgang",
+@@ -300,6 +304,9 @@ export default {
+   "Desired frame rate": "Zielbildrate",
+   "Detecting…": "Wird erkannt…",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Direct3D 12 konnte nicht starten (0x887E0003). Prüfe das Agility SDK und installiere oder repariere es bei Bedarf.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA konnte Direct3D 12 nicht initialisieren ({0}). Details findest du in launcher.log.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA konnte den Import {0} nicht auflösen (0xC0000409). Details findest du in launcher.log.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA benötigt erweiterte Barrieren in Direct3D 12. Diese sind auf der ausgewählten GPU nicht verfügbar (0x887A0004).",
+   "DirectStorage Cache Cap": "Cache-Limit für DirectStorage",
+   "Disk space for recently loaded game data.": "Speicherplatz auf dem Laufwerk für kürzlich geladene Spieldaten.",
+   "Dismiss notice": "Hinweis schließen",
+@@ -812,6 +819,8 @@ export default {
+   "Only used with an extra sprint key.": "Nur mit zusätzlicher Sprinttaste aktiv.",
+   "Could not load previous versions. Check your connection and try again.": "Frühere Versionen konnten nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.",
+   "Shader preparation": "Shader-Vorbereitung",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows hat fast das Limit für zugesicherten Speicher erreicht. Die Anzahl paralleler Aufgaben ist auf {0} begrenzt.",
++  "Available RAM is low. Worker limit reduced to {0}.": "Wenig Arbeitsspeicher verfügbar. Die Anzahl paralleler Aufgaben ist auf {0} begrenzt.",
+   "Shader preparation finished": "Shader-Vorbereitung abgeschlossen",
+   "Shader preparation incomplete": "Shader-Vorbereitung unvollständig",
+   "Shader preparation progress": "Fortschritt der Shader-Vorbereitung",
+@@ -904,6 +913,7 @@ export default {
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "Das Anwenden des NVIDIA-Shader-Heap-Profils erfordert Administratorrechte. Die tatsächliche Heap-Größe ist nicht verifiziert.",
+   "The files the game checks at start are there.": "Alle Dateien, die das Spiel beim Start prüft, sind vorhanden.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Das Spiel konnte packs.rpf nicht lesen. Überprüfe die Spieldateien und versuche es erneut.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Beim Lesen eines komprimierten Archiveintrags hat das Spiel zweimal nur Nullen erhalten. Überprüfe die Spieldateien und das Laufwerk.",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "Im Ordner shader-replace fehlen die VODKA-Shaderdateien. Entpacke den Ordner shader-replace erneut aus vodka-win64.zip.",
+   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Dieser PC hat mehrere GPUs. Windows könnte das Spiel auf der integrierten GPU starten. Das Spiel läuft dann sehr langsam oder stürzt mit 0xC0000409 ab.",
+   "Throws equipped throwable while aiming and detonates explosives (G by default).": "Wirft beim Zielen den ausgerüsteten Wurfgegenstand und zündet Sprengsätze (Standard: G).",
+diff --git a/launcher/src/locales/es.ts b/launcher/src/locales/es.ts
+index 3ff82b4..c9461d5 100644
+--- a/launcher/src/locales/es.ts
++++ b/launcher/src/locales/es.ts
+@@ -8,6 +8,9 @@ export default {
+   "HDR10 output": "Salida HDR10",
+   "HDR paper white (nits)": "Blanco de referencia HDR (nits)",
+   "HDR peak brightness (nits)": "Brillo máximo HDR (nits)",
++  "Automatic controller layout": "Distribución automática del mando",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapta los controles del teclado a pie a la distribución del mando en el juego. Desactiva esta opción para usar directamente tus asignaciones.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Las asignaciones de teclas han cambiado en el disco. No se ha guardado tu cambio. Vuelve a cargarlas e inténtalo de nuevo.",
+   "Aircraft Pitch Forward": "Bajar el morro",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Baja el morro. Asigna ambas direcciones de cabeceo para controlar el empuje con las teclas de avance y retroceso.",
+   "Aircraft Pitch Back": "Subir el morro",
+@@ -33,6 +36,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "El bit del perfil de memoria de shaders de NVIDIA está configurado para vodka.exe. El tamaño real no está verificado.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "Falta la carpeta shader-replace junto a vodka.exe. Extrae todo el contenido de vodka-win64.zip, incluida la carpeta shader-replace, en una sola carpeta.",
+   "Downloading official archive": "Descargando el archivo comprimido oficial",
++  "Verifying SHA-256 checksum…": "Verificando la suma de verificación SHA-256…",
+   "Verifying archive files": "Verificando el contenido del archivo comprimido",
+   "Installing verified files": "Instalando los archivos verificados",
+   "Another launcher operation is in progress": "Hay otra operación en curso en el lanzador",
+@@ -300,6 +304,9 @@ export default {
+   "Desired frame rate": "FPS objetivo",
+   "Detecting…": "Detectando…",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Direct3D 12 no pudo iniciarse (0x887E0003). Comprueba el Agility SDK e instálalo o repáralo si es necesario.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA no pudo inicializar Direct3D 12 ({0}). Consulta launcher.log para más información.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA no pudo resolver la importación de {0} (0xC0000409). Consulta launcher.log para más información.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA requiere las barreras mejoradas de Direct3D 12, que no están disponibles en la GPU seleccionada (0x887A0004).",
+   "DirectStorage Cache Cap": "Límite de caché de DirectStorage",
+   "Disk space for recently loaded game data.": "Espacio en disco para los datos del juego cargados recientemente.",
+   "Dismiss notice": "Descartar aviso",
+@@ -812,6 +819,8 @@ export default {
+   "Only used with an extra sprint key.": "Solo se usa con una tecla adicional de esprint.",
+   "Could not load previous versions. Check your connection and try again.": "No se pudieron cargar las versiones anteriores. Comprueba tu conexión e inténtalo de nuevo.",
+   "Shader preparation": "Preparación de shaders",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows está cerca del límite de memoria comprometida. Se redujo a {0} el máximo de tareas simultáneas.",
++  "Available RAM is low. Worker limit reduced to {0}.": "Queda poca RAM disponible. Se redujo a {0} el máximo de tareas simultáneas.",
+   "Shader preparation finished": "Preparación de shaders completada",
+   "Shader preparation incomplete": "Preparación de shaders incompleta",
+   "Shader preparation progress": "Progreso de preparación de shaders",
+@@ -904,6 +913,7 @@ export default {
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "La aplicación del perfil de NVIDIA requiere aprobación del administrador. El tamaño real de la memoria de shaders no está verificado.",
+   "The files the game checks at start are there.": "Están presentes los archivos que el juego comprueba al iniciarse.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "El juego no pudo leer packs.rpf. Verifica los archivos del juego y vuelve a intentarlo.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "El juego leyó dos veces una entrada comprimida de un archivo y en ambos casos solo obtuvo ceros. Verifica los archivos del juego y revisa la unidad de almacenamiento.",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "La carpeta shader-replace no contiene shaders de VODKA. Vuelve a extraer shader-replace de vodka-win64.zip.",
+   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Este PC tiene varias GPU. Windows podría ejecutar el juego con la integrada, lo que puede causar mucha lentitud o cierres con el error 0xC0000409.",
+   "Throws equipped throwable while aiming and detonates explosives (G by default).": "Lanza el objeto arrojadizo equipado al apuntar y detona explosivos (G por defecto).",
+diff --git a/launcher/src/locales/fr.ts b/launcher/src/locales/fr.ts
+index 42df4a5..6163f99 100644
+--- a/launcher/src/locales/fr.ts
++++ b/launcher/src/locales/fr.ts
+@@ -10,6 +10,9 @@ export default {
+   "HDR10 output": "Sortie HDR10",
+   "HDR paper white (nits)": "Blanc de référence HDR (nits)",
+   "HDR peak brightness (nits)": "Luminosité maximale HDR (nits)",
++  "Automatic controller layout": "Configuration automatique de la manette",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapte les touches du clavier à pied à la configuration de la manette dans le jeu. Désactivez cette option pour utiliser directement vos raccourcis.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Les commandes ont été modifiées sur le disque. Votre modification n’a pas été enregistrée. Rechargez les commandes et réessayez.",
+   "Aircraft Pitch Forward": "Piquer",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Baisse le nez de l’appareil. Assignez les deux sens du tangage pour régler la poussée avec les touches avancer et reculer.",
+   "Aircraft Pitch Back": "Cabrer",
+@@ -339,6 +342,9 @@ export default {
+   "Detecting…": "Détection…",
+   "Developer/benchmark shortcut — keep Off for normal gameplay to avoid 2–8s single-threaded compile freezes.": "Raccourci développeur/benchmark — laissez désactivé en jeu normal pour éviter des gels de 2–8 s dus à la compilation mono-thread.",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Échec du démarrage de Direct3D 12 (0x887E0003). Vérifiez le SDK Agility et installez-le ou réparez-le si nécessaire.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA n’a pas pu initialiser Direct3D 12 ({0}). Consultez launcher.log pour plus de détails.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA n’a pas pu résoudre l’import de {0} (0xC0000409). Consultez launcher.log pour plus de détails.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA nécessite les barrières améliorées de Direct3D 12, qui ne sont pas disponibles sur le GPU sélectionné (0x887A0004).",
+   "DirectStorage Cache Cap": "Limite du cache DirectStorage",
+   "Disk space for recently loaded game data.": "Espace disque réservé aux données du jeu chargées récemment.",
+   "Dismiss notice": "Fermer la notification",
+@@ -987,6 +993,8 @@ export default {
+   "Only used with an extra sprint key.": "Uniquement avec une touche de sprint supplémentaire.",
+   "Could not load previous versions. Check your connection and try again.": "Impossible de charger les versions précédentes. Vérifiez votre connexion et réessayez.",
+   "Shader preparation": "Préparation des shaders",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows approche de sa limite de mémoire engagée. Le nombre de tâches simultanées est limité à {0}.",
++  "Available RAM is low. Worker limit reduced to {0}.": "Peu de RAM disponible. Le nombre de tâches simultanées est limité à {0}.",
+   "Shader preparation crashed (0xC0000005). Click Prepare Shaders again: finished shaders are kept, so it continues where it stopped. If it keeps crashing, update your GPU driver, set your Windows pagefile to System Managed, and close other heavy apps.": "La préparation des shaders a planté (0xC0000005). Cliquez à nouveau sur « Préparer les shaders » : les shaders terminés sont conservés et l’opération reprend là où elle s’est arrêtée. Si le plantage se reproduit, mettez à jour le pilote graphique, réglez le fichier de pagination Windows sur « Géré par le système » et fermez les autres applications gourmandes.",
+   "Shader preparation finished": "Préparation des shaders terminée",
+   "Shader preparation incomplete": "Préparation des shaders incomplète",
+@@ -1115,6 +1123,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Le bit de profil du tas de shaders NVIDIA est défini pour vodka.exe. La taille réelle du tas n’est pas vérifiée.",
+   "The files the game checks at start are there.": "Les fichiers que le jeu vérifie au démarrage sont présents.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Le jeu n’a pas pu lire packs.rpf. Vérifiez les fichiers du jeu et réessayez.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Le jeu a lu deux fois une entrée compressée d’une archive et n’a obtenu que des zéros à chaque fois. Vérifiez les fichiers du jeu et contrôlez le disque de stockage.",
+   "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).": "Le gamma de l’image, 2,4 au défaut du jeu de 15 (gamma × 0,0533 + 1,6).",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "Le dossier shader-replace ne contient aucun shader de VODKA. Extrayez à nouveau ce dossier depuis vodka-win64.zip.",
+   "The title's graphics preset number; no reader of it was found.": "Le numéro de préréglage graphique du jeu ; aucun lecteur n’a été trouvé.",
+diff --git a/launcher/src/locales/it.ts b/launcher/src/locales/it.ts
+index 0832f4b..a0b5f55 100644
+--- a/launcher/src/locales/it.ts
++++ b/launcher/src/locales/it.ts
+@@ -8,6 +8,9 @@ export default {
+   "HDR10 output": "Uscita HDR10",
+   "HDR paper white (nits)": "Bianco di riferimento HDR (nit)",
+   "HDR peak brightness (nits)": "Luminosità di picco HDR (nit)",
++  "Automatic controller layout": "Layout automatico del controller",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adatta i comandi da tastiera a piedi al layout del controller nel gioco. Disattiva per usare direttamente le tue assegnazioni.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Le assegnazioni dei tasti sono cambiate sul disco. La modifica non è stata salvata. Ricarica le assegnazioni e riprova.",
+   "Aircraft Pitch Forward": "Picchiata",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Abbassa il muso. Assegna entrambi i comandi di beccheggio per regolare la spinta con i tasti avanti e indietro.",
+   "Aircraft Pitch Back": "Cabrata",
+@@ -33,6 +36,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Il bit del profilo heap shader NVIDIA è impostato per vodka.exe. La dimensione effettiva non è verificata.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "Manca la cartella shader-replace accanto a vodka.exe. Estrai l’intero archivio vodka-win64.zip, inclusa la cartella shader-replace, in un’unica cartella.",
+   "Downloading official archive": "Download dell’archivio ufficiale in corso",
++  "Verifying SHA-256 checksum…": "Verifica della somma di controllo SHA-256…",
+   "Verifying archive files": "Verifica dei file dell’archivio in corso",
+   "Installing verified files": "Installazione dei file verificati in corso",
+   "Another launcher operation is in progress": "È già in corso un’altra operazione nel launcher",
+@@ -300,6 +304,9 @@ export default {
+   "Desired frame rate": "Frame rate desiderato",
+   "Detecting…": "Rilevamento…",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Avvio di Direct3D 12 non riuscito (0x887E0003). Controlla Agility SDK e installalo o riparalo se necessario.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA non ha potuto inizializzare Direct3D 12 ({0}). Consulta launcher.log per i dettagli.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA non ha potuto risolvere l’importazione di {0} (0xC0000409). Consulta launcher.log per i dettagli.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA richiede le barriere avanzate di Direct3D 12, che non sono disponibili sulla GPU selezionata (0x887A0004).",
+   "DirectStorage Cache Cap": "Limite cache DirectStorage",
+   "Disk space for recently loaded game data.": "Spazio su disco per i dati di gioco caricati di recente.",
+   "Dismiss notice": "Chiudi avviso",
+@@ -812,6 +819,8 @@ export default {
+   "Only used with an extra sprint key.": "Solo con un tasto aggiuntivo per lo scatto.",
+   "Could not load previous versions. Check your connection and try again.": "Impossibile caricare le versioni precedenti. Controlla la connessione e riprova.",
+   "Shader preparation": "Preparazione shader",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows è vicino al limite di memoria impegnata. Il limite di attività simultanee è sceso a {0}.",
++  "Available RAM is low. Worker limit reduced to {0}.": "La RAM disponibile è scarsa. Il limite di attività simultanee è sceso a {0}.",
+   "Shader preparation finished": "Preparazione shader completata",
+   "Shader preparation incomplete": "Preparazione shader incompleta",
+   "Shader preparation progress": "Avanzamento preparazione shader",
+@@ -904,6 +913,7 @@ export default {
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "L’applicazione del profilo NVIDIA richiede l’autorizzazione dell’amministratore. La dimensione effettiva non è verificata.",
+   "The files the game checks at start are there.": "Sono presenti tutti i file che il gioco controlla all’avvio.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Il gioco non è riuscito a leggere packs.rpf. Verifica i file di gioco e riprova.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Il gioco ha letto due volte una voce compressa di un archivio e ha ottenuto solo zeri entrambe le volte. Verifica i file di gioco e controlla l’unità di archiviazione.",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "La cartella shader-replace non contiene shader di VODKA. Estrai di nuovo shader-replace da vodka-win64.zip.",
+   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Questo PC ha più GPU. Windows potrebbe avviare il gioco con quella integrata, causando forti rallentamenti o crash con errore 0xC0000409.",
+   "Throws equipped throwable while aiming and detonates explosives (G by default).": "Lancia l’oggetto equipaggiato mentre prendi la mira e fa detonare gli esplosivi (G di default).",
+diff --git a/launcher/src/locales/ko.ts b/launcher/src/locales/ko.ts
+index 8d9fb77..f017d67 100644
+--- a/launcher/src/locales/ko.ts
++++ b/launcher/src/locales/ko.ts
+@@ -10,6 +10,9 @@ export default {
+   "HDR10 output": "HDR10 출력",
+   "HDR paper white (nits)": "HDR 기준 백색 밝기 (니트)",
+   "HDR peak brightness (nits)": "HDR 최대 밝기 (니트)",
++  "Automatic controller layout": "컨트롤러 레이아웃 자동 적용",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "도보 이동 시 키보드 조작을 게임 내 컨트롤러 레이아웃에 맞춥니다. 끄면 지정한 키를 그대로 사용합니다.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "디스크의 키 설정이 변경되어 수정 사항을 저장하지 못했습니다. 키 설정을 다시 불러온 후 다시 시도하세요.",
+   "Aircraft Pitch Forward": "기수 내리기",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "기수를 내립니다. 두 피치 방향에 모두 키를 지정하면 전진과 후진 키로 추력을 조절합니다.",
+   "Aircraft Pitch Back": "기수 올리기",
+@@ -300,6 +303,9 @@ export default {
+   "Detecting…": "감지 중…",
+   "Developer/benchmark shortcut — keep Off for normal gameplay to avoid 2–8s single-threaded compile freezes.": "개발자/벤치마크 전용 옵션입니다. 일반 플레이 시 2–8초 단일 스레드 프리징을 방지하려면 끄기를 유지하세요.",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Direct3D 12를 시작할 수 없습니다(0x887E0003). Agility SDK를 확인하고 필요하면 설치하거나 복구하세요.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA에서 Direct3D 12를 초기화하지 못했습니다({0}). 자세한 내용은 launcher.log를 확인하세요.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA에서 가져올 함수 {0}을(를) 찾지 못했습니다(0xC0000409). 자세한 내용은 launcher.log를 확인하세요.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA에 필요한 Direct3D 12 향상된 배리어 기능을 선택한 GPU에서 사용할 수 없습니다(0x887A0004).",
+   "DirectStorage Cache Cap": "DirectStorage 캐시 상한",
+   "Disk space for recently loaded game data.": "최근에 불러온 게임 데이터를 저장할 디스크 공간입니다.",
+   "Dismiss": "닫기",
+@@ -965,6 +971,8 @@ export default {
+   "Only used with an extra sprint key.": "전력 질주 키를 추가한 경우에만 사용합니다.",
+   "Could not load previous versions. Check your connection and try again.": "이전 버전 목록을 불러올 수 없습니다. 연결을 확인하고 다시 시도하세요.",
+   "Shader preparation": "셰이더 준비",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows 메모리 커밋 한도에 가까워져 동시 작업 수를 최대 {0}개로 제한했습니다.",
++  "Available RAM is low. Worker limit reduced to {0}.": "사용 가능한 RAM이 부족해 동시 작업 수를 최대 {0}개로 제한했습니다.",
+   "Shader preparation finished": "셰이더 준비 완료",
+   "Shader preparation incomplete": "셰이더 준비 미완료",
+   "Shader preparation progress": "셰이더 준비 진행률",
+@@ -1092,6 +1100,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe의 NVIDIA 셰이더 힙 프로필 비트가 설정되었습니다. 실제 힙 크기는 확인되지 않았습니다.",
+   "The files the game checks at start are there.": "게임 시작 시 확인하는 필수 파일이 모두 존재합니다.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "게임에서 packs.rpf 파일을 읽지 못했습니다. 게임 파일의 무결성을 확인한 후 다시 시도하세요.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "게임에서 아카이브의 압축된 항목을 두 번 읽었지만 두 번 모두 0만 반환되었습니다. 게임 파일의 무결성을 확인하고 저장 장치를 점검하세요.",
+   "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).": "화면 감마 밝기입니다 (게임 기본값 15 = 감마 2.4, 공식: 값 × 0.0533 + 1.6).",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "shader-replace 폴더에 VODKA 셰이더 파일이 없습니다. vodka-win64.zip에서 shader-replace 폴더의 압축을 다시 푸세요.",
+   "The title's graphics preset number; no reader of it was found.": "게임 내부 그래픽 프리셋 번호입니다 (현재 읽는 코드는 미확인).",
+diff --git a/launcher/src/locales/pl.ts b/launcher/src/locales/pl.ts
+index aa589b6..4527e60 100644
+--- a/launcher/src/locales/pl.ts
++++ b/launcher/src/locales/pl.ts
+@@ -8,6 +8,9 @@ export default {
+   "HDR10 output": "Wyjście HDR10",
+   "HDR paper white (nits)": "Biel odniesienia HDR (nity)",
+   "HDR peak brightness (nits)": "Szczytowa jasność HDR (nity)",
++  "Automatic controller layout": "Automatyczny układ kontrolera",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Dopasowuje sterowanie klawiaturą podczas chodzenia do układu kontrolera w grze. Wyłącz, aby używać przypisanych klawiszy bez zmian.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Przypisania klawiszy na dysku uległy zmianie. Nie zapisano Twojej zmiany. Wczytaj przypisania ponownie i spróbuj jeszcze raz.",
+   "Aircraft Pitch Forward": "Opuść dziób",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Opuszcza dziób. Przypisz oba kierunki pochylenia, aby sterować ciągiem za pomocą klawiszy ruchu do przodu i do tyłu.",
+   "Aircraft Pitch Back": "Unieś dziób",
+@@ -33,6 +36,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Bit profilu sterty shaderów NVIDIA jest ustawiony dla vodka.exe. Rzeczywisty rozmiar nie został zweryfikowany.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "W katalogu z plikiem vodka.exe brakuje folderu shader-replace. Wypakuj całe archiwum vodka-win64.zip wraz z folderem shader-replace do jednego katalogu.",
+   "Downloading official archive": "Pobieranie oficjalnego archiwum",
++  "Verifying SHA-256 checksum…": "Weryfikowanie sumy kontrolnej SHA-256…",
+   "Verifying archive files": "Weryfikowanie plików w archiwum",
+   "Installing verified files": "Instalowanie zweryfikowanych plików",
+   "Another launcher operation is in progress": "W launcherze trwa już inna operacja",
+@@ -300,6 +304,9 @@ export default {
+   "Desired frame rate": "Docelowa liczba klatek na sekundę",
+   "Detecting…": "Wykrywanie…",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Nie udało się uruchomić Direct3D 12 (0x887E0003). Sprawdź pakiet Agility SDK i w razie potrzeby zainstaluj go lub napraw.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "Nie udało się zainicjować Direct3D 12 w VODKA ({0}). Szczegóły znajdziesz w pliku launcher.log.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA nie może odnaleźć importowanej funkcji {0} (0xC0000409). Szczegóły znajdziesz w pliku launcher.log.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA wymaga rozszerzonych barier Direct3D 12, które są niedostępne na wybranej karcie graficznej (0x887A0004).",
+   "DirectStorage Cache Cap": "Limit pamięci podręcznej DirectStorage",
+   "Disk space for recently loaded game data.": "Miejsce na dysku przeznaczone na ostatnio wczytane dane gry.",
+   "Dismiss notice": "Zamknij powiadomienie",
+@@ -812,6 +819,8 @@ export default {
+   "Only used with an extra sprint key.": "Tylko z dodatkowym klawiszem sprintu.",
+   "Could not load previous versions. Check your connection and try again.": "Nie udało się wczytać poprzednich wersji. Sprawdź połączenie i spróbuj ponownie.",
+   "Shader preparation": "Przygotowanie shaderów",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "System Windows zbliża się do limitu zadeklarowanej pamięci. Limit równoległych zadań zmniejszono do {0}.",
++  "Available RAM is low. Worker limit reduced to {0}.": "Mało dostępnej pamięci RAM. Limit równoległych zadań zmniejszono do {0}.",
+   "Shader preparation finished": "Ukończono przygotowywanie shaderów",
+   "Shader preparation incomplete": "Nie ukończono przygotowywania shaderów",
+   "Shader preparation progress": "Postęp przygotowywania shaderów",
+@@ -904,6 +913,7 @@ export default {
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "Zastosowanie profilu NVIDIA wymaga zgody administratora. Rzeczywisty rozmiar sterty shaderów nie został zweryfikowany.",
+   "The files the game checks at start are there.": "Znaleziono pliki sprawdzane przy uruchamianiu gry.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Gra nie mogła odczytać pliku packs.rpf. Sprawdź spójność plików gry i spróbuj ponownie.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Gra dwukrotnie odczytała skompresowany wpis w archiwum i za każdym razem otrzymała same zera. Sprawdź spójność plików gry i stan dysku.",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "W folderze shader-replace nie ma shaderów VODKA. Ponownie wypakuj folder shader-replace z archiwum vodka-win64.zip.",
+   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Komputer ma kilka kart graficznych. Windows może uruchomić grę na zintegrowanej karcie, co grozi bardzo niską wydajnością lub awariami z błędem 0xC0000409.",
+   "Throws equipped throwable while aiming and detonates explosives (G by default).": "Podczas celowania pozwala rzucić wybranym przedmiotem lub zdetonować materiały wybuchowe (domyślnie G).",
+diff --git a/launcher/src/locales/pt-BR.ts b/launcher/src/locales/pt-BR.ts
+index c66aa6e..d94f66a 100644
+--- a/launcher/src/locales/pt-BR.ts
++++ b/launcher/src/locales/pt-BR.ts
+@@ -8,6 +8,9 @@ export default {
+   "HDR10 output": "Saída HDR10",
+   "HDR paper white (nits)": "Branco de referência HDR (nits)",
+   "HDR peak brightness (nits)": "Brilho máximo HDR (nits)",
++  "Automatic controller layout": "Layout automático do controle",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapta os comandos do teclado a pé ao layout do controle no jogo. Desative para usar diretamente as teclas que você atribuiu.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "As atribuições de teclas foram alteradas no disco. Sua alteração não foi salva. Recarregue as atribuições e tente novamente.",
+   "Aircraft Pitch Forward": "Baixar o nariz",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Baixa o nariz da aeronave. Atribua os dois sentidos de arfagem para controlar a potência com as teclas de avançar e recuar.",
+   "Aircraft Pitch Back": "Levantar o nariz",
+@@ -33,6 +36,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "O bit do perfil de heap de shaders NVIDIA está definido para vodka.exe. O tamanho real não foi verificado.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "A pasta shader-replace não está ao lado de vodka.exe. Extraia todo o conteúdo de vodka-win64.zip, incluindo a pasta shader-replace, em uma única pasta.",
+   "Downloading official archive": "Baixando o arquivo compactado oficial",
++  "Verifying SHA-256 checksum…": "Verificando a soma de verificação SHA-256…",
+   "Verifying archive files": "Verificando os arquivos do pacote",
+   "Installing verified files": "Instalando os arquivos verificados",
+   "Another launcher operation is in progress": "Há outra operação em andamento no launcher",
+@@ -300,6 +304,9 @@ export default {
+   "Desired frame rate": "FPS desejados",
+   "Detecting…": "Detectando…",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Falha ao iniciar o Direct3D 12 (0x887E0003). Verifique o Agility SDK e instale ou repare o pacote se necessário.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "O VODKA não conseguiu inicializar o Direct3D 12 ({0}). Consulte o arquivo launcher.log para mais detalhes.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "O VODKA não conseguiu resolver a importação de {0} (0xC0000409). Consulte o arquivo launcher.log para mais detalhes.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "O VODKA requer as barreiras aprimoradas do Direct3D 12, que não estão disponíveis na GPU selecionada (0x887A0004).",
+   "DirectStorage Cache Cap": "Limite do cache do DirectStorage",
+   "Disk space for recently loaded game data.": "Espaço em disco para dados do jogo carregados recentemente.",
+   "Dismiss notice": "Dispensar aviso",
+@@ -812,6 +819,8 @@ export default {
+   "Only used with an extra sprint key.": "Usado apenas com uma tecla extra de corrida.",
+   "Could not load previous versions. Check your connection and try again.": "Não foi possível carregar as versões anteriores. Verifique a conexão e tente novamente.",
+   "Shader preparation": "Preparação de shaders",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "O Windows está perto do limite de memória comprometida. O limite de tarefas simultâneas caiu para {0}.",
++  "Available RAM is low. Worker limit reduced to {0}.": "Há pouca RAM disponível. O limite de tarefas simultâneas caiu para {0}.",
+   "Shader preparation finished": "Preparação de shaders concluída",
+   "Shader preparation incomplete": "Preparação de shaders incompleta",
+   "Shader preparation progress": "Progresso da preparação de shaders",
+@@ -904,6 +913,7 @@ export default {
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "Aplicar o perfil NVIDIA requer aprovação do administrador. O tamanho real do heap de shaders não foi verificado.",
+   "The files the game checks at start are there.": "Todos os arquivos que o jogo verifica ao iniciar estão presentes.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "O jogo não conseguiu ler packs.rpf. Verifique os arquivos do jogo e tente novamente.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "O jogo leu uma entrada compactada de um arquivo duas vezes e obteve apenas zeros em ambas as leituras. Verifique a integridade dos arquivos do jogo e confira a unidade de armazenamento.",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "A pasta shader-replace não contém shaders do VODKA. Extraia a pasta shader-replace de vodka-win64.zip novamente.",
+   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Este PC tem mais de uma GPU. O Windows pode executar o jogo na GPU integrada, o que pode causar muita lentidão ou travamentos com o erro 0xC0000409.",
+   "Throws equipped throwable while aiming and detonates explosives (G by default).": "Ao mirar, arremessa o item equipado. Também detona explosivos (G por padrão).",
+diff --git a/launcher/src/locales/ru.ts b/launcher/src/locales/ru.ts
+index 40dc830..98b3b73 100644
+--- a/launcher/src/locales/ru.ts
++++ b/launcher/src/locales/ru.ts
+@@ -9,6 +9,9 @@ export default {
+   "HDR10 output": "Вывод HDR10",
+   "HDR paper white (nits)": "Опорный белый HDR (нит)",
+   "HDR peak brightness (nits)": "Пиковая яркость HDR (нит)",
++  "Automatic controller layout": "Автоматическая раскладка геймпада",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Подстраивает клавиши при передвижении пешком под раскладку геймпада в игре. Отключите, чтобы использовать свои назначения напрямую.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Назначения клавиш на диске изменились. Ваша правка не сохранена. Загрузите назначения заново и повторите попытку.",
+   "Aircraft Pitch Forward": "Опустить нос",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Опускает нос. Назначьте обе клавиши тангажа, чтобы управлять тягой клавишами движения вперёд и назад.",
+   "Aircraft Pitch Back": "Поднять нос",
+@@ -314,6 +317,9 @@ export default {
+   "Detecting…": "Определение…",
+   "Developer/benchmark shortcut — keep Off for normal gameplay to avoid 2–8s single-threaded compile freezes.": "Режим для разработки и тестов. При обычной игре отключите его, чтобы избежать зависаний на 2–8 с при однопоточной компиляции.",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Не удалось запустить Direct3D 12 (0x887E0003). Проверьте Agility SDK и при необходимости установите или восстановите его.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA не удалось инициализировать Direct3D 12 ({0}). Подробности см. в файле launcher.log.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA не удалось найти импортируемую функцию {0} (0xC0000409). Подробности см. в файле launcher.log.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "Для VODKA нужны расширенные барьеры Direct3D 12, которые недоступны на выбранном графическом процессоре (0x887A0004).",
+   "DirectStorage Cache Cap": "Лимит кэша DirectStorage",
+   "DirectStorage cache cap is too large": "Слишком большой лимит кэша DirectStorage",
+   "Disk space for recently loaded game data.": "Место на диске для недавно загруженных игровых данных.",
+@@ -994,6 +1000,8 @@ export default {
+   "Only used with an extra sprint key.": "Только для дополнительной клавиши спринта.",
+   "Could not load previous versions. Check your connection and try again.": "Не удалось загрузить список прошлых версий. Проверьте подключение и повторите попытку.",
+   "Shader preparation": "Подготовка шейдеров",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows близка к пределу выделения памяти. Лимит параллельных задач снижен до {0}.",
++  "Available RAM is low. Worker limit reduced to {0}.": "Мало свободной оперативной памяти. Лимит параллельных задач снижен до {0}.",
+   "Shader preparation crashed (0xC0000005). Click Prepare Shaders again: finished shaders are kept, so it continues where it stopped. If it keeps crashing, update your GPU driver, set your Windows pagefile to System Managed, and close other heavy apps.": "Подготовка шейдеров прервана (0xC0000005). Нажмите «Подготовить шейдеры», чтобы продолжить с сохранённого места. При повторном сбое обновите драйвер видеокарты, доверьте размер файла подкачки Windows и закройте программы, расходующие много памяти.",
+   "Shader preparation finished": "Подготовка шейдеров завершена",
+   "Shader preparation incomplete": "Подготовка шейдеров не завершена",
+@@ -1129,6 +1137,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "Бит профиля памяти шейдеров NVIDIA установлен для vodka.exe. Фактический размер не проверен.",
+   "The files the game checks at start are there.": "Файлы, которые игра проверяет при запуске, на месте.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Игра не смогла прочитать файл packs.rpf. Проверьте целостность файлов игры и повторите попытку.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Игра дважды прочитала сжатую запись в архиве и оба раза получила только нули. Проверьте целостность файлов игры и состояние накопителя.",
+   "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).": "Гамма изображения. При значении 15 по умолчанию она равна 2,4 (параметр × 0,0533 + 1,6).",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "В папке shader-replace нет шейдеров VODKA. Заново извлеките папку из vodka-win64.zip.",
+   "The title's graphics preset number; no reader of it was found.": "Номер графического профиля игры. Использование параметра не обнаружено.",
+diff --git a/launcher/src/locales/tr.ts b/launcher/src/locales/tr.ts
+index 90bebd4..77b5f1b 100644
+--- a/launcher/src/locales/tr.ts
++++ b/launcher/src/locales/tr.ts
+@@ -8,6 +8,9 @@ export default {
+   "HDR10 output": "HDR10 çıkışı",
+   "HDR paper white (nits)": "HDR referans beyazı (nit)",
+   "HDR peak brightness (nits)": "HDR tepe parlaklığı (nit)",
++  "Automatic controller layout": "Otomatik kontrolcü düzeni",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Yaya klavye kontrollerini oyundaki kontrolcü düzenine uyarlar. Kendi tuş atamalarınızı doğrudan kullanmak için kapatın.",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Diskteki tuş atamaları değişti. Düzenlemeniz kaydedilmedi. Atamaları yeniden yükleyip tekrar deneyin.",
+   "Aircraft Pitch Forward": "Burnu aşağı indir",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "Burnu aşağı indirir. İleri ve geri tuşlarıyla gazı ayarlamak için her iki yunuslama yönüne de tuş atayın.",
+   "Aircraft Pitch Back": "Burnu yukarı kaldır",
+@@ -33,6 +36,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe için NVIDIA shader heap profil biti ayarlandı. Gerçek boyut doğrulanmadı.",
+   "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.": "vodka.exe ile aynı dizinde shader-replace klasörü eksik. vodka-win64.zip arşivinin tamamını shader-replace klasörüyle birlikte tek bir klasöre çıkarın.",
+   "Downloading official archive": "Resmî arşiv indiriliyor",
++  "Verifying SHA-256 checksum…": "SHA-256 sağlama toplamı doğrulanıyor…",
+   "Verifying archive files": "Arşivdeki dosyalar doğrulanıyor",
+   "Installing verified files": "Doğrulanan dosyalar yükleniyor",
+   "Another launcher operation is in progress": "Başlatıcıda başka bir işlem sürüyor",
+@@ -272,6 +276,9 @@ export default {
+   "Desired frame rate": "Hedef kare hızı",
+   "Detecting…": "Algılanıyor…",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Direct3D 12 başlatılamadı (0x887E0003). Agility SDK’yı kontrol edin ve gerekirse kurun veya onarın.",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA, Direct3D 12’yi başlatamadı ({0}). Ayrıntılar için launcher.log dosyasına bakın.",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA, içe aktarılan {0} işlevini bulamadı (0xC0000409). Ayrıntılar için launcher.log dosyasına bakın.",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA için gereken Direct3D 12 gelişmiş bariyerleri seçili GPU’da kullanılamıyor (0x887A0004).",
+   "DirectStorage Cache Cap": "DirectStorage önbellek sınırı",
+   "Disk space for recently loaded game data.": "Yakın zamanda yüklenen oyun verileri için ayrılan disk alanı.",
+   "Dismiss": "Kapat",
+@@ -812,6 +819,8 @@ export default {
+   "Only used with an extra sprint key.": "Yalnızca ek bir depar tuşuyla kullanılır.",
+   "Could not load previous versions. Check your connection and try again.": "Önceki sürümler yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.",
+   "Shader preparation": "Shader hazırlığı",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows, bellek ayırma sınırına yaklaştı. Eş zamanlı görev sayısı en fazla {0} olacak şekilde sınırlandı.",
++  "Available RAM is low. Worker limit reduced to {0}.": "Kullanılabilir RAM azaldı. Eş zamanlı görev sayısı en fazla {0} olacak şekilde sınırlandı.",
+   "Shader preparation finished": "Shader hazırlığı tamamlandı",
+   "Shader preparation incomplete": "Shader hazırlığı tamamlanmadı",
+   "Shader preparation progress": "Shader hazırlama ilerlemesi",
+@@ -904,6 +913,7 @@ export default {
+   "NVIDIA shader heap profile application needs administrator approval. The actual heap size is not verified.": "NVIDIA profilini uygulamak için yönetici onayı gerekir. Gerçek shader heap boyutu doğrulanmadı.",
+   "The files the game checks at start are there.": "Oyunun açılışta denetlediği dosyalar mevcut.",
+   "The game could not read packs.rpf. Verify your game files and try again.": "Oyun packs.rpf dosyasını okuyamadı. Oyun dosyalarını doğrulayıp tekrar deneyin.",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Oyun, arşivdeki sıkıştırılmış bir kaydı iki kez okudu ve her iki seferde de yalnızca sıfırlar aldı. Oyun dosyalarını doğrulayın ve depolama sürücüsünü kontrol edin.",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "shader-replace klasöründe VODKA shader dosyası yok. shader-replace klasörünü vodka-win64.zip arşivinden yeniden çıkarın.",
+   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Bu bilgisayarda birden fazla GPU var. Windows oyunu entegre GPU'da çalıştırabilir. Bu durumda oyun çok yavaş çalışabilir veya 0xC0000409 hatasıyla çökebilir.",
+   "Throws equipped throwable while aiming and detonates explosives (G by default).": "Nişan alırken seçili nesneyi fırlatır ve patlayıcıları tetikler (varsayılan: G).",
+diff --git a/launcher/src/locales/zh-CN.ts b/launcher/src/locales/zh-CN.ts
+index 03784ec..14e07d7 100644
+--- a/launcher/src/locales/zh-CN.ts
++++ b/launcher/src/locales/zh-CN.ts
+@@ -9,6 +9,9 @@ export default {
+   "HDR10 output": "HDR10 输出",
+   "HDR paper white (nits)": "HDR 参考白亮度（尼特）",
+   "HDR peak brightness (nits)": "HDR 峰值亮度（尼特）",
++  "Automatic controller layout": "自动匹配手柄布局",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "使步行时的键盘操作与游戏内的手柄布局一致。关闭后将直接使用你设置的按键绑定。",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁盘上的按键绑定已更改。你的修改未保存。请重新加载后再试。",
+   "Aircraft Pitch Forward": "机头下俯",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "压低机头。为两个俯仰方向都绑定按键后，即可用前进和后退键控制油门。",
+   "Aircraft Pitch Back": "机头上仰",
+@@ -296,6 +299,9 @@ export default {
+   "Detecting…": "正在检测…",
+   "Developer/benchmark shortcut — keep Off for normal gameplay to avoid 2–8s single-threaded compile freezes.": "仅用于开发或跑分。正常游玩时请关闭，以免单线程编译导致 2–8 秒卡顿。",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Direct3D 12 启动失败 (0x887E0003)。请检查 Agility SDK，必要时进行安装或修复。",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA 无法初始化 Direct3D 12 ({0})。详情请查看 launcher.log。",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA 无法解析导入的函数 {0} (0xC0000409)。详情请查看 launcher.log。",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA 需要 Direct3D 12 增强型屏障功能，所选 GPU 无法使用此功能 (0x887A0004)。",
+   "DirectStorage Cache Cap": "DirectStorage 缓存上限",
+   "Disk space for recently loaded game data.": "用于缓存最近加载的游戏数据的磁盘空间。",
+   "Dismiss": "关闭",
+@@ -953,6 +959,8 @@ export default {
+   "Only used with an extra sprint key.": "仅在设置额外冲刺键后生效。",
+   "Could not load previous versions. Check your connection and try again.": "无法加载历史版本。请检查网络连接后重试。",
+   "Shader preparation": "着色器准备",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows 即将达到内存提交上限。并行任务上限已降至 {0}。",
++  "Available RAM is low. Worker limit reduced to {0}.": "可用内存不足。并行任务上限已降至 {0}。",
+   "Shader preparation finished": "着色器准备完成",
+   "Shader preparation incomplete": "着色器准备未完成",
+   "Shader preparation progress": "着色器准备进度",
+@@ -1079,6 +1087,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe 的 NVIDIA 着色器堆配置位已设置，实际堆容量未经验证。",
+   "The files the game checks at start are there.": "游戏启动时所需检查的文件均已找到。",
+   "The game could not read packs.rpf. Verify your game files and try again.": "游戏无法读取 packs.rpf。请验证游戏文件的完整性后重试。",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "游戏两次读取归档文件中的同一压缩条目时，读到的数据均为零。请验证游戏文件的完整性并检查存储驱动器。",
+   "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).": "调整画面的伽马。游戏默认设置为 15，对应伽马 2.4（设置值 × 0.0533 + 1.6）。",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "shader-replace 中没有 VODKA 着色器文件。请从 vodka-win64.zip 重新解压该文件夹。",
+   "The title's graphics preset number; no reader of it was found.": "游戏的图形预设编号，尚未发现读取此值的代码。",
+diff --git a/launcher/src/locales/zh-TW.ts b/launcher/src/locales/zh-TW.ts
+index b1d59b9..13bd589 100644
+--- a/launcher/src/locales/zh-TW.ts
++++ b/launcher/src/locales/zh-TW.ts
+@@ -10,6 +10,9 @@ export default {
+   "HDR10 output": "HDR10 輸出",
+   "HDR paper white (nits)": "HDR 參考白亮度（尼特）",
+   "HDR peak brightness (nits)": "HDR 峰值亮度（尼特）",
++  "Automatic controller layout": "自動套用控制器配置",
++  "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "讓步行時的鍵盤操作符合遊戲中的控制器配置。關閉後將直接使用你設定的按鍵綁定。",
++  "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁碟上的按鍵綁定已變更。你的修改尚未儲存。請重新載入後再試。",
+   "Aircraft Pitch Forward": "機頭下俯",
+   "Lower the nose. Bind both pitch directions to use forward/back for throttle.": "壓低機頭。為兩個俯仰方向都綁定按鍵後，即可用前進和後退鍵控制油門。",
+   "Aircraft Pitch Back": "機頭上仰",
+@@ -306,6 +309,9 @@ export default {
+   "Detecting…": "正在檢測…",
+   "Developer/benchmark shortcut — keep Off for normal gameplay to avoid 2–8s single-threaded compile freezes.": "僅用於開發或跑分。正常遊玩時請關閉，以免單執行緒編譯導致 2–8 秒卡頓。",
+   "Direct3D 12 failed to start (0x887E0003). Check the Agility SDK and install or repair it if needed.": "Direct3D 12 啟動失敗 (0x887E0003)。請檢查 Agility SDK，必要時安裝或修復。",
++  "VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.": "VODKA 無法初始化 Direct3D 12 ({0})。詳情請查看 launcher.log。",
++  "VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.": "VODKA 無法解析匯入的函式 {0} (0xC0000409)。詳情請查看 launcher.log。",
++  "VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).": "VODKA 需要 Direct3D 12 增強型屏障功能，所選 GPU 無法使用此功能 (0x887A0004)。",
+   "DirectStorage Cache Cap": "DirectStorage 快取上限",
+   "Disk space for recently loaded game data.": "用來快取最近載入的遊戲資料的磁碟空間。",
+   "Dismiss": "關閉",
+@@ -979,6 +985,8 @@ export default {
+   "Only used with an extra sprint key.": "僅在設定額外衝刺鍵後生效。",
+   "Could not load previous versions. Check your connection and try again.": "無法載入歷史版本。請檢查網路連線後再試一次。",
+   "Shader preparation": "著色器準備",
++  "Windows is near its commit limit. Worker limit reduced to {0}.": "Windows 即將達到記憶體認可上限。平行工作數上限已降至 {0}。",
++  "Available RAM is low. Worker limit reduced to {0}.": "可用記憶體不足。平行工作數上限已降至 {0}。",
+   "Shader preparation finished": "著色器準備完成",
+   "Shader preparation incomplete": "著色器準備尚未完成",
+   "Shader preparation progress": "著色器準備進度",
+@@ -1108,6 +1116,7 @@ export default {
+   "The NVIDIA shader heap profile bit is set for vodka.exe. The actual heap size is not verified.": "vodka.exe 的 NVIDIA 著色器堆設定旗標已設定，實際堆容量未經驗證。",
+   "The files the game checks at start are there.": "遊戲啟動時所需檢查的檔案均已找到。",
+   "The game could not read packs.rpf. Verify your game files and try again.": "遊戲無法讀取 packs.rpf。請驗證遊戲檔案的完整性後再試一次。",
++  "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "遊戲兩次讀取封存檔中的同一個壓縮項目時，讀到的資料都只有零。請驗證遊戲檔案的完整性並檢查儲存裝置。",
+   "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).": "調整畫面的伽馬。遊戲預設設定為 15，對應伽馬 2.4（設定值 × 0.0533 + 1.6）。",
+   "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.": "shader-replace 中沒有 VODKA 著色器檔案。請從 vodka-win64.zip 重新解壓縮該資料夾。",
+   "The title's graphics preset number; no reader of it was found.": "遊戲的圖形預設編號，尚未發現讀取此值的程式碼。",
+diff --git a/launcher/src/main.ts b/launcher/src/main.ts
+index de96913..eb34670 100644
+--- a/launcher/src/main.ts
++++ b/launcher/src/main.ts
+@@ -16,6 +16,7 @@ import {
+   advancedGroups,
+   advancedOverrideFields,
+   autoCenterOptions,
++  autoPadLayoutControl,
+   automaticSwitchOptions,
+   titleSwitchOff,
+   friendlyDescriptions,
+@@ -139,6 +140,7 @@ let boot: Bootstrap
+ let config: Config
+ let tab: Tab = 'Play'
+ let hardware: Hardware | undefined
++let hardwarePending = true
+ let values: Values = {}
+ let definitions = new Map<string, Definition>()
+ let process: ProcessStatus | undefined
+@@ -190,8 +192,7 @@ let tokensOpen = false
+ let colorSaveTimer: number | undefined
+ const copyFeedback = new WeakMap<HTMLButtonElement, { html: string; timer: number }>()
+ let bindingsState: Bindings | undefined
+-let bindingsPath = ''
+-let bindingsExists = false
++let bindingsSource: BindingsPayload['source'] | undefined
+ let bindingsLoading = false
+ let bindingsError: string | undefined
+ let bindingsSaveTimer: number | undefined
+@@ -246,7 +247,7 @@ function formatTimestamp(): string {
+ }
+ 
+ function compactGpuName(gpu: string | null | undefined): string {
+-  if (!gpu) return hardware ? t('No GPU reported') : t('Detecting…')
++  if (!gpu) return hardwarePending ? t('Detecting…') : t('No GPU reported')
+   return gpu
+     .replace(/\bNVIDIA\s+GeForce\s+/i, '')
+     .replace(/\bAMD\s+Radeon\s+/i, 'Radeon ')
+@@ -275,7 +276,7 @@ function selectedRuntimes() {
+ function frameGenerationOptions(): SegmentedOption[] {
+   const gen = settingValue('frame_generator')
+   const xessNonIntel = gen === 'xess' && !isIntelGpu()
+-  const fsrOnly2x = gen === 'fsr' || gen === 'ditto'
++  const fsrOnly2x = gen === 'fsr' || gen === 'ditto' || (gen === 'default' && vendor(hardware) !== 'unknown' && !isNvidiaGpu())
+   if (!xessNonIntel && !fsrOnly2x) return segmentedTitleControls.frame_generation
+   const reason = fsrOnly2x
+     ? 'FSR Frame Generation supports 2× only.'
+@@ -437,6 +438,8 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string }
+   }
+   if (key === 'frame_generator') {
+     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, or XeSS.') }
++    // Resolve Auto at click time so the generator and multiplier share one save.
++    if (hardwarePending) return { disabled: true, offHint: t('Detecting…') }
+   }
+   if (key === 'useMfgUnlocker') {
+     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to use MFG-Unlocker.') }
+@@ -451,7 +454,8 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string }
+ 
+ function setNotice(text?: unknown, error = false, actions?: NoticeAction[]): void {
+   const primary = actions?.[0]?.action
+-  const recovery = primary === 'notice-open-runtimes' || primary === 'notice-pick-game'
++  const recovery = primary === 'notice-open-runtimes' || primary === 'notice-pick-game' ||
++    (primary === 'open-logs' && actions?.[0]?.primary)
+   // Keep a repeated status from replacing a focused button or scrolling again.
+   if (recovery && notice?.actions?.[0]?.action === primary && notice.text === text) return
+   notice = text === undefined || text === '' ? undefined : { text: String(text), error, actions }
+@@ -459,7 +463,7 @@ function setNotice(text?: unknown, error = false, actions?: NoticeAction[]): voi
+   if (recovery) el('notice')?.scrollIntoView({ block: 'nearest' })
+ }
+ 
+-function refineFailureNotice({ message: raw, startupError }: ProcessStatus): { text: string; actions: NoticeAction[] } {
++function refineFailureNotice({ kind, message: raw, startupError, total }: ProcessStatus): { text: string; actions: NoticeAction[] } {
+   // Keep native crash details in the console. Only the current child's diagnosis
+   // can offer a startup action, never an HRESULT quoted in another message.
+   const logs = { label: 'Open Logs Folder', action: 'open-logs' }
+@@ -469,12 +473,33 @@ function refineFailureNotice({ message: raw, startupError }: ProcessStatus): { t
+       actions: [{ label: 'Open Runtimes', action: 'notice-open-runtimes', primary: true }, logs],
+     }
+   }
++  if (startupError === 'enhancedBarriers') {
++    return {
++      text: 'VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).',
++      actions: [{ ...logs, primary: true }],
++    }
++  }
++  if (startupError && typeof startupError === 'object' && 'd3d12' in startupError) {
++    const code = '0x' + startupError.d3d12.toString(16).toUpperCase().padStart(8, '0')
++    return {
++      text: t('VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.', code),
++      actions: [{ ...logs, primary: true }],
++    }
++  }
+   if (startupError === 'gameBuild') {
+     return {
+       text: 'Unsupported game build. Choose a folder with an unmodified game_scarlett_master.exe from a supported build.',
+       actions: [{ label: 'Choose Folder', action: 'notice-pick-game', primary: true }, logs],
+     }
+   }
++  if (kind === 'shaders' && raw === 'Shader preparation incomplete') {
++    // An empty scan can be retried with another game folder. Skipped shaders
++    // or rejected pipelines alone do not implicate the folder.
++    return {
++      text: raw,
++      actions: total === 0 ? [{ label: 'Choose Folder', action: 'notice-pick-game', primary: true }, logs] : [logs],
++    }
++  }
+   // Refine the backend's diagnosis, never a code embedded in a panic or quoted game output.
+   // In particular, 0xC0000409 alone says nothing about VRAM (#216).
+   const isPagefileOom = /^Windows ran out of virtual memory \/ pagefile/i.test(raw)
+@@ -483,6 +508,19 @@ function refineFailureNotice({ message: raw, startupError }: ProcessStatus): { t
+   if (/internal VODKA error|0xc0000409/i.test(raw) && !isVramOom) {
+     return { text: raw, actions: [logs] }
+   }
++  if (gpuCode) {
++    // Only the canonical Play diagnosis carries a separate removal reason.
++    // Neither a hang nor a reset establishes memory pressure.
++    const reason = kind === 'play'
++      ? /^GPU failure \(0x887A0005\)\. (DXGI_ERROR_DEVICE_HUNG \(0x887A0006\)|DXGI_ERROR_DEVICE_RESET \(0x887A0007\))\.$/.exec(raw)?.[1]
++      : undefined
++    const details = kind === 'play' && !config.launch.gpuCrashDiagnostics
++      ? launchFields.find(field => field.key === 'gpuCrashDiagnostics') : undefined
++    let text = t('GPU failure (0x{0})', gpuCode.toUpperCase())
++    if (reason) text += ' · ' + reason
++    if (details) text += '. ' + [t('Settings'), t('Advanced'), t(details.label)].join(' → ') + '. ' + t(details.description)
++    return { text, actions: [{ ...logs, primary: true }] }
++  }
+   const missingFixes = setupChecks.filter(isBulkSetupFix)
+   const warnings = setupChecks.filter(c => (c.status === 'bad' || c.status === 'warn') && !c.fix)
+ 
+@@ -516,8 +554,8 @@ function refineFailureNotice({ message: raw, startupError }: ProcessStatus): { t
+     }
+   }
+ 
+-  if (gpuCode || isVramOom) {
+-    const prefix = gpuCode ? t('GPU failure (0x{0})', gpuCode.toUpperCase()) : t('Out of video memory')
++  if (isVramOom) {
++    const prefix = t('Out of video memory')
+ 
+     if (missingFixes.length > 0) {
+       const names = missingFixes.map(c => t(c.title)).join(', ')
+@@ -609,16 +647,18 @@ function reportSaveFailure(error: unknown): void {
+   setNotice(error, true)
+ }
+ 
+-function saveConfig(flashLabel?: string, cacheDir?: string): Promise<void> {
++function saveConfig(flashLabel?: string, path?: { key: 'cacheDir' | 'larpExe', value: string }): Promise<void> {
+   const snapshot = structuredClone(config)
+   savingCount++
+   updateSyncPill()
+   const write = configQueue.then(async () => {
+-    // A previous cache edit may still be saving when this snapshot is taken.
+-    // Keep the shared path at its last successful value across unrelated writes.
+-    snapshot.paths.cacheDir = cacheDir ?? config.paths.cacheDir
++    // Resolve these paths when the queued write starts. A failed edit must
++    // never redirect an update or leak into a later, unrelated save.
++    snapshot.paths.cacheDir = config.paths.cacheDir
++    snapshot.paths.larpExe = config.paths.larpExe
++    if (path) snapshot.paths[path.key] = path.value
+     await invoke<void>('save_config', { config: snapshot })
+-    if (cacheDir !== undefined) config.paths.cacheDir = cacheDir
++    if (path) config.paths[path.key] = path.value
+   })
+   configQueue = write
+     .then(() => {
+@@ -675,19 +715,21 @@ function saveTitleSetting(key: string, nextValue: string, label?: string, deboun
+   else values[key] = nextValue
+   pendingSettingWrites[key] = nextValue
+ 
+-  // Clamp 3x/4x down to 2x when switching to a generator that caps this GPU at 2x.
+-  if (key === 'frame_generator' && (nextValue === 'fsr' || nextValue === 'ditto' || (nextValue === 'xess' && !isIntelGpu()))) {
++  // An unidentified GPU may still support DLSS. Preserve its multiplier on Auto.
++  if (key === 'frame_generator' && (nextValue !== 'default' || vendor(hardware) !== 'unknown')) {
+     const fg = settingValue('frame_generation')
+-    if (fg === '3x' || fg === '4x') {
++    if (frameGenerationOptions().some(opt => opt.value === fg && opt.disabled)) {
+       values.frame_generation = '2x'
+       pendingSettingWrites.frame_generation = '2x'
+     }
+   }
+ 
+   const readable = label ?? definitions.get(key)?.label ?? key
+-  const valLabel = key === 'upscaler' && nextValue === 'off' ? t('Game Default (TAAU)')
+-    : nextValue === 'default' ? t('Auto') : formatChoiceLabel(nextValue)
+-  const flashMsg = `${t(readable)}: ${t(valLabel)}`
++  // A default write can mean Off, Borderless or Full depending on the control.
++  const option = segmentedTitleControls[key]?.find(opt => opt.matches?.includes(nextValue) ?? opt.value === nextValue)
++  const valLabel = option ? t(option.label)
++    : titleSwitchOff[key] === nextValue ? t('Off') : formatChoiceLabel(nextValue)
++  const flashMsg = `${t(readable)}: ${valLabel}`
+ 
+   if (debounceMs > 0) {
+     window.clearTimeout(settingFlushTimer)
+@@ -725,7 +767,7 @@ function ingestLogMetrics(line: LogLine): void {
+     updateHeroLiveReadout()
+     updateTopbarLiveChip()
+   }
+-  if (process?.kind === 'shaders' && shaderStats.ingest(text)) updateShaderDrawer()
++  if (process?.active && process.kind === 'shaders' && shaderStats.ingest(text)) updateShaderDrawer()
+ 
+ }
+ 
+@@ -1088,6 +1130,15 @@ function updateShaderDrawer(): void {
+   if (!drawer) return
+   const show = !!process?.active && process.kind === 'shaders'
+   drawer.hidden = !show
++  const limitEl = el('shader-compile-limit')
++  if (limitEl) {
++    const limit = show ? shaderStats.compileLimit : null
++    const notice = !limit ? '' : limit.reason === 'commit'
++      ? t('Windows is near its commit limit. Worker limit reduced to {0}.', limit.workers)
++      : t('Available RAM is low. Worker limit reduced to {0}.', limit.workers)
++    limitEl.hidden = !notice
++    if (limitEl.textContent !== notice) limitEl.textContent = notice
++  }
+   if (!show || !process) return
+ 
+   const msgEl = el('shader-msg')
+@@ -1277,7 +1328,7 @@ function renderXessBannerOnPlay(): string {
+ function renderQuickGraphicsInner(): string {
+   const up = settingValue('upscaler')
+   const fg = settingValue('frame_generation')
+-  const fgOff = fg === 'default' || fg === 'off'
++  const generatorDisabled = getFieldDimState('frame_generator').disabled
+   const gen = settingValue('frame_generator')
+ 
+   const row = (label: string, hint: string, control: string): string => `
+@@ -1310,13 +1361,13 @@ function renderQuickGraphicsInner(): string {
+       )}
+       ${row(
+         t('Frame generation'),
+-        !fgOff && gen === 'xess' && !isIntelGpu()
++        !generatorDisabled && gen === 'xess' && !isIntelGpu()
+           ? t('Intel XeSS runs at 2× on NVIDIA/AMD (3×/4× require Intel Arc).')
+-          : !fgOff && gen === 'fsr'
++          : !generatorDisabled && gen === 'fsr'
+             ? t('AMD FSR inserts 1 generated frame (2×) on any GPU.')
+             : t('Adds extra frames for smoother motion.'),
+         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
+-          renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
++          renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, generatorDisabled),
+       )}
+       ${row(
+         t('FPS cap'),
+@@ -1369,16 +1420,10 @@ function updateFactsBar(): void {
+ }
+ 
+ function renderPlay(): string {
+-  if (!ready) {
+-    return `
+-      <div class="play-stack">
+-        ${renderFirstRunSetup()}
+-        <footer class="facts-bar" id="play-facts">${renderFactsBarInner()}</footer>
+-      </div>`
+-  }
+-
++  // Prepare can run before the data folder is ready for Play.
+   return `
+     <div class="play-stack">
++      ${!ready ? renderFirstRunSetup() : `
+       <section class="live-panel" id="hero-telemetry" aria-label="${tx('Live game stats')}" hidden>
+         <div class="live-stat">
+           <span class="live-stat-label">${tx('Frame rate')}</span>
+@@ -1392,7 +1437,7 @@ function renderPlay(): string {
+           <span class="live-stat-label">${tx('Session')}</span>
+           <span class="live-stat-val" id="telemetry-elapsed">00:00</span>
+         </div>
+-      </section>
++      </section>`}
+         <div class="callout" id="shader-result" hidden>
+           <p class="callout-text" id="shader-result-text" role="status"></p>
+           <button type="button" class="btn sm ghost" data-action="dismiss-shader-result">${tx('Dismiss')}</button>
+@@ -1412,6 +1457,7 @@ function renderPlay(): string {
+           <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="${tx('Shader preparation progress')}">
+             <div class="progress-fill" id="shader-fill"></div>
+           </div>
++          <p class="callout-text" id="shader-compile-limit" role="status" hidden></p>
+           <dl class="shader-counters">
+             <div class="shader-counter"><dt id="shader-counter-label">${tx('Processed')}</dt><dd id="shader-c-translated">—</dd></div>
+             <div class="shader-counter"><dt>${tx('Cached')}</dt><dd id="shader-c-cached">—</dd></div>
+@@ -1420,7 +1466,7 @@ function renderPlay(): string {
+           </dl>
+         </div>
+ 
+-      <section class="quick-card" aria-label="${tx('Quick graphics settings')}">
++      ${ready ? `<section class="quick-card" aria-label="${tx('Quick graphics settings')}">
+         <div class="section-head">
+           <h2 class="section-title">${tx('Quick settings')}</h2>
+           <button type="button" class="link-btn" data-jump-settings="graphics">
+@@ -1428,7 +1474,7 @@ function renderPlay(): string {
+           </button>
+         </div>
+         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
+-      </section>
++      </section>` : ''}
+ 
+       <footer class="facts-bar" id="play-facts">${renderFactsBarInner()}</footer>
+     </div>`
+@@ -1875,30 +1921,37 @@ function mouseButtonToToken(button: number): string | null {
+   }
+ }
+ 
++function bindingPaths() {
++  const { bindings, gameDir, dataDir } = config.paths
++  return { bindingsPath: bindings, gameDir, dataDir }
++}
++
+ function applyBindings(payload: BindingsPayload): void {
+-  bindingsState = payload.bindings
+-  bindingsPath = payload.path
+-  bindingsExists = payload.exists
+-  bindingsError = undefined
++  bindingsState = payload.bindings ?? undefined
++  bindingsSource = payload.source
++  bindingsError = payload.error ?? undefined
+ }
+ 
+ async function refreshBindings(notify = false): Promise<void> {
+   if (bindingsSaveTimer !== undefined) void persistBindings()
++  const pending = bindingsRevision
++  await bindingsQueue
++  if (pending !== bindingsRevision) return
+   const revision = ++bindingsRevision
+   bindingsLoading = true
+   bindingsError = undefined
+   try {
+-    await bindingsQueue
+-    if (revision !== bindingsRevision) return
+-    const payload = await invoke<BindingsPayload>('load_bindings', {
+-      bindingsPath: config.paths.bindings,
+-      gameDir: config.paths.gameDir,
+-    })
++    const payload = await invoke<BindingsPayload>('load_bindings', bindingPaths())
+     if (revision !== bindingsRevision) return
+     applyBindings(payload)
+-    if (notify) setNotice(t('Reloaded bindings.ini from disk.'))
++    if (notify) {
++      if (payload.error) setNotice(payload.error, true)
++      else setNotice(t('Reloaded bindings.ini from disk.'))
++    }
+   } catch (error) {
+     if (revision !== bindingsRevision) return
++    bindingsState = undefined
++    bindingsSource = undefined
+     bindingsError = error instanceof Error ? error.message : String(error)
+     if (notify) setNotice(error, true)
+   } finally {
+@@ -1914,9 +1967,12 @@ async function refreshBindings(notify = false): Promise<void> {
+ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
+   window.clearTimeout(bindingsSaveTimer)
+   bindingsSaveTimer = undefined
+-  if (!bindingsState && !reset) return bindingsQueue
++  if (!bindingsSource || (!bindingsState && !reset)) return bindingsQueue
++  // Queued edits from the same load share the last successfully written
++  // revision. A reload starts a new chain and cannot retarget an older edit.
++  const expected = bindingsSource
+   const revision = ++bindingsRevision
+-  const paths = { bindingsPath: config.paths.bindings, gameDir: config.paths.gameDir }
++  const paths = bindingPaths()
+   const snapshot = reset ? undefined : structuredClone(bindingsState)
+   bindingsLoading = reset
+   if (reset) {
+@@ -1928,17 +1984,31 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
+   updateSyncPill()
+   bindingsQueue = bindingsQueue.then(async () => {
+     const payload = reset
+-      ? await invoke<BindingsPayload>('reset_bindings', paths)
+-      : await invoke<BindingsPayload>('save_bindings', { ...paths, bindings: snapshot })
++      ? await invoke<BindingsPayload>('reset_bindings', { ...paths, expected })
++      : await invoke<BindingsPayload>('save_bindings', { ...paths, expected, bindings: snapshot })
++    Object.assign(expected, payload.source)
+     if (revision !== bindingsRevision) return
+     applyBindings(payload)
+-    if (!config.paths.bindings && payload.path) {
+-      config.paths.bindings = payload.path
++    // A first save may have fallen back to the data folder. Update the label
++    // without redrawing the active controls while the player is editing.
++    const path = el('kb-toolbar-path')
++    if (path) path.title = path.textContent = payload.source.path
++    if (config.paths.bindings !== payload.source.path) {
++      config.paths.bindings = payload.source.path
+       await saveConfig()
+     }
+     if (revision === bindingsRevision) flashSaved(label)
+   }).catch(error => {
+     if (revision !== bindingsRevision) return
++    if (error === 'bindings-changed') {
++      bindingsState = undefined
++      bindingsSource = undefined
++      capturingBind = null
++      bindingsError = t('Bindings changed on disk. Your edit was not saved. Reload and try again.')
++      reportSaveFailure(bindingsError)
++      if (!reset && tab === 'Settings' && settingsTab === 'keybinds') drawSettingsTabContent()
++      return
++    }
+     bindingsError = error instanceof Error ? error.message : String(error)
+     reportSaveFailure(error)
+   }).finally(() => {
+@@ -2181,7 +2251,7 @@ function renderKeybindsTab(): string {
+   return `
+     <div class="kb-toolbar">
+       <div class="kb-toolbar-meta">
+-        <span class="kb-toolbar-path" title="${esc(bindingsPath)}">${esc(bindingsPath || 'bindings.ini')}${bindingsExists ? '' : tx(' (will be created on edit)')}</span>
++        <span id="kb-toolbar-path" class="kb-toolbar-path" title="${esc(bindingsSource?.path ?? '')}">${esc(bindingsSource?.path || 'bindings.ini')}${bindingsSource?.digest ? '' : tx(' (will be created on edit)')}</span>
+         <span class="kb-toolbar-hint">${tx('Click any binding to rebind with keyboard, mouse buttons (LMB–MB5), or scroll wheel. Esc cancels capture.')}</span>
+       </div>
+       <button type="button" class="btn sm ghost" data-action="reload-bindings" title="${tx('Reload bindings.ini from disk')}">
+@@ -2249,6 +2319,8 @@ function renderKeybindsTab(): string {
+         ${renderBindingSwitch('nativeActions', 'Native PC Actions',
+           'Use the game’s keyboard controls for driving and other actions.')}
+ 
++        ${renderBindingSwitch(autoPadLayoutControl.key, autoPadLayoutControl.label, autoPadLayoutControl.description)}
++
+         ${renderBindingSwitch('wheelWeaponSwitch', 'Scroll-Wheel Weapon Switch',
+           'Scroll wheel cycles weapons on foot and items inside the Weapon Wheel (Map zoom and Menus unaffected).')}
+ 
+@@ -2310,6 +2382,7 @@ function drawSettingsTabContent(): void {
+   const resetBtn = el<HTMLButtonElement>('reset-tab-btn')
+   if (resetBtn) {
+     resetBtn.hidden = settingsTab === 'game'
++    resetBtn.disabled = settingsTab === 'keybinds' && (!bindingsSource || bindingsLoading)
+   }
+ 
+   if (settingsTab === 'graphics') {
+@@ -3164,14 +3237,18 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?:
+       syncInput(key === 'mfgUnlocker' ? config.launch.mfgUnlocker : config.paths[key])
+       return false
+     }
+-    if (key === 'bindings' || key === 'gameDir') {
++    // Without a chosen file, the bindings file follows the game and data folders.
++    const reloadBindings = key === 'bindings' || key === 'gameDir' ||
++      (key === 'dataDir' && config.paths.bindings !== bindingsSource?.path)
++    if (reloadBindings) {
+       bindingsRevision++
+       bindingsState = undefined
++      bindingsSource = undefined
+       bindingsLoading = false
+       capturingBind = null
+     }
+     if (key === 'mfgUnlocker') config.launch.mfgUnlocker = value
+-    else if (!edit) config.paths[key] = value
++    else if (!edit && key !== 'larpExe') config.paths[key] = value
+     if (key === 'dataDir') {
+       saveSourcesRequest++
+       saveSources = null
+@@ -3184,7 +3261,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?:
+     setNotice()
+     const label = key === 'mfgUnlocker' ? t('Custom MFG DLL') : pathFields.find(f => f.key === key)?.label
+     if (edit) {
+-      const done = saveConfig(label, value)
++      const done = saveConfig(label, { key: 'cacheDir', value })
+       cacheWrite = { value, done }
+       try {
+         await done
+@@ -3192,6 +3269,8 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?:
+         cacheWrite = undefined
+         if (!cacheEdit) syncInput(config.paths.cacheDir)
+       }
++    } else if (key === 'larpExe') {
++      await saveConfig(label, { key, value })
+     } else await saveConfig(label)
+     saved = true
+     if (edit && (edit !== cacheEdit || revision !== updateRevision)) return false
+@@ -3204,7 +3283,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?:
+         setNotice(t('Data folder changed. Existing saves in "{0}" were not moved — use PC Setup → Import Saves if you want to copy them here.', previous))
+       }
+     }
+-    if (key === 'bindings' || key === 'gameDir') await refreshBindings()
++    if (reloadBindings) await refreshBindings()
+     if (key === 'larpExe') {
+       packages = []
+       runtimesChecked = false
+@@ -3245,9 +3324,7 @@ async function launchProcess(kind: ProcessKind): Promise<void> {
+   if (isBusyProcess() || runtimeBusy || modsBusy || updateInstalling) return
+   if (!pathsReady(kind, pathStates)) return
+   starting = true
+-  resetLiveMetrics(kind)
+   updateChrome()
+-  setNotice()
+ 
+   try {
+     // Blur starts path validation before Play or Prepare gets the click.
+@@ -3263,6 +3340,10 @@ async function launchProcess(kind: ProcessKind): Promise<void> {
+     await flushPendingWrites()
+     if (needsCache && edit !== cacheEdit) return
+     if (revision !== updateRevision || updateInstalling || !pathsReady(kind, pathStates)) return
++    // A rejected blur can finish before this click. Preserve its error and the
++    // previous run's counters until launch passes validation. The first active
++    // status resets the counters for the new child.
++    setNotice()
+     await invoke<void>('start_process', { config, kind, changes: {} })
+   } catch (error) {
+     telemetry.startedAt = null
+@@ -4453,6 +4534,7 @@ function wireEvents(): void {
+         | 'menuMouse'
+         | 'keyboardDriving'
+         | 'nativeActions'
++        | 'autoPadLayout'
+         | 'wheelWeaponSwitch'
+       bindingsState[key] = (target as HTMLInputElement).checked
+       void persistBindings(t('Saved'))
+@@ -4888,7 +4970,10 @@ async function main(): Promise<void> {
+       if (process.active && !wasActive) resetLiveMetrics(process.kind)
+       if (!process.active) {
+         stopping = false
+-        if (process.kind === 'shaders') shaderResult = { interrupted: process.cancelled || process.failed }
++        if (process.kind === 'shaders') {
++          shaderStats.compileLimit = null
++          shaderResult = { interrupted: process.cancelled || process.failed }
++        }
+         telemetry.startedAt = null
+         if (process.failed && process.message) {
+           const refined = refineFailureNotice(process)
+@@ -4896,7 +4981,10 @@ async function main(): Promise<void> {
+         } else {
+           setNotice(process.message, process.failed)
+         }
+-        if (process.kind === 'play') void refreshSettings()
++        if (process.kind === 'play') {
++          void refreshSettings()
++          void refreshBindings()
++        }
+       }
+       updateChrome()
+     }),
+@@ -4960,20 +5048,24 @@ async function main(): Promise<void> {
+   // Keep the Play checklist visible while recommendations load in the background.
+   void refreshSetup()
+ 
+-  void invoke<Hardware>('hardware_info')
+-    .then(result => {
+-      hardware = result
+-      if (tab === 'Play') {
+-        updateFactsBar()
+-        updateQuickGraphics()
+-      } else if (tab === 'Settings') {
+-        drawSettingsTabContent()
+-      } else if (tab === 'Runtimes') renderPane()
+-      updateChrome()
+-      const meta = el('topbar-meta')
+-      if (meta && tab === 'Play') meta.textContent = getTopbarSubtitle()
+-    })
+-    .catch(error => setNotice(error, true))
++  void detectHardware().catch(error => setNotice(error, true))
++}
++
++async function detectHardware(): Promise<void> {
++  try {
++    hardware = await invoke<Hardware>('hardware_info')
++  } finally {
++    hardwarePending = false
++    if (tab === 'Play') {
++      updateFactsBar()
++      updateQuickGraphics()
++    } else if (tab === 'Settings') {
++      drawSettingsTabContent()
++    } else if (tab === 'Runtimes') renderPane()
++    updateChrome()
++    const meta = el('topbar-meta')
++    if (meta && tab === 'Play') meta.textContent = getTopbarSubtitle()
++  }
+ }
+ 
+ void main().catch(error => {
+diff --git a/launcher/src/shaderStats.ts b/launcher/src/shaderStats.ts
+index fc045a5..02c8788 100644
+--- a/launcher/src/shaderStats.ts
++++ b/launcher/src/shaderStats.ts
+@@ -8,11 +8,24 @@ export class ShaderStats {
+   pipelines: number | null = null
+   skipped: number | null = null
+   compatibility = false
++  compileLimit: { reason: 'commit' | 'ram', workers: number } | null = null
+ 
+   ingest(text: string): boolean {
++    // This is the cap for new work, independent of progress and the size of the worker pool.
++    if (text === 'COMPILE_LIMIT none 0') {
++      this.compileLimit = null
++      return true
++    }
++    const limit = text.match(/^COMPILE_LIMIT (commit|ram) ([12])$/)
++    if (limit) {
++      this.compileLimit = { reason: limit[1] === 'commit' ? 'commit' : 'ram', workers: Number(limit[2]) }
++      return true
++    }
++
+     const prepared = text.match(/^\s*prepared\s+(\d+)\/(\d+) shaders \((\d+) cached, (\d+) newly translated, (\d+) pipelines, (\d+) skipped\)/i)
+     if (prepared) {
+       const [ok, total, cached, translated, pipelines, skipped] = prepared.slice(1).map(Number)
++      this.compileLimit = null
+       this.compatibility = false
+       this.done = ok + skipped
+       this.total = total
+diff --git a/launcher/src/types.ts b/launcher/src/types.ts
+index 7e72a6a..1f58808 100644
+--- a/launcher/src/types.ts
++++ b/launcher/src/types.ts
+@@ -140,7 +140,7 @@ export interface ProcessStatus {
+   total: number | null
+   failed: boolean
+   cancelled: boolean
+-  startupError: 'agility' | 'gameBuild' | null
++  startupError: 'agility' | 'gameBuild' | 'enhancedBarriers' | { d3d12: number } | null
+ }
+ 
+ export interface LogLine {
+@@ -194,15 +194,16 @@ export interface Bindings {
+   keyboardDriving: boolean
+   vehicleAutoCenter: AutoCenterMode
+   nativeActions: boolean
++  autoPadLayout: boolean
+   wheelWeaponSwitch: boolean
+   sprintMode: SprintMode
+   keys: Record<string, string[]>
+ }
+ 
+ export interface BindingsPayload {
+-  path: string
+-  exists: boolean
+-  bindings: Bindings
++  source: { path: string; digest: string | null }
++  bindings: Bindings | null
++  error: string | null
+ }
+ 
+ export interface SetupCheck {
+diff --git a/launcher/tests/bindings.test.mjs b/launcher/tests/bindings.test.mjs
+new file mode 100644
+index 0000000..eb0cd1b
+--- /dev/null
++++ b/launcher/tests/bindings.test.mjs
+@@ -0,0 +1,133 @@
++import assert from 'node:assert/strict'
++import { readFileSync } from 'node:fs'
++import test from 'node:test'
++import { setImmediate as tick } from 'node:timers/promises'
++import { Script } from 'node:vm'
++import ts from 'typescript'
++
++// Run the actual bindings handlers against a simulated read-only game folder.
++const src = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
++const names = ['bindingPaths', 'applyBindings', 'refreshBindings', 'persistBindings']
++const handlers = src.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
++assert.equal(handlers.length, names.length)
++let statusHandler
++function findStatus(node) {
++  if (ts.isCallExpression(node) && node.expression.getText(src) === 'listen' && node.arguments[0]?.text === 'process-status') {
++    statusHandler = node.arguments[1].getText(src)
++  }
++  ts.forEachChild(node, findStatus)
++}
++findStatus(src)
++assert.ok(statusHandler)
++const script = new Script(ts.transpileModule(handlers.map(node => node.getText(src)).join('\n') + '\nvar onStatus = ' + statusHandler, {
++  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
++}).outputText, { filename: 'main.ts:bindings' })
++
++function fixture() {
++  const paths = { gameDir: 'game', dataDir: 'data', bindings: '' }
++  const toolbar = { title: 'game/bindings.ini', textContent: 'game/bindings.ini (will be created on edit)' }
++  const calls = [], saved = []
++  const state = {
++    config: { paths }, bindingsRevision: 0, bindingsQueue: Promise.resolve(), bindingsSaveTimer: undefined,
++    bindingsState: undefined, bindingsSource: undefined, bindingsLoading: false, bindingsError: undefined, capturingBind: null,
++    tab: 'Settings', settingsTab: 'keybinds', savingCount: 0, structuredClone, t: String,
++    process: { active: true }, stopping: false, telemetry: {}, setNotice() {}, updateChrome() {}, refreshSettings() {},
++    el: id => id === 'kb-toolbar-path' ? toolbar : null,
++    window: { clearTimeout() {} }, updateSyncPill() {}, flashSaved() {}, drawSettingsTabContent() {},
++    saveConfig() { saved.push(paths.bindings) }, reportSaveFailure(error) { state.failure = error },
++    invoke(command, { bindingsPath, gameDir, dataDir, expected }) {
++      calls.push([command, bindingsPath, gameDir, dataDir, structuredClone(expected)])
++      const source = command === 'load_bindings'
++        ? { path: 'game/bindings.ini', digest: null }
++        : { path: 'data/bindings.ini', digest: 'saved' }
++      return { source, bindings: { keys: {} }, error: null }
++    },
++  }
++  script.runInNewContext(state)
++  return { state, toolbar, calls, saved }
++}
++
++test('first edit shows and pins the fallback file, and reset reuses it', async () => {
++  const { state, toolbar, calls, saved } = fixture()
++  await state.refreshBindings()
++  await state.persistBindings()
++  assert.equal(toolbar.title, 'data/bindings.ini')
++  assert.equal(toolbar.textContent, toolbar.title)
++  await state.persistBindings('Reset', true)
++  assert.deepEqual(saved, ['data/bindings.ini'])
++  assert.deepEqual(calls, [
++    ['load_bindings', '', 'game', 'data', undefined],
++    ['save_bindings', '', 'game', 'data', { path: 'game/bindings.ini', digest: null }],
++    ['reset_bindings', 'data/bindings.ini', 'game', 'data', { path: 'data/bindings.ini', digest: 'saved' }],
++  ])
++})
++
++test('queued edits follow the revision written by the previous save, including a first fallback', async () => {
++  const { state, calls, saved } = fixture()
++  await state.refreshBindings()
++  const first = state.persistBindings()
++  state.bindingsState.keys.A = ['K']
++  const second = state.persistBindings()
++  await Promise.all([first, second])
++  assert.deepEqual(calls[2][4], { path: 'data/bindings.ini', digest: 'saved' })
++  assert.deepEqual(saved, ['data/bindings.ini'])
++})
++
++test('a changed target blocks save and reset until a fresh load, without pinning the stale draft', async () => {
++  for (const reset of [false, true]) {
++    const { state, saved } = fixture()
++    await state.refreshBindings()
++    const invoke = state.invoke
++    state.invoke = () => Promise.reject('bindings-changed')
++    await state.persistBindings('Saving', reset)
++    assert.match(state.failure, /Bindings changed on disk/)
++    assert.equal(state.bindingsState, undefined)
++    assert.equal(state.bindingsSource, undefined)
++    assert.deepEqual(saved, [])
++    state.invoke = invoke
++    await state.refreshBindings()
++    await state.persistBindings()
++    assert.deepEqual(saved, ['data/bindings.ini'])
++  }
++})
++
++test('Play ending reloads the F10 mapping before an unrelated edit', async () => {
++  const { state } = fixture()
++  await state.refreshBindings()
++  const calls = []
++  state.invoke = (command, args) => {
++    calls.push([command, structuredClone(args)])
++    return { source: { path: 'data/bindings.ini', digest: 'f10' }, bindings: { keys: { A: ['X'] } }, error: null }
++  }
++  state.onStatus({ payload: { kind: 'play', active: false } })
++  await tick()
++  state.bindingsState.keys.B = ['C']
++  await state.persistBindings()
++  assert.deepEqual(calls.map(([op]) => op), ['load_bindings', 'save_bindings'])
++  assert.deepEqual(calls[1][1].expected, { path: 'data/bindings.ini', digest: 'f10' })
++  assert.deepEqual(calls[1][1].bindings.keys, { A: ['X'], B: ['C'] })
++})
++
++test('editing the fallback for a missing configured path pins the file actually written', async () => {
++  const { state, calls, saved } = fixture()
++  state.config.paths.bindings = 'moved/custom.ini'
++  await state.refreshBindings()
++  await state.persistBindings()
++  assert.deepEqual(calls[1], [
++    'save_bindings', 'moved/custom.ini', 'game', 'data', { path: 'game/bindings.ini', digest: null },
++  ])
++  assert.deepEqual(saved, ['data/bindings.ini'])
++})
++
++test('only a loaded revision can be reset, including a file that failed to parse', async () => {
++  const { state, calls } = fixture()
++  await state.persistBindings('Reset', true)
++  assert.deepEqual(calls, [])
++  state.applyBindings({ source: { path: 'game/bindings.ini', digest: 'invalid' }, bindings: null, error: 'Invalid key' })
++  assert.equal(state.bindingsState, undefined)
++  assert.equal(state.bindingsError, 'Invalid key')
++  await state.persistBindings('Reset', true)
++  assert.deepEqual(calls[0], [
++    'reset_bindings', '', 'game', 'data', { path: 'game/bindings.ini', digest: 'invalid' },
++  ])
++})
+diff --git a/launcher/tests/cache-path.test.mjs b/launcher/tests/cache-path.test.mjs
+index 5dead05..ce5b198 100644
+--- a/launcher/tests/cache-path.test.mjs
++++ b/launcher/tests/cache-path.test.mjs
+@@ -290,6 +290,32 @@ test('launch waits for the latest cache folder or cancels if it fails or changes
+   }
+ })
+ 
++test('a cache error that arrives before the launch click stays visible and the next launch can retry', async () => {
++  for (const kind of ['play', 'shaders']) {
++    for (const failure of ['validation', 'save']) {
++      const s = fixture()
++      let resets = 0
++      s.resetLiveMetrics = () => { resets++ }
++      s.press('F:/bad')
++      if (failure === 'validation') s.checks[0].reject('invalid folder')
++      else {
++        s.checks[0].resolve()
++        s.write = Promise.reject('cannot save')
++      }
++      await tick()
++      const message = failure === 'validation' ? 'invalid folder' : 'cannot save'
++      assert.equal(s.notice, message)
++      await s.launchProcess(kind)
++      assert.deepEqual(s.started, [])
++      assert.equal(s.notice, message)
++      assert.equal(resets, 0, 'keep the previous result until a process starts')
++      await s.launchProcess(kind)
++      assert.deepEqual(s.started, ['F:/old'])
++      assert.equal(s.notice, undefined)
++    }
++  }
++})
++
+ test('Apply NV Profile needs only the executable even after a rejected cache edit', async () => {
+   const s = fixture()
+   s.press('bad')
+diff --git a/launcher/tests/localization.test.mjs b/launcher/tests/localization.test.mjs
+index aa6ba9f..b0398c7 100644
+--- a/launcher/tests/localization.test.mjs
++++ b/launcher/tests/localization.test.mjs
+@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
+ import ts from 'typescript'
+ import {
+   launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls,
+-  advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions,
++  advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
+ } from '../src/controls.ts'
+ import { getLanguage, LAUNCHER_LANGUAGES, setLanguage, systemLocale, t } from '../src/i18n.ts'
+ import { PALETTE_PRESETS } from '../src/palette.ts'
+@@ -154,6 +154,67 @@ test('Graphics groups the F9 size with its switch and translates both the label
+   }
+ })
+ 
++test('the Play page keeps preparation results and cancellation available while the data folder needs setup', () => {
++  const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
++  const render = main.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'renderPlay')
++  const state = {
++    tx: esc, icons: {}, renderFactsBarInner: () => '', renderFirstRunSetup: () => 'SETUP',
++    renderQuickGraphicsInner: () => 'QUICK',
++  }
++  runInNewContext(ts.transpileModule(render.getText(), {
++    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
++  }).outputText, state)
++  const ok = { state: 'ok' }
++  for (const dataDir of [{ state: 'missing' }, ok]) {
++    const paths = { gameDir: ok, larpExe: ok, cacheDir: ok, dataDir }
++    assert.equal(pathsReady('shaders', paths), true)
++    state.ready = pathsReady('play', paths)
++    const html = state.renderPlay()
++    assert.equal(html.includes('SETUP'), !state.ready)
++    assert.equal(html.includes('QUICK'), state.ready)
++    for (const id of ['shader-result', 'shader-drawer', 'shader-compile-limit', 'shader-cancel']) {
++      assert.equal(html.split(`id="${id}"`).length, 2, id)
++    }
++  }
++})
++
++test('the Prepare drawer localizes memory limits separately from progress and clears them between runs', async () => {
++  const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
++  const names = ['resetLiveMetrics', 'ingestLogMetrics', 'updateShaderDrawer']
++  const functions = main.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
++  const notice = {}, progress = {}, percent = {}
++  const elements = { 'shader-drawer': {}, 'shader-compile-limit': notice, 'shader-msg': progress, 'shader-pct': percent }
++  const state = { process: { active: true, kind: 'shaders' }, ShaderStats, el: id => elements[id], t, getLanguage }
++  runInNewContext(ts.transpileModule(functions.map(fn => fn.getText(main)).join('\n'), {
++    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
++  }).outputText, state)
++  state.resetLiveMetrics('shaders')
++  const log = text => state.ingestLogMetrics({ source: 'stdout', text })
++  log('PROGRESS 2/5')
++  for (const code of languages) {
++    await setLanguage(code, null)
++    log('COMPILE_LIMIT commit 2')
++    assert.equal(notice.hidden, false)
++    assert.equal(notice.textContent, t('Windows is near its commit limit. Worker limit reduced to {0}.', 2), code)
++    log('COMPILE_LIMIT ram 1')
++    assert.equal(notice.textContent, t('Available RAM is low. Worker limit reduced to {0}.', 1), code)
++    assert.equal(progress.textContent, t('Translating shaders · {0} / {1}', '2', '5'), code)
++    assert.equal(percent.textContent, '40%')
++    log('COMPILE_LIMIT none 0')
++    assert.equal(notice.hidden, true)
++    assert.equal(notice.textContent, '')
++  }
++  log('COMPILE_LIMIT ram 2')
++  state.process.active = false
++  state.updateShaderDrawer()
++  assert.equal(notice.textContent, '')
++  state.resetLiveMetrics('shaders')
++  state.process.active = true
++  state.updateShaderDrawer()
++  assert.equal(notice.hidden, true)
++  await setLanguage('en', null)
++})
++
+ test('shader preparation modes are available in Advanced and use translated labels', async () => {
+   const field = launchFields.find(field => field.key === 'prepareMode')
+   assert.equal(field.control, 'select')
+@@ -291,7 +352,10 @@ function requiredMessages() {
+ 
+ test('startup recovery renders localized notices and opens only the relevant destination', async () => {
+   const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
+-  const names = ['refineFailureNotice', 'setNotice', 'renderNotice', 'runAction', 'selectTab', 'refreshRuntimes', 'pickPath', 'wireEvents']
++  const names = [
++    'refineFailureNotice', 'setNotice', 'renderNotice', 'runAction', 'selectTab', 'refreshRuntimes',
++    'pickPath', 'wireEvents', 'createLogRowElement', 'formatPlainLog',
++  ]
+   const functions = main.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+   const calls = []
+   const canvas = { scrollTop: 800 }
+@@ -310,7 +374,10 @@ test('startup recovery renders localized notices and opens only the relevant des
+   const state = {
+     Element, capturedButton: null, drawSettingsTabContent() {}, settingsTab: "keybinds", refreshSetup() {},
+     app: { addEventListener(type, handler) { handlers[type] = handler } },
+-    document: { addEventListener(type, handler) { capture[type] = handler } },
++    document: {
++      addEventListener(type, handler) { capture[type] = handler },
++      createElement() { return { dataset: {}, append(...children) { this.children = children } } },
++    },
+     window: { addEventListener() {}, setInterval() {} },
+     mouseButtonToToken: () => 'Mouse1', domKeyToToken: event => event.key,
+     commitCapturedKey: token => calls.push(['binding', token]),
+@@ -355,8 +422,44 @@ test('startup recovery renders localized notices and opens only the relevant des
+     assert.notEqual(t('Open Runtimes'), 'Open Runtimes')
+     assert.equal(show('gameBuild'), 'notice-pick-game')
+     assert.match(host.innerHTML, /game_scarlett_master\.exe/)
++    const incomplete = { kind: 'shaders', message: 'Shader preparation incomplete', startupError: null }
++    const empty = state.refineFailureNotice({ ...incomplete, total: 0 })
++    state.setNotice(empty.text, true, empty.actions)
++    assert.ok(host.innerHTML.includes(esc(t(incomplete.message))))
++    assert.equal(empty.actions[0].action, 'notice-pick-game')
++    assert.equal(empty.actions[1].action, 'open-logs')
++    const skipped = state.refineFailureNotice({ ...incomplete, total: 2 })
++    assert.equal(skipped.actions.length, 1)
++    assert.equal(skipped.actions[0].action, 'open-logs')
+   }
+   assert.deepEqual(calls, [])
++  const init = 'VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.'
++  for (const code of ['en', ...languages]) {
++    await setLanguage(code, null)
++    for (const [startupError, expected, hex] of [
++      [{ d3d12: 0x8007000E }, init, '0x8007000E'],
++      [{ d3d12: 0x887A0004 }, init, '0x887A0004'],
++      ['enhancedBarriers', 'VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).', '0x887A0004'],
++    ]) {
++      const { text, actions } = state.refineFailureNotice({ kind: 'play', startupError, message: 'Play ended with exit code 1' })
++      const localized = t(expected, hex)
++      if (code !== 'en') assert.notEqual(localized, expected.replace('{0}', hex))
++      assert.ok(localized.includes(hex))
++      assert.equal(actions.length, 1)
++      assert.equal(actions[0].action, 'open-logs')
++      assert.equal(actions[0].primary, true)
++      canvas.scrollTop = 800
++      state.setNotice(text, true, actions)
++      assert.equal(canvas.scrollTop, 0)
++      assert.ok(host.innerHTML.includes(esc(localized)))
++      assert.ok(host.innerHTML.includes(esc(t('Open Logs Folder'))))
++      await state.runAction(actions[0].action)
++      assert.deepEqual(calls.splice(0), ['open_logs'])
++    }
++  }
++  const line = { source: 'stderr', timestamp: '12:00', text: 'Error: VODKA could not initialize Direct3D 12 (0x8007000E).' }
++  assert.equal(state.createLogRowElement(line).children[2].textContent, line.text)
++  assert.equal(state.formatPlainLog(line), '[12:00] [stderr] ' + line.text + '\n')
+   state.wireEvents()
+   for (const key of [null, 'Enter', ' ']) {
+     for (const failure of ['agility', 'gameBuild']) {
+@@ -412,13 +515,56 @@ test('startup recovery renders localized notices and opens only the relevant des
+   await state.runAction(show('gameBuild'))
+   await state.runAction(state.notice.actions[1].action)
+   assert.deepEqual(calls, ['picker', ['gameDir', 'F:/supported'], 'open_logs'])
+-  for (const message of ['Play ended with exit code 1', 'internal VODKA error: 0x887E0003', 'D3D12 XDXR Error:']) {
++  for (const message of [
++    'Play ended with exit code 1', 'internal VODKA error: 0x887E0003', 'D3D12 XDXR Error:',
++    'title said: ' + line.text, 'Error: VODKA requires Direct3D 12 enhanced barriers (0x887A0004).',
++  ]) {
+     const result = state.refineFailureNotice({ message, startupError: null })
+     assert.equal(result.text, message)
+     assert.ok(result.actions.every(a => !['notice-open-runtimes', 'notice-pick-game'].includes(a.action)))
+   }
+ })
+ 
++test('GPU removal preserves the verified reason and reserves memory advice for VRAM', async () => {
++  const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
++  const refine = main.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'refineFailureNotice')
++  const state = {
++    t, launchFields, config: { launch: { gpuCrashDiagnostics: false, console: 'series-x' } },
++    setupChecks: [{ title: 'Pagefile', fix: true }], isBulkSetupFix: () => true, settingValue: () => 'default',
++  }
++  runInNewContext(ts.transpileModule(refine.getText(), {
++    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
++  }).outputText, state)
++  const notice = (message, kind = 'play') => state.refineFailureNotice({ kind, message, startupError: null })
++  const prefix = 'GPU failure (0x887A0005). '
++  const hung = 'DXGI_ERROR_DEVICE_HUNG (0x887A0006)'
++  const reset = 'DXGI_ERROR_DEVICE_RESET (0x887A0007)'
++  const details = launchFields.find(field => field.key === 'gpuCrashDiagnostics')
++  for (const code of ['en', ...languages]) {
++    await setLanguage(code, null)
++    for (const reason of [hung, reset]) {
++      const { text, actions } = notice(prefix + reason + '.')
++      assert.ok(text.includes(t('GPU failure (0x{0})', '887A0005')) && text.includes(reason), code)
++      assert.ok(text.includes(t(details.label)) && text.includes(t(details.description)), code)
++      assert.equal(actions.length, 1)
++      assert.equal(actions[0].action, 'open-logs')
++      assert.equal(actions[0].primary, true)
++    }
++  }
++  await setLanguage('en', null)
++  state.config.launch.gpuCrashDiagnostics = true
++  for (const suffix of ['Check the driver and see launcher.log for details.', 'debug layer: ' + hung + '.',
++    hung.replace('0006', '0007') + '.', reset + '. ' + hung + '.']) {
++    assert.equal(notice(prefix + suffix).text, 'GPU failure (0x887A0005)')
++  }
++  assert.equal(notice(prefix + hung + '.', 'shaders').text, 'GPU failure (0x887A0005)')
++  assert.equal(notice('Out of VRAM').actions[0].action, 'setup-apply-all')
++  state.setupChecks = []
++  assert.equal(notice(prefix + hung + '.').text, 'GPU failure (0x887A0005) · ' + hung)
++  assert.match(notice('Out of VRAM').text, /To reduce GPU memory pressure: .*Texture Detail/)
++  assert.equal(notice('Out of VRAM').actions[0].action, 'notice-open-graphics')
++})
++
+ test('save import results and option changes render localized, escaped labels', async () => {
+   const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
+   const functions = main.statements.filter(node => ts.isFunctionDeclaration(node) &&
+@@ -472,6 +618,34 @@ test('trigger hints keep the correct pressure shortcuts in every language', asyn
+   }
+ })
+ 
++test('on-foot layout is a single localized switch reflecting the saved preference', async () => {
++  const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
++  const functions = main.statements.filter(node =>
++    ts.isFunctionDeclaration(node) && ['renderBindingSwitch', 'renderKeybindsTab'].includes(node.name?.text))
++  const state = {
++    bindingsLoading: false, bindingsSource: undefined, bindingsState: { keys: {}, aimSensitivity: 0.0015, sensitivity: 0.135 },
++    autoPadLayoutControl, keybindGroups, boot: { singleKeyActions: [] }, capturingBind: null, lookKeysOpen: false,
++    promptStyleOptions, autoCenterOptions, sprintModeOptions, icons: {}, dualsenseFields: [], renderFieldByKey: () => '',
++    t, tx: (...args) => esc(t(...args)), esc, renderSwitch, renderChoices,
++  }
++  runInNewContext(ts.transpileModule(functions.map(node => node.getText()).join('\n'), {
++    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
++  }).outputText, state)
++  for (const code of ['en', ...languages]) {
++    await setLanguage(code, null)
++    for (const enabled of [false, true]) {
++      state.bindingsState.autoPadLayout = enabled
++      const html = state.renderKeybindsTab()
++      const controls = html.match(/<input [^>]*data-kb-bool="autoPadLayout"[^>]*>/g)
++      assert.equal(controls?.length, 1, code)
++      assert.equal(controls[0].includes(' checked'), enabled, code)
++      assert.doesNotMatch(html, /data-kb-capture="autopadlayout"/i)
++      assert.ok(controls[0].includes(esc(t(autoPadLayoutControl.label))), code)
++      assert.ok(html.includes(esc(t(autoPadLayoutControl.description))), code)
++    }
++  }
++})
++
+ test('aircraft bindings match F10 defaults and have translated controls', async () => {
+   const runtime = read('../../crates/larp-hle/src/modules/gameinput/mnk.rs').replaceAll('\r\n', '\n')
+   const aircraft = keybindGroups.find(group => group.title === 'Vehicles & Aircraft').actions
+@@ -517,6 +691,10 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
+     assert.notEqual(backendText('The cache folder does not exist yet. Prepare shaders first.'), 'The cache folder does not exist yet. Prepare shaders first.')
+     assert.notEqual(backendText('The game could not read packs.rpf. Verify your game files and try again.'), 'The game could not read packs.rpf. Verify your game files and try again.')
+     assert.equal(backendText('untouched diagnostic 0x1234'), 'untouched diagnostic 0x1234')
++    const trap = 'VODKA could not resolve the import libHttpClient.GDK.dll!HCInitialize (0xC0000409). See launcher.log for details.'
++    const translated = backendText(trap)
++    assert.notEqual(translated, trap, code)
++    assert.ok(translated.includes('libHttpClient.GDK.dll!HCInitialize') && translated.includes('0xC0000409'), code)
+     for (const reason of ['Certificate verification failed.', 'DNS lookup failed.', 'Connection timed out.',
+       'Network request failed.', 'Connection failed.', 'HTTP error 503.']) {
+       const message = backendText('Could not download SDL3 3.4.20. ' + reason)
+@@ -526,6 +704,74 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
+   }
+ })
+ 
++test('Play: repeated zero reads have a distinct localized archive hint', async () => {
++  const hint = 'The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.'
++  const packs = 'The game could not read packs.rpf. Verify your game files and try again.'
++  assert.ok(read('../src-tauri/src/process.rs').includes(JSON.stringify(hint)), 'Native archive hint changed')
++  await setLanguage('en', null)
++  assert.equal(backendText(hint), hint)
++  for (const code of languages) {
++    await setLanguage(code, null)
++    const translated = backendText(hint)
++    assert.ok(translated.trim(), code)
++    assert.notEqual(translated, hint, code)
++    assert.notEqual(translated, backendText(packs), code)
++    assert.equal(translated, t(hint), code)
++  }
++})
++
++test('Bindings: saving a stale edit explains how to recover in each language', async () => {
++  const conflict = 'Bindings changed on disk. Your edit was not saved. Reload and try again.'
++  assert.ok(read('../src-tauri/src/bindings.rs').includes('"bindings-changed"'))
++  assert.ok(read('../src/main.ts').includes("error === 'bindings-changed'"))
++  assert.ok(read('../src/main.ts').includes(conflict))
++  for (const code of languages) {
++    await setLanguage(code, null)
++    assert.notEqual(backendText(conflict), conflict, code)
++    assert.equal(backendText(conflict), t(conflict), code)
++  }
++})
++
++test('Play: the missing shader-replace launch error is localized and keeps its path', async () => {
++  const literal = /"(Missing 'shader-replace' folder next to vodka\.exe \(\{\}\)\.[^"]*)"/.exec(read('../src-tauri/src/process.rs'))?.[1]
++  assert.ok(literal, 'process.rs no longer sends this message')
++  const path = 'F:\\Games (SSD)\\VODKA\\shader-replace'
++  const message = literal.replace('{}', path)
++  const key = 'Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.'
++  await setLanguage('en', null)
++  assert.equal(backendText(message), message)
++  for (const code of languages) {
++    await setLanguage(code, null)
++    assert.notEqual(backendText(message), message, code + ' shows the English backend text')
++    assert.equal(backendText(message), t(key) + ' (' + path + ')', code)
++  }
++})
++
++test('Play: the first shader scan line is not shown as raw tool output', async () => {
++  const sent = /println!\("(containers\s+scanning for shaders)"\)/.exec(read('../../apps/larp/src/translate/prepare.rs'))?.[1]
++  assert.ok(sent, 'prepare.rs no longer prints this line')
++  for (const code of [...languages, 'en']) {
++    await setLanguage(code, null)
++    assert.notEqual(backendText(sent), sent, code + ' shows the raw tool output')
++    assert.equal(backendText(sent), t('Scanning game shader archives (~1–2 min on first pass)…'), code)
++  }
++})
++
++test('Updater: a failed download is not shown as a download in progress', async () => {
++  // main.rs formats the context chain as "outer: cause" in its IPC reply.
++  const contexts = [...read('../src-tauri/src/updater.rs').matchAll(/\.context\("(Downloading [^"]+)"\)/g)].map(match => match[1])
++  assert.ok(contexts.includes('Downloading SHA256SUMS.txt') && contexts.includes('Downloading vodka-win64.zip'))
++  const cause = 'error sending request for url (https://example.invalid/file)'
++  for (const code of languages) {
++    await setLanguage(code, null)
++    for (const context of contexts) {
++      const message = context + ': ' + cause
++      assert.equal(backendText(message), message, code)
++      assert.equal(backendText(context), t('Downloading {0}', context.slice('Downloading '.length)), code)
++    }
++  }
++})
++
+ test('key capture distinguishes numpad digits and respects layout letters', () => {
+   const file = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
+   const capture = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'domKeyToToken')
+@@ -538,3 +784,45 @@ test('key capture distinguishes numpad digits and respects layout letters', () =
+     ['KeyW', 'ц', 'W'], ['NumpadEnter', 'Enter', 'Enter'],
+   ]) assert.equal(token({ code, key }), expected, code)
+ })
++
++// The updater's progress lines reach the update banner as English text over IPC.
++// Read them from the native source so a pattern here cannot drift from what is sent.
++function updaterProgress() {
++  const updater = read('../src-tauri/src/updater.rs')
++  const lines = [...updater.matchAll(/emit_progress\(\s*app,\s*"(\w+)",\s*(?:format!\(\s*)?"([^"]+)"/g)]
++    .map(([, stage, message]) => ({ stage, message }))
++  assert.equal(lines.length, [...updater.matchAll(/emit_progress\(\s*app\s*,/g)].length, 'unrecognized updater progress line')
++  for (const stage of ['checking', 'downloading', 'verifying', 'installing', 'restarting']) {
++    assert.ok(lines.some(line => line.stage === stage), 'no ' + stage + ' line found in updater.rs')
++  }
++  return lines
++}
++
++test('every updater progress line is shown in the selected language', async () => {
++  const lines = updaterProgress()
++  const restart = lines.find(line => line.stage === 'restarting').message.replace('{}', '0.7.1')
++  for (const code of languages) {
++    await setLanguage(code, null)
++    for (const { message } of lines) {
++      const sent = message.replace('{}', '0.7.1')
++      assert.notEqual(backendText(sent), sent, code + ' shows the English line: ' + sent)
++    }
++    assert.equal(backendText(restart), t('Updated to v{0} — restarting VODKA…', '0.7.1'), code)
++  }
++  await setLanguage('en', null)
++})
++
++test('updater lines without a version are translated whole, never as a file name', async () => {
++  const fixed = updaterProgress().map(line => line.message).filter(message => !message.includes('{}'))
++  assert.ok(fixed.includes('Verifying SHA-256 checksum…'))
++  for (const code of languages) {
++    const catalog = (await import('../src/locales/' + code + '.ts')).default
++    await setLanguage(code, null)
++    assert.equal(backendText('Verifying SDL3.dll'), t('Verifying {0}', 'SDL3.dll'), code)
++    for (const message of fixed) {
++      assert.ok(catalog[message]?.trim(), code + ' has no translation for: ' + message)
++      assert.equal(backendText(message), catalog[message], code)
++    }
++  }
++  await setLanguage('en', null)
++})
+diff --git a/launcher/tests/rollback.test.mjs b/launcher/tests/rollback.test.mjs
+index 5efa2fd..993a1ac 100644
+--- a/launcher/tests/rollback.test.mjs
++++ b/launcher/tests/rollback.test.mjs
+@@ -9,7 +9,7 @@ import ts from 'typescript'
+ // opening native dialogs, or starting a process. Replace only their host APIs.
+ const src = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
+ const names = ['showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
+-  'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites']
++  'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
+ const handlers = src.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+ assert.equal(handlers.length, names.length)
+ const script = new Script(ts.transpileModule(handlers.map(node => node.getText(src)).join('\n'), {
+@@ -31,6 +31,7 @@ function fixture() {
+     updateChrome() {}, drawUpdateUi() {}, colorSaveTimer: undefined, bindingsSaveTimer: undefined,
+     settingFlushTimer: undefined, configQueue: Promise.resolve(), settingsQueue: Promise.resolve(),
+     bindingsQueue: Promise.resolve(), lastSaveFailure: null, flushSettingWrites() {},
++    structuredClone, savingCount: 0, updateSyncPill() {},
+     invoke(command, args) {
+       const request = Promise.withResolvers()
+       requests.push({ command, args, ...request })
+@@ -192,6 +193,30 @@ test('user close stays available until files are being installed and returns on
+   assert.equal(s.updateLocksClose(), false)
+ })
+ 
++test('a failed runner save cannot redirect a later update or unrelated write', async () => {
++  const s = fixture()
++  const other = 'F:/other/vodka.exe'
++  const editing = s.changePath('larpExe', other)
++  s.requests[0].resolve()
++  await tick()
++  assert.equal(s.requests[1].command, 'save_config')
++  assert.equal(s.requests[1].args.config.paths.larpExe, other)
++  assert.equal(s.config.paths.larpExe, core)
++  const unrelated = s.saveConfig()
++  s.requests[1].reject('fixture write failure')
++  assert.equal(await editing, false)
++  await tick()
++  assert.equal(s.requests[2].args.config.paths.larpExe, core)
++  s.requests[2].resolve()
++  await unrelated
++  const update = s.installUpdate()
++  await tick()
++  assert.equal(s.requests[3].command, 'install_update')
++  assert.equal(s.requests[3].args.larpExe, core)
++  s.requests[3].resolve({})
++  await update
++})
++
+ test('rollback drains nested writes and ignores late path validation and stale picker replies', async () => {
+   const s = fixture(), picker = Promise.withResolvers(), pendingConfig = Promise.withResolvers()
+   s.open = () => picker.promise
+diff --git a/launcher/tests/save-picker.test.mjs b/launcher/tests/save-picker.test.mjs
+index 2570143..05bd023 100644
+--- a/launcher/tests/save-picker.test.mjs
++++ b/launcher/tests/save-picker.test.mjs
+@@ -25,9 +25,12 @@ function fixture() {
+     savesExtra: null, saveSourcesRequest: 0, saveSourcesNotice: undefined, notice: undefined,
+     updateInstalling: false, updateRevision: 0, cacheEdit: undefined, pathStates: { cacheDir: { state: 'ok' } },
+     settingsRequest: 0, pathFields: [], icons: {},
++    bindingsRevision: 0, bindingsState: { keys: {} }, bindingsSource: { path: 'A/bindings.ini' },
++    bindingsLoading: false, capturingBind: null, bindingsReloads: 0,
+     settingValue: () => '', t: key => 'translated ' + key, tx: key => key, esc: String, backendText: String,
+     el() {}, renderNotice() {}, updateSetupBadge() {}, flushPendingWrites() {}, saveConfig() {},
+     refreshSettings() {}, refreshReady() {}, renderPane() { state.html = state.renderSaves() },
++    refreshBindings() { state.bindingsReloads++ },
+     open: async () => state.pick,
+     invoke(command, args) {
+       const request = Promise.withResolvers()
+@@ -109,6 +112,23 @@ test('validation finishing on Setup replaces the destination immediately and rej
+   await change
+ })
+ 
++test('a data folder change refreshes only bindings that follow the default location', async () => {
++  for (const file of ['', 'custom.ini', 'missing.ini']) {
++    const s = fixture()
++    s.config.paths.bindings = file
++    const pinned = file === 'custom.ini'
++    if (pinned) s.bindingsSource.path = file
++    const initial = s.bindingsState
++    const change = s.changePath('dataDir', 'B')
++    s.requests.at(-1).resolve()
++    assert.ok(await change)
++    assert.equal(s.bindingsState, pinned ? initial : undefined)
++    assert.equal(s.bindingsReloads, pinned ? 0 : 1)
++    s.requests.at(-1).resolve([automatic])
++    await tick()
++  }
++})
++
+ test('import success and late errors belong only to the original source and destination', async () => {
+   const s = fixture()
+   const button = { dataset: { source: 'source', destination: 'A' } }
+diff --git a/launcher/tests/setting-save.test.mjs b/launcher/tests/setting-save.test.mjs
+new file mode 100644
+index 0000000..9456859
+--- /dev/null
++++ b/launcher/tests/setting-save.test.mjs
+@@ -0,0 +1,195 @@
++import assert from 'node:assert/strict'
++import { readFileSync } from 'node:fs'
++import { createContext, Script } from 'node:vm'
++import test from 'node:test'
++import ts from 'typescript'
++import { segmentedTitleControls, titleSwitchOff } from '../src/controls.ts'
++import { vendor } from '../src/runtimePlan.ts'
++
++// Evaluate the real handlers from main.ts without booting Tauri (same pattern as rollback.test.mjs).
++const src = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
++const names = [
++  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu',
++  'detectHardware', 'compactGpuName', 'getFieldDimState', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
++]
++const variables = ['TITLE_CASE', 'hardwarePending']
++const parts = src.statements.filter(node =>
++  (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) ||
++  (ts.isVariableStatement(node) && variables.includes(node.declarationList.declarations[0].name.getText(src))))
++assert.equal(parts.length, names.length + variables.length)
++const script = new Script(ts.transpileModule(parts.map(node => node.getText(src)).join('\n'), {
++  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
++}).outputText, { filename: 'main.ts:settings' })
++
++function launcher(hardware, saved) {
++  const state = {
++    values: { ...saved }, pendingSettingWrites: {}, settingsRequest: 0, settingFlushTimer: undefined,
++    definitions: new Map([
++      ['frame_generation', { label: 'Frame generation' }], ['frame_generator', { key: 'frame_generator', label: 'Frame generator' }],
++      ['hdr', { label: 'HDR' }], ['display_mode', { label: 'Display mode' }], ['texture_detail', { label: 'Texture detail' }],
++    ]),
++    segmentedTitleControls, titleSwitchOff, t: text => text, flashes: [],
++    vendor, hardware,
++    flushSettingWrites(message) {
++      state.flashes.push(message)
++      state.batch = { ...state.pendingSettingWrites }
++      state.pendingSettingWrites = {}
++    },
++    window: {
++      clearTimeout() { state.timer = undefined },
++      setTimeout(callback) { state.timer = callback },
++    },
++  }
++  script.runInContext(createContext(state))
++  return state
++}
++
++const intel = { vendorId: 0x8086 }, amd = { vendorId: 0x1002 }, nvidia = { vendorId: 0x10de }
++
++function detecting(tab, saved) {
++  const app = launcher(undefined, saved)
++  const probe = Promise.withResolvers()
++  Object.assign(app, {
++    tab, probe, config: { paths: { dataDir: 'A' }, launch: {} }, savingCount: 0,
++    invoke(command) { assert.equal(command, 'hardware_info'); return probe.promise },
++    updateChrome() {}, updateFactsBar() {}, el() {},
++    updateQuickGraphics() { app.html = app.renderQuickGraphicsInner() },
++    drawSettingsTabContent() { app.html = app.renderTitleSettingRow(app.definitions.get('frame_generator')) },
++    renderSegmentedHtml(_kind, key, _current, _options, disabled) {
++      return key === 'frame_generator' ? (disabled ? 'generator-disabled' : 'generator-enabled') : ''
++    },
++    icons: {}, friendlyDescriptions: {}, esc: String, tx: String, isTitleModified: () => true,
++    displayChoice: app.settingValue, renderResolutionSelectHtml: () => '', renderUpscalerModeSelectHtml: () => '',
++    renderXessBannerOnPlay: () => '', renderMfgBannerOnPlay: () => '',
++  })
++  if (tab === 'Play') app.updateQuickGraphics()
++  else app.drawSettingsTabContent()
++  app.done = app.detectHardware()
++  return app
++}
++
++test('Play and Settings wait for GPU detection before accepting Auto or reset, then save once', async () => {
++  for (const [tab, gpu, amount] of [['Play', amd, '3x'], ['Settings', intel, '4x']]) {
++    const app = detecting(tab, { frame_generator: 'xess', frame_generation: amount })
++    assert.match(app.html, /generator-disabled/)
++    if (tab === 'Settings') assert.match(app.html, /data-revert-key="frame_generator"[^>]* disabled>/)
++    app.probe.resolve(gpu)
++    await app.done
++    assert.match(app.html, /generator-enabled/)
++    assert.doesNotMatch(app.html, /data-revert-key="frame_generator"[^>]* disabled>/)
++    assert.equal(app.settingValue('frame_generation'), amount)
++    assert.equal(app.flashes.length, 0)
++    app.saveTitleSetting('frame_generator', 'default')
++    assert.deepEqual(app.batch, { frame_generator: 'default', frame_generation: '2x' })
++    assert.equal(app.flashes.length, 1)
++  }
++})
++
++test('NVIDIA, unknown and failed probes unlock Auto without rewriting high multipliers', async () => {
++  for (const gpu of [nvidia, { gpu: null }, undefined]) {
++    const app = detecting('Play', { frame_generator: 'xess', frame_generation: '4x' })
++    if (gpu) {
++      app.probe.resolve(gpu)
++      await app.done
++    } else {
++      app.probe.reject(new Error('GPU unavailable'))
++      await assert.rejects(app.done, /GPU unavailable/)
++      assert.equal(app.compactGpuName(undefined), 'No GPU reported')
++    }
++    assert.match(app.html, /generator-enabled/)
++    assert.equal(app.flashes.length, 0)
++    app.saveTitleSetting('frame_generator', 'default')
++    assert.deepEqual(app.batch, { frame_generator: 'default' })
++    assert.equal(app.settingValue('frame_generation'), '4x')
++  }
++})
++
++test('probe completion cannot edit an Auto profile loaded during startup or undo a later Off choice', async () => {
++  const app = detecting('Settings', { frame_generator: 'xess', frame_generation: '3x' })
++  app.config.paths.dataDir = 'B'
++  app.values = { frame_generation: '4x' }
++  app.probe.resolve(amd)
++  await app.done
++  assert.deepEqual(app.values, { frame_generation: '4x' })
++  assert.equal(app.flashes.length, 0)
++
++  const off = detecting('Play', { frame_generation: '4x' })
++  off.saveTitleSetting('frame_generation', 'default')
++  off.probe.resolve(intel)
++  await off.done
++  assert.match(off.html, /generator-disabled/)
++  assert.deepEqual(off.batch, { frame_generation: 'default' })
++  assert.equal(off.flashes.length, 1)
++})
++
++test('a debounced edit invalidates an older read and keeps its timer when detection settles', async () => {
++  const app = detecting('Play', { frame_generation: '3x' })
++  const read = Promise.withResolvers()
++  app.invoke = command => { assert.equal(command, 'load_settings'); return read.promise }
++  const loading = app.refreshSettings()
++  app.saveTitleSetting('gamma', '15', undefined, 180)
++  read.resolve({ gamma: '1', frame_generation: '4x' })
++  app.probe.resolve(amd)
++  await Promise.all([loading, app.done])
++  assert.deepEqual(app.values, { gamma: '15', frame_generation: '3x' })
++  assert.equal(app.flashes.length, 0)
++  app.timer()
++  assert.deepEqual(app.batch, { gamma: '15' })
++})
++
++test('switching from XeSS 4x to Auto on Intel saves the FSR limit with the generator change', () => {
++  const app = launcher(intel, { frame_generator: 'xess', frame_generation: '4x' })
++  assert.ok(!app.frameGenerationOptions().find(opt => opt.value === '4x').disabled, '4x is offered with XeSS on Arc')
++  app.saveTitleSetting('frame_generator', 'default')
++  const four = app.frameGenerationOptions().find(opt => opt.value === '4x')
++  assert.equal(four.disabled, true, 'the launcher itself says Auto is FSR, 2x only')
++  assert.equal(app.settingValue('frame_generation'), '2x', 'a multiplier the launcher disables must not stay saved and selected')
++  assert.deepEqual(app.batch, { frame_generator: 'default', frame_generation: '2x' })
++})
++
++test('Auto on AMD, explicit FSR, Ditto and XeSS off Intel clamp high multipliers', () => {
++  for (const [gpu, generator] of [[amd, 'default'], [intel, 'fsr'], [nvidia, 'xess'], [nvidia, 'ditto'], [amd, 'ditto']]) {
++    const app = launcher(gpu, { frame_generator: 'dlss', frame_generation: '3x' })
++    app.saveTitleSetting('frame_generator', generator)
++    assert.deepEqual(app.batch, { frame_generator: generator, frame_generation: '2x' })
++    assert.equal(app.settingValue('frame_generation'), '2x')
++  }
++})
++
++test('Auto preserves the multiplier on NVIDIA and unknown GPUs, and valid choices stay untouched', () => {
++  for (const [gpu, generator, amount] of [
++    [nvidia, 'default', '4x'], [undefined, 'default', '4x'], [{ gpu: 'Unknown' }, 'default', '4x'],
++    [intel, 'xess', '4x'], [amd, 'default', '2x'], [amd, 'default', 'off'],
++  ]) {
++    const app = launcher(gpu, { frame_generator: 'dlss', frame_generation: amount })
++    app.saveTitleSetting('frame_generator', generator)
++    assert.equal(app.settingValue('frame_generation'), amount)
++    assert.deepEqual(app.batch, { frame_generator: generator })
++  }
++})
++
++test('the save confirmation names the selected default option', () => {
++  for (const [key, label] of [['frame_generation', 'Frame generation'], ['display_mode', 'Display mode'], ['texture_detail', 'Texture detail']]) {
++    const app = launcher(nvidia, {})
++    const clicked = segmentedTitleControls[key].find(opt => opt.value === 'default')
++    assert.notEqual(clicked.label, 'Auto')
++    app.saveTitleSetting(key, clicked.value)
++    assert.deepEqual(app.flashes, [label + ': ' + clicked.label])
++  }
++})
++
++test('switching HDR off confirms Off, the label of the switch position', () => {
++  const app = launcher(nvidia, { hdr: 'on' })
++  app.saveTitleSetting('hdr', titleSwitchOff.hdr)
++  assert.deepEqual(app.flashes, ['HDR: Off'])
++})
++
++test('save feedback follows non-default option labels and retains ordinary Auto labels', () => {
++  for (const [key, value, label] of [
++    ['upscaler', 'off', 'Game Default (TAAU)'], ['taa', '0', 'Off (0)'], ['motion_blur', 'default', 'Auto'],
++  ]) {
++    const app = launcher(nvidia, {})
++    app.saveTitleSetting(key, value)
++    assert.deepEqual(app.flashes, [key + ': ' + label])
++  }
++})
+diff --git a/launcher/tests/shaderStats.test.mjs b/launcher/tests/shaderStats.test.mjs
+index becbf0d..be7b3e5 100644
+--- a/launcher/tests/shaderStats.test.mjs
++++ b/launcher/tests/shaderStats.test.mjs
+@@ -2,6 +2,29 @@ import assert from 'node:assert/strict'
+ import test from 'node:test'
+ import { ShaderStats } from '../src/shaderStats.ts'
+ 
++test('compile limits change and recover without replacing preparation progress', () => {
++  const stats = new ShaderStats()
++  stats.ingest('PROGRESS 2/5')
++  for (const reason of ['commit', 'ram']) {
++    for (const workers of [2, 1]) {
++      assert.ok(stats.ingest(`COMPILE_LIMIT ${reason} ${workers}`))
++      assert.deepEqual(stats.compileLimit, { reason, workers })
++      assert.equal(stats.summary(false), 'Shader preparation incomplete · Processed 2 / 5')
++    }
++  }
++  for (const text of ['COMPILE_LIMIT ram 0', 'COMPILE_LIMIT commit 3', 'COMPILE_LIMIT none 1',
++    'COMPILE_LIMIT other 2', 'log: COMPILE_LIMIT none 0', 'COMPILE_LIMIT ram 2 extra']) {
++    assert.equal(stats.ingest(text), false)
++    assert.deepEqual(stats.compileLimit, { reason: 'ram', workers: 1 })
++  }
++  assert.ok(stats.ingest('COMPILE_LIMIT none 0'))
++  assert.equal(stats.compileLimit, null)
++  stats.ingest('COMPILE_LIMIT commit 2')
++  stats.ingest('prepared 5/5 shaders (1 cached, 4 newly translated, 4 pipelines, 0 skipped)')
++  assert.equal(stats.compileLimit, null)
++  assert.equal(stats.pipelines, 4)
++})
++
+ test('cold and warm runs process the same containers and count skips separately', () => {
+   for (const [cached, translated] of [[0, 25753], [25753, 0]]) {
+     const stats = new ShaderStats()

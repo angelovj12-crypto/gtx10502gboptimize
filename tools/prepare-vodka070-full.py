@@ -95,6 +95,9 @@ def main():
         subprocess.run([sys.executable, str(RULES / "review_followup.py"), str(merge)], check=True)
         git(merge, "apply", "--check", str(RULES / "upstream071-safety.patch"))
         git(merge, "apply", str(RULES / "upstream071-safety.patch"))
+        for patch in ["upstream071-controls.patch", "upstream071-launcher-backend.patch", "upstream071-launcher-frontend.patch"]:
+            git(merge, "apply", "--check", str(RULES / patch))
+            git(merge, "apply", str(RULES / patch))
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():

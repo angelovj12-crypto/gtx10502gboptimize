@@ -11,6 +11,14 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - NVIDIA profile: no mutations during unit tests, and after saving reload a fresh DRS session and look up the application again before checking all prior/requested bits. This does not establish a literal 1 GB or 2 GB allocation.
 - PSO history: terminate torn final key before appending; skip malformed/non-ASCII/overlong keys without discarding subsequent valid history; create cache directory before first metadata checkpoint. Keep the NoMesh compute history extension.
 
+## Launcher and controls checkpoint
+
+- Adopted 0.7.1 launcher frontend/backend, bindings, device detection, settings persistence, save picker and localization changes; NoMesh retains its application ID, release URL, Ditto and MVFG options. Stock updater and rollback remain blocked.
+- Adopted matching keyboard/mouse/controller, haptic cadence and F10 menu release/rebind handling; unrelated held buttons and drift retain the shorter 350 ms NoMesh bound.
+- Adopted frame clock commit-window protection including 40 fps; clearing a live cap restores the title default. Preserve NoMesh live render-scale request.
+- Removed duplicate HDR entry and restored launch-only resolution semantics matching the launcher and ultrawide setup.
+- Replay tree `a854fd12233e7fef91f1143b52dbe874c8d6d3bb` matches the independently staged tree. Launcher TypeScript build and 83/83 frontend tests pass; Rust larp-game 67/67, larp-shader 241 passed / 7 ignored, larp-formats 82 passed / 2 ignored. Windows runtime compilation and GPU validation remain separate.
+
 ## Remaining integration and audit gates
 
 - GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
@@ -18,7 +26,7 @@ Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Prev
 - FSR/DLSS and generation: upstream reset carry and list disposal must coexist with XeSS, Ditto, MVFG and NoMesh temporal epochs.
 - Paging/texture: combine upstream complete-slice visibility and disjoint refusal counters with NoMesh headroom/GCN constraints, then validate 3D volume rebasing.
 - Host and pipeline cache: preserve explicit adapter selection, legacy barriers, no-ray and no-mesh capability fallback; adapt newer worker/cache APIs without discarding the previous guards.
-- Launcher: retain NoMesh distribution identity and block stock update/rollback; merge newer setup, bindings, detection and shader-prep protocol with the matching runtime.
+- Launcher: Windows native check and device validation remain; shader-prep protocol requires corresponding GPU cache migration.
 
 The migration may not be labelled v0.7.1 until these coupled groups are integrated and validated. Rebuild uses the pinned 0.7.0 baseline plus explicitly tracked backports, with the actual upstream release still accurately reported in the ledger.
 

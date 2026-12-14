@@ -123,7 +123,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-hle --lib xgamesave
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-hle --lib menu_release_cannot_lock_game_input_indefinitely
+          cargo test --locked -p larp-hle --lib a_neutral_poll_releases_immediately_but_drift_and_unrelated_holds_are_bounded
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-hle --lib close_waits_for_the_original_press_even_past_the_deadline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-hle --lib rebind_ignores_preexisting_keys_and_f10_can_always_close
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib live_fps_override_absorbs_stale_title_set_interval_during_commit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib live_40_survives_display_commits_until_changed_or_cleared
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-game --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib compiled_pipeline_recency_advances_and_does_not_regress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

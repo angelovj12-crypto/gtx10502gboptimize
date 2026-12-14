@@ -1,0 +1,3391 @@
+diff --git a/crates/larp-game/src/prompts.rs b/crates/larp-game/src/prompts.rs
+index b831687..899e3ef 100644
+--- a/crates/larp-game/src/prompts.rs
++++ b/crates/larp-game/src/prompts.rs
+@@ -344,11 +344,25 @@ impl KeyCapLayout {
+         }
+     }
+ 
++    fn code(self, source: u8) -> usize {
++        (self.0 >> (source * 4)) as usize & 15
++    }
++
+     fn marker(self, source: u8) -> usize {
+-        match (self.0 >> (source * 4)) as usize & 15 {
+-            0 => 1,
+-            code => code + 2,
++        let code = self.code(source);
++        if code != 0 {
++            return code + 2;
+         }
++        // A partial layout can route X to A with no replacement for X
++        // (#1147, #1171). Don't also show Space on X when that key now
++        // presses A. Keep the title's button picture until a route exists.
++        if self.0 != 0
++            && let Some(i) = FOOT_SOURCES.iter().position(|&from| from == source)
++            && (0..16).any(|to| self.code(to) == FOOT_LOOK + i - 2)
++        {
++            return 0;
++        }
++        1
+     }
+ 
+     /// The original on-foot binding shown for this physical button.
+@@ -1229,7 +1243,7 @@ mod tests {
+             assert_eq!(foot.foot_label(to), Some(from));
+             assert_eq!(foot.driving_label(to), (from == 4).then_some(4)); // shared enter/exit
+         }
+-        assert_eq!(foot.marker(9), 1);
++        assert_eq!(foot.marker(9), 0, "LT's key now presses LB");
+         let collision = KeyCapLayout::foot(|_| 6);
+         assert_eq!(collision.marker(6), 1);
+         let last = KeyCapLayout::driving(|from| (from == 4).then_some(15));
+@@ -1257,6 +1271,21 @@ mod tests {
+         assert_eq!(key_label(0x62), Some("Num2"));
+     }
+ 
++    #[test]
++    fn a_partial_layout_does_not_show_the_jump_key_for_two_buttons() {
++        use super::KeyCapLayout;
++        let layout = |reload| KeyCapLayout::foot(|from| match from {
++            6 => 10, 7 => 6, 10 => 5, 5 => reload,
++            other => other,
++        });
++        let partial = layout(5);
++        assert_eq!(partial.foot_label(6), Some(7)); // A gets Space
++        assert_eq!(partial.marker(7), 0); // X has no keyboard route
++        assert_eq!(partial.marker(5), 1); // B still works despite the collision
++        assert_eq!(layout(7).foot_label(7), Some(5)); // R once the cycle is complete
++        assert_eq!(KeyCapLayout::default().marker(7), 1); // menu X stays literal
++    }
++
+     #[test]
+     fn look_prompts_match_the_stock_controls() {
+         use PadControl as C;
+@@ -1767,6 +1796,11 @@ mod tests {
+         );
+         let land = KeyCapLayout::driving_with_literals(Some, &[6, 7]);
+         let normal = KeyCapLayout::default();
++        let partial = KeyCapLayout::foot(|from| match from {
++            6 => 10, 7 => 6, 10 => 5, other => other,
++        });
++        assert_eq!(selected(partial, 30), selected(normal, 32));
++        assert_eq!(selected(partial, 32).0, super::icon_class(super::alternate_platform(None), 32));
+         let (literal, enter) = selected(moved, 30);
+         assert_eq!(literal, super::icon_class(super::DRIVE_PLATFORM, 33));
+         // The title draws its hold indicator separately. The same X icon
+diff --git a/crates/larp-game/src/settings.rs b/crates/larp-game/src/settings.rs
+index 6db8e80..4fc6b2d 100644
+--- a/crates/larp-game/src/settings.rs
++++ b/crates/larp-game/src/settings.rs
+@@ -301,7 +301,7 @@ impl Setting {
+     /// variable: the output size, which the launcher passes through
+     /// `LARP_RESOLUTION` instead of writing into `settings.ini`.
+     pub const fn at_launch(&self) -> bool {
+-        false
++        matches!(self.target, Target::OutputSize { .. })
+     }
+ }
+ 
+@@ -448,16 +448,6 @@ pub const SETTINGS: &[Setting] = &[
+         when: When::Now,
+         env: Some("LARP_DISPLAY_MODE"),
+     },
+-    Setting {
+-        key: "hdr",
+-        page: Page::Picture,
+-        label: "HDR10",
+-        about: "HDR10 output (BT.2020 PQ). Requires Windows HDR turned on for your display; falls back cleanly to SDR otherwise.",
+-        target: Target::Hdr,
+-        choices: &[c("off", 0.0), c("on", 1.0)],
+-        when: When::Start("the title queries HDR capability once at startup"),
+-        env: Some("LARP_HDR"),
+-    },
+     Setting {
+         key: "frame_rate",
+         page: Page::Picture,
+diff --git a/crates/larp-gpu/src/frame.rs b/crates/larp-gpu/src/frame.rs
+index b93c031..2595510 100644
+--- a/crates/larp-gpu/src/frame.rs
++++ b/crates/larp-gpu/src/frame.rs
+@@ -67,64 +67,75 @@ struct Clock {
+     first: u64,
+ }
+ 
+-static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
++// Change the cap and restart the clock under the same lock. A concurrent
++// SetFrameIntervalX must not restore an interval chosen before an F10 edit.
++#[derive(Default)]
++struct FrameClock {
++    timer: Option<Clock>,
++    configured_fps: Option<u32>,
++    live: Option<(Duration, u64)>,
++}
++
++static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
++    timer: None,
++    configured_fps: None,
++    live: None,
++});
+ static FRAME: AtomicU64 = AtomicU64::new(0);
+-/// Live `frame_rate` override from F10 (`larp_hle::settings::asking`, issue #219):
+-/// `(interval_us, until_frame)`. When the title commits a live `frame_rate` change,
+-/// its `frame_settings_apply_display_q` reads the previous value and calls
+-/// `SetFrameIntervalX` with the stale interval right before committing the new
+-/// block. Applying the new interval immediately and correcting any stale
+-/// `SetFrameIntervalX` during that commit window eliminates the 1-change lag.
+-static LIVE_OVERRIDE_US: AtomicU64 = AtomicU64::new(0);
+-static LIVE_OVERRIDE_UNTIL: AtomicU64 = AtomicU64::new(0);
+ 
+-/// Applies a live `frame_rate` cap from the layer's F10 settings menu immediately
+-/// and shields the clock against the title's stale `SetFrameIntervalX` calls
+-/// emitted during the same settings commit (#219).
++/// Remember the effective setting at boot without starting the title's clock.
++pub fn configure_fps(fps: Option<u32>) {
++    clock().configured_fps = fps;
++}
++
++/// Apply a live F10 cap immediately, including the title's commit window.
+ pub fn apply_live_fps(fps: Option<u32>) {
+-    let Some(fps) = fps.filter(|&f| f > 0) else {
+-        LIVE_OVERRIDE_US.store(0, Ordering::Relaxed);
+-        LIVE_OVERRIDE_UNTIL.store(0, Ordering::Relaxed);
+-        return;
+-    };
+-    let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
+-    let until = FRAME.load(Ordering::Relaxed).saturating_add(4);
+-    LIVE_OVERRIDE_US.store(us, Ordering::Relaxed);
+-    LIVE_OVERRIDE_UNTIL.store(until, Ordering::Release);
+-    let interval = Duration::from_micros(us);
+-    tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
+-    set_clock_interval(interval);
++    clock().apply(fps, None, current());
+ }
+ 
+-fn set_clock_interval(interval: Duration) {
+-    // A new interval starts from now, after the last tick handed out.
+-    let first = LAST
+-        .iter()
+-        .map(|t| t.load(Ordering::Relaxed))
+-        .max()
+-        .unwrap_or(0);
+-    *clock() = Some(Clock {
+-        start: Instant::now(),
+-        interval,
+-        first,
+-    });
++/// Returning to the title's own value still needs the brief commit
++/// protection, but must not leave a configured cap behind.
++pub fn restore_title_fps(fps: Option<u32>) {
++    clock().apply(None, fps, current());
+ }
+ 
+-fn effective_interval_us(asked_us: u32) -> Duration {
+-    let override_us = LIVE_OVERRIDE_US.load(Ordering::Relaxed);
+-    if override_us != 0 && FRAME.load(Ordering::Relaxed) <= LIVE_OVERRIDE_UNTIL.load(Ordering::Acquire) {
+-        return Duration::from_micros(override_us);
++impl FrameClock {
++    fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
++        self.configured_fps = configured;
++        let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
++            self.live = None;
++            return;
++        };
++        let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
++        let interval = Duration::from_micros(us);
++        // The title reads the previous value just before committing the
++        // changed settings block. Absorb stale requests for four frames (#219).
++        self.live = Some((interval, frame.saturating_add(4)));
++        self.restart(interval);
++        tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
+     }
+-    if override_us != 0 {
+-        LIVE_OVERRIDE_US.store(0, Ordering::Relaxed);
++
++    fn restart(&mut self, interval: Duration) {
++        // A new interval starts from now, after the last tick handed out.
++        let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
++        self.timer = Some(Clock { start: Instant::now(), interval, first });
+     }
+-    match asked_us {
+-        0 => SIXTIETH,
+-        us => Duration::from_micros(u64::from(us)),
++
++    fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
++        if let Some((interval, until)) = self.live && frame <= until {
++            return interval;
++        }
++        // Adapted from @Anon0ne's #1073. Series S can request 60 Hz for a
++        // configured 40 FPS at boot and on later display commits (#1023).
++        match asked_us {
++            16_667 if self.configured_fps == Some(40) => Duration::from_micros(25_000),
++            0 => SIXTIETH,
++            us => Duration::from_micros(u64::from(us)),
++        }
+     }
+ }
+ 
+-fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
++fn clock() -> std::sync::MutexGuard<'static, FrameClock> {
+     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
+ }
+ 
+@@ -138,15 +149,19 @@ pub(crate) extern "system" fn set_interval(
+     _period: u32,
+     _flags: u32,
+ ) -> HRESULT {
+-    let interval = effective_interval_us(length);
++    let interval = {
++        let mut clock = clock();
++        let interval = clock.effective_interval_us(length, current());
++        clock.restart(interval);
++        interval
++    };
+     tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
+-    set_clock_interval(interval);
+     S_OK
+ }
+ 
+ /// The clock's interval now (a sixtieth before the title set one).
+ fn clock_interval() -> Duration {
+-    clock().as_ref().map_or(SIXTIETH, |c| c.interval)
++    clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
+ }
+ 
+ /// Device method: events are scheduled at every tick.
+@@ -178,7 +193,7 @@ fn last(kind: u32) -> &'static AtomicU64 {
+ /// let the next one end on the same tick), and how long until it.
+ fn next_tick(kind: u32) -> (u64, Duration) {
+     let mut clock = clock();
+-    let c = clock.get_or_insert_with(|| Clock {
++    let c = clock.timer.get_or_insert_with(|| Clock {
+         start: Instant::now(),
+         interval: SIXTIETH,
+         first: 0,
+@@ -212,7 +227,8 @@ pub(crate) extern "system" fn wait(
+     let (mut tick, mut wait) = next_tick(kind);
+     let limit = Duration::from_millis(u64::from(timeout_ms));
+     // A poll: its time is up before the clock's next tick can come.
+-    let _timed = crate::framewaits::call(if limit < clock_interval() {
++    let poll = limit < clock_interval();
++    let _timed = crate::framewaits::call(if poll {
+         crate::framewaits::Call::EventPoll
+     } else {
+         crate::framewaits::Call::EventWait
+@@ -322,20 +338,47 @@ mod tests {
+ 
+     #[test]
+     fn live_fps_override_absorbs_stale_title_set_interval_during_commit() {
+-        let saved_frame = FRAME.load(Ordering::Relaxed);
+-        FRAME.store(100, Ordering::Relaxed);
++        let mut clock = FrameClock::default();
++        clock.apply(Some(60), None, 100);
++        assert_eq!(clock.effective_interval_us(33_333, 100), SIXTIETH);
++        clock.apply(Some(30), None, 100);
++        assert_eq!(clock.effective_interval_us(16_667, 104), Duration::from_micros(33_333));
++        assert_eq!(clock.effective_interval_us(25_000, 105), Duration::from_millis(25));
++    }
+ 
+-        // Live 30 -> 60 change: stale 33.333ms from the title during commit is overridden to 16.667ms.
+-        apply_live_fps(Some(60));
+-        assert_eq!(effective_interval_us(33_333), Duration::from_micros(16_667));
+-        // Live 60 -> 30 change: stale 16.667ms is overridden to 33.333ms.
+-        apply_live_fps(Some(30));
+-        assert_eq!(effective_interval_us(16_667), Duration::from_micros(33_333));
+-        // Once the commit window passes, the title's own SetFrameIntervalX takes effect normally.
+-        FRAME.store(105, Ordering::Relaxed);
+-        assert_eq!(effective_interval_us(25_000), Duration::from_micros(25_000));
++    #[test]
++    fn configured_40_corrects_only_the_reported_interval_at_boot_and_later() {
++        let clock = FrameClock { configured_fps: Some(40), ..Default::default() };
++        assert!(clock.timer.is_none());
++        assert_eq!(clock.effective_interval_us(16_667, 0), Duration::from_millis(25));
++        assert_eq!(clock.effective_interval_us(0, 1), SIXTIETH);
++        for us in [8_333, 16_666, 20_000, 25_000, 33_333, 50_000] {
++            assert_eq!(clock.effective_interval_us(us, 100), Duration::from_micros(u64::from(us)));
++        }
++        assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
++        for configured_fps in [None, Some(0), Some(20), Some(30), Some(45), Some(60)] {
++            let clock = FrameClock { configured_fps, ..Default::default() };
++            assert_eq!(clock.effective_interval_us(16_667, 0), SIXTIETH);
++        }
++    }
+ 
+-        apply_live_fps(None);
+-        FRAME.store(saved_frame, Ordering::Relaxed);
++    #[test]
++    fn live_40_survives_display_commits_until_changed_or_cleared() {
++        let mut clock = FrameClock::default();
++        clock.apply(Some(40), None, 100);
++        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_millis(25));
++        assert_eq!(clock.effective_interval_us(33_333, 104), Duration::from_millis(25));
++        assert_eq!(clock.effective_interval_us(33_333, 105), Duration::from_micros(33_333));
++        assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
++        clock.apply(Some(60), None, 201);
++        assert_eq!(clock.effective_interval_us(25_000, 201), SIXTIETH);
++        assert_eq!(clock.effective_interval_us(16_667, 300), SIXTIETH);
++        clock.apply(Some(40), None, 301);
++        clock.apply(None, None, 302);
++        assert_eq!(clock.effective_interval_us(16_667, 302), SIXTIETH);
++        clock.apply(Some(40), None, 303);
++        clock.apply(None, Some(40), 304);
++        assert_eq!(clock.effective_interval_us(16_667, 304), Duration::from_millis(25));
++        assert_eq!(clock.effective_interval_us(16_667, 309), SIXTIETH);
+     }
+ }
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index 1267377..4c4d8b0 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -301,14 +301,16 @@ const _: () = assert!(size_of::<KeyState>() == 12 && size_of::<PadState>() == 28
+ 
+ /// The host's input.
+ trait Source: Send {
+-    /// The pad in host slot `slot`, `None` when the slot is empty.
+-    fn pad(&mut self, slot: usize) -> Option<PadState>;
++    /// State and connection ID from the same sample. XInput only identifies the slot.
++    fn pad(&mut self, slot: usize) -> Option<(PadState, u32)>;
+     /// Whether the pad in host slot `slot` is a PlayStation controller.
+     fn pad_is_playstation(&self, _slot: usize) -> bool {
+         false
+     }
+-    /// Add scripted input only after sampling real host activity.
+-    fn apply_script(&mut self, _slot_zero: &mut Option<PadState>) {}
++    /// Overlay the script after sampling host activity. Report its own B even during overlap.
++    fn apply_script(&mut self, _slot_zero: &mut Option<PadState>) -> bool {
++        false
++    }
+     /// Keys held down; none while the title's window lacks focus.
+     fn keys(&mut self) -> Vec<KeyState>;
+     /// What sets a pad's motor speeds on the host (slot; low frequency,
+@@ -416,10 +418,8 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+     keys
+ }
+ 
+-/// The settings menu's share of a poll (`crate::settings`): the actions
+-/// held on the host's pads (joined) and keyboard. While the menu takes the
+-/// input the title gets a pad at rest and no keys.
+-fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
++/// Menu inputs held on the host's pads (joined) and keyboard.
++fn menu_held(pad: &PadState, keys: &[KeyState], back: u32) -> u32 {
+     use crate::settings as menu;
+     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
+     const KEYS: [(u8, u32); 11] = [
+@@ -435,13 +435,12 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
+         (0x21, menu::PREV_PAGE),
+         (0x22, menu::NEXT_PAGE),
+     ];
+-    const BUTTONS: [(u32, u32); 8] = [
++    const BUTTONS: [(u32, u32); 7] = [
+         (UP, menu::UP),
+         (DOWN, menu::DOWN),
+         (LEFT, menu::LEFT),
+         (RIGHT, menu::RIGHT),
+         (A, menu::CONFIRM),
+-        (B, menu::BACK),
+         (LEFT_SHOULDER, menu::PREV_PAGE),
+         (RIGHT_SHOULDER, menu::NEXT_PAGE),
+     ];
+@@ -456,9 +455,98 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
+             held |= action;
+         }
+     }
++    held | back
++}
++
++fn menu_back_buttons(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> u32 {
++    const { assert!(PADS + 1 == crate::settings::BACK_PADS) }
++    pads.iter().chain([&hid]).enumerate().fold(0, |bits, (slot, pad)| {
++        if pad.is_some_and(|p| p.buttons & B != 0) {
++            bits | (crate::settings::PAD_BACK << slot)
++        } else {
++            bits
++        }
++    })
++}
++
++/// Use only sources visible after routing. The script shares slot zero for gameplay.
++fn menu_back(
++    pads: &[Option<PadState>; PADS],
++    host_ids: [u32; PADS],
++    hid: Option<(u64, PadState)>,
++    physical_zero: Option<PadState>,
++    script_b: bool,
++) -> crate::settings::BackPads {
++    use crate::settings as menu;
++    let mut back = menu::BackPads {
++        held: menu_back_buttons(pads, hid.map(|(_, pad)| pad)),
++        ..Default::default()
++    };
++    if script_b && pads[0].is_some() {
++        back.held |= menu::SCRIPT_BACK;
++        if physical_zero.is_none_or(|pad| pad.buttons & B == 0) {
++            back.held &= !menu::PAD_BACK;
++        }
++    }
++    back.ids[..PADS].copy_from_slice(&host_ids.map(u64::from));
++    back.ids[PADS] = hid.map_or(0, |(id, _)| id);
++    back
++}
++
++#[cfg(test)]
++pub(crate) fn back_sample(
++    native: bool,
++    host: Option<(u32, bool)>,
++    script_b: bool,
++    reports: &[(u64, bool)],
++) -> crate::settings::BackPads {
++    use playstation::Mode;
++    let mode = if native { Mode::Native } else { Mode::Both };
++    let pad = |down| PadState { buttons: if down { B } else { 0 }, ..Default::default() };
++    let mut pads = [None; PADS];
++    let mut ids = [0; PADS];
++    ids[0] = host.map_or(0, |(id, _)| id);
++    let physical_zero = host.map(|(_, down)| pad(down));
++    pads[0] = physical_zero;
++    let ps_slots = [false; PADS];
++    let sampled = AutoHid::default().sample(mode, &pads, &ps_slots, |out| {
++        out.extend(reports.iter().map(|&(id, down)| (id, pad(down))));
++    });
++    let hid = sampled.first().copied();
++    let state = hid.map(|(_, pad)| pad);
++    let activity = host_activity(&pads, &ps_slots);
++    if script_b {
++        pads[0] = Some(pad(true));
++    }
++    let _ = select_host_pads(mode, &mut pads, activity, state);
++    let joined = joined_input(mode, &pads, state);
++    let back = menu_back(&pads, ids, hid, physical_zero, script_b);
++    assert_eq!(back.held != 0, joined.buttons & B != 0);
++    back
++}
++
++#[test]
++fn menu_back_sources_remain_distinct() {
++    use crate::settings as menu;
++    let esc = [KeyState { virtual_key: 0x1B, ..KeyState::default() }];
++    let pad = PadState { buttons: B, ..PadState::default() };
++    let mut pads = [None; PADS];
++    assert_eq!(menu_held(&PadState::default(), &esc, menu_back_buttons(&pads, None)), menu::BACK);
++    pads[0] = Some(pad);
++    assert_eq!(menu_held(&pad, &[], menu_back_buttons(&pads, None)), menu::PAD_BACK);
++    assert_eq!(menu_held(&pad, &esc, menu_back_buttons(&pads, None)), menu::BACK | menu::PAD_BACK);
++    pads[2] = Some(pad);
++    assert_eq!(menu_back_buttons(&pads, Some(pad)), menu::PAD_BACK * 0b10101);
++    pads[0] = None;
++    assert_eq!(menu_back_buttons(&pads, None), menu::PAD_BACK << 2);
++}
++
++/// While the settings menu takes the input the title gets a pad at rest and no keys.
++fn menu_input(pad: PadState, mut keys: Vec<KeyState>, back: crate::settings::BackPads) -> (PadState, Vec<KeyState>) {
++    let held = menu_held(&pad, &keys, back.held);
+     let anything = !keys.is_empty() || pad.pressed();
+     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+-    let taken = menu::input_with_keys(held, anything, &raw_vks);
++    let taken = crate::settings::input_with_pad_ids(held, anything, &raw_vks, back.ids);
+     keys.retain(|key| key.virtual_key != 0x76);
+     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
+     mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
+@@ -1574,18 +1662,20 @@ impl Hub {
+     fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
+         stats::poll_begins();
+         let mode = playstation::mode();
+-        let (mut pads, ps_slots, keys, scripted) = {
++        let (mut pads, host_ids, ps_slots, keys, scripted, script_b) = {
+             let asked = Instant::now();
+             let mut source = lock(&self.source);
+             let wait = asked.elapsed();
+-            let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
++            let samples: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
++            let pads = samples.map(|sample| sample.map(|(pad, _)| pad));
++            let host_ids = samples.map(|sample| sample.map_or(0, |(_, id)| id));
+             let ps_slots: [bool; PADS] = std::array::from_fn(|slot| source.pad_is_playstation(slot));
+             let mut scripted = pads[0];
+-            source.apply_script(&mut scripted);
++            let script_b = source.apply_script(&mut scripted);
+             let typed = Instant::now();
+             let keys = source.keys();
+             stats::poll_host(wait, typed.elapsed());
+-            (pads, ps_slots, keys, scripted)
++            (pads, host_ids, ps_slots, keys, scripted, script_b)
+         };
+         auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
+         {
+@@ -1600,8 +1690,10 @@ impl Hub {
+             auto.motor_targets(mode, &pads, reports, &mut targets);
+         }
+         let activity = host_activity(&pads, &ps_slots);
++        let physical_zero = pads[0];
+         pads[0] = scripted;
+-        let hid_ps_pad = reports.first().map(|&(_, pad)| pad);
++        let hid = reports.first().copied();
++        let hid_ps_pad = hid.map(|(_, pad)| pad);
+         let activity = select_host_pads(mode, &mut pads, activity, hid_ps_pad);
+         if let Some(input) = activity {
+             note_input(input);
+@@ -1615,7 +1707,12 @@ impl Hub {
+         #[cfg(feature = "diagnostics")]
+         let keys = record_keys(keys);
+         let host_pad = joined_input(mode, &pads, hid_ps_pad);
+-        let (pad, keys) = menu_input(host_pad, perf_key(keys));
++        let back = if host_pad.buttons & B != 0 {
++            menu_back(&pads, host_ids, hid, physical_zero, script_b)
++        } else {
++            Default::default()
++        };
++        let (pad, keys) = menu_input(host_pad, perf_key(keys), back);
+         let events = self.state().poll(&self.devices, pad, keys);
+         stats::polled();
+         self.deliver(events);
+@@ -1671,7 +1768,7 @@ impl State {
+         // when it is on (`mnk`), with a host pad or without; else the fixed
+         // table's keys until a host pad has pressed something (with a pad
+         // in the user's hands the keyboard is a keyboard).
+-        let (typed, retain_taps) = match mnk::sample(&keys) {
++        let (typed, retain_taps) = match mnk::sample(&keys, &mut self.taps) {
+             _ if holding => (PadState::default(), false),
+             Some(sample) => (sample.pad, sample.retain_taps),
+             None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false),
+@@ -2451,7 +2548,7 @@ mod host {
+     }
+ 
+     impl Source for Host {
+-        fn pad(&mut self, slot: usize) -> Option<PadState> {
++        fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
+             // The slots are asked about once here, so that the first poll
+             // sees the pads there are, then by a thread of their own.
+             static EMPTY: std::sync::Once = std::sync::Once::new();
+@@ -2483,7 +2580,7 @@ mod host {
+                 | (u32::from(state.Gamepad.bRightTrigger >= TRIGGER_DOWN) << 17);
+             let pad = convert(&state.Gamepad);
+             self.packets.read(slot, state.dwPacketNumber, down);
+-            Some(pad)
++            Some((pad, 0))
+         }
+ 
+         fn keys(&mut self) -> Vec<KeyState> {
+diff --git a/crates/larp-hle/src/modules/gameinput/haptics.rs b/crates/larp-hle/src/modules/gameinput/haptics.rs
+index 3c7a811..0d50e0c 100644
+--- a/crates/larp-hle/src/modules/gameinput/haptics.rs
++++ b/crates/larp-hle/src/modules/gameinput/haptics.rs
+@@ -34,6 +34,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+ use std::sync::Condvar;
+ use std::sync::Mutex;
+ 
++#[cfg(all(windows, feature = "diagnostics"))]
++mod cadence;
++
+ /// The mixer's per-group output step (title offset) and its first 17 bytes
+ /// (`push rsi; push rdi; push rbx; sub rsp, 0xa0; mov rsi, [rcx+0x7b0]`, all
+ /// position independent).
+@@ -243,6 +246,11 @@ unsafe fn pad_haptics_group(base: usize) -> Option<usize> {
+ 
+ /// In front of the mixer's per-group output step.
+ unsafe extern "system" fn output_step(group: usize) -> usize {
++    #[cfg(all(windows, feature = "diagnostics"))]
++    // SAFETY: the displaced prologue reads this live group's output object.
++    unsafe {
++        cadence::observe(group);
++    }
+     let feedback = super::Feedback::current();
+     if feedback.enabled() && ACTIVE.load(Ordering::Relaxed) {
+         let base = IMAGE.load(Ordering::Relaxed);
+@@ -461,6 +469,29 @@ pub(super) fn reset_for_test() {
+     LIVE_DISABLED.store(false, Ordering::Release);
+ }
+ 
++#[cfg(windows)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum HookDisabledBy {
++    Haptics,
++    DualSense,
++}
++
++// Only Auto consults the HID setting. Explicit haptics can use USB audio
++// independently of HID.
++#[cfg(windows)]
++fn hook_disabled_by(
++    setting: HapticsSetting,
++    mode: impl FnOnce() -> super::playstation::Mode,
++) -> Option<HookDisabledBy> {
++    match setting {
++        HapticsSetting::Off => Some(HookDisabledBy::Haptics),
++        HapticsSetting::Auto if mode() == super::playstation::Mode::Off => {
++            Some(HookDisabledBy::DualSense)
++        }
++        HapticsSetting::Auto | HapticsSetting::ForceOn => None,
++    }
++}
++
+ /// Puts the hook in front of the mixer's output step and starts the player
+ /// when enabled (on by default when a PlayStation controller is detected or
+ /// connects later; `LARP_DS_HAPTICS=0` disables it).
+@@ -473,25 +504,37 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
+         MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
+     };
+     let setting = parse_haptics_setting(std::env::var("LARP_DS_HAPTICS").ok().as_deref());
+-    match setting {
+-        HapticsSetting::Off => {
++    match hook_disabled_by(setting, super::playstation::mode) {
++        Some(HookDisabledBy::Haptics) => {
++            #[cfg(feature = "diagnostics")]
++            cadence::on_hook(Err(
++                "LARP_DS_HAPTICS=0 disables the mixer hook. Restore Auto for haptics and DualSense, then restart.",
++            ));
+             tracing::debug!("haptics: disabled by LARP_DS_HAPTICS=0");
+             return;
+         }
+-        HapticsSetting::Auto if super::playstation::mode() == super::playstation::Mode::Off => {
++        Some(HookDisabledBy::DualSense) => {
++            #[cfg(feature = "diagnostics")]
++            cadence::on_hook(Err(
++                "LARP_DUALSENSE=0 disables the mixer hook with automatic haptics. Restore Auto for DualSense and restart.",
++            ));
+             tracing::debug!("haptics: skipped because LARP_DUALSENSE=0");
+             return;
+         }
+-        HapticsSetting::Auto | HapticsSetting::ForceOn => {}
++        None => {}
+     }
+     LOG.store(super::playstation::env_flag("LARP_HAPTICS_LOG"), Ordering::Relaxed);
+     if OUTPUT_STEP + OUTPUT_PROLOGUE.len() > size {
++        #[cfg(feature = "diagnostics")]
++        cadence::on_hook(Err("mixer output step outside the main image"));
+         return;
+     }
+     let at = base + OUTPUT_STEP;
+     // SAFETY: inside the mapped image (checked above); nothing runs yet.
+     let found = unsafe { std::slice::from_raw_parts(at as *const u8, OUTPUT_PROLOGUE.len()) };
+     if found != OUTPUT_PROLOGUE {
++        #[cfg(feature = "diagnostics")]
++        cadence::on_hook(Err("unexpected mixer output step prologue"));
+         tracing::warn!(
+             "haptics: not hooked, the mixer's output step is not the expected code (another build?)"
+         );
+@@ -513,6 +556,8 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
+     }
+     .cast::<u8>();
+     if trampoline.is_null() {
++        #[cfg(feature = "diagnostics")]
++        cadence::on_hook(Err("mixer trampoline allocation failed"));
+         return;
+     }
+     // SAFETY: our page: the displaced prologue, then a jump back after it.
+@@ -542,6 +587,8 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
+             &mut old,
+         ) == 0
+         {
++            #[cfg(feature = "diagnostics")]
++            cadence::on_hook(Err("mixer output step not writable"));
+             tracing::warn!("haptics: not hooked, the mixer's code would not become writable");
+             return;
+         }
+@@ -549,6 +596,8 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
+         VirtualProtect(at as *const _, patch.len(), old, &mut old);
+     }
+     HOOKED.store(true, Ordering::Release);
++    #[cfg(feature = "diagnostics")]
++    cadence::on_hook(Ok(()));
+     if setting == HapticsSetting::ForceOn || super::playstation::present() {
+         start_player();
+     } else {
+@@ -854,6 +903,8 @@ pub(super) fn install() {
+         return;
+     }
+     let Some(base) = crate::runtime::main_image() else {
++        #[cfg(feature = "diagnostics")]
++        cadence::on_hook(Err("main image unavailable"));
+         return;
+     };
+     // SAFETY: called while the HLE modules are set up, before the title runs.
+@@ -1013,6 +1064,37 @@ mod tests {
+         waker.join().unwrap();
+     }
+ 
++    #[cfg(windows)]
++    #[test]
++    fn mixer_hook_respects_haptics_and_dualsense_modes() {
++        use super::super::playstation::Mode;
++
++        for mode in [Mode::Off, Mode::Auto, Mode::Both, Mode::Native] {
++            let blocker = |raw| hook_disabled_by(parse_haptics_setting(raw), || mode);
++            assert_eq!(blocker(Some("0")), Some(HookDisabledBy::Haptics));
++            assert_eq!(blocker(Some("1")), None);
++            for raw in [None, Some("auto")] {
++                assert_eq!(
++                    blocker(raw),
++                    (mode == Mode::Off).then_some(HookDisabledBy::DualSense)
++                );
++            }
++        }
++    }
++
++    #[cfg(windows)]
++    #[test]
++    fn explicit_haptics_skips_dualsense_mode_lookup() {
++        let mode = || -> super::super::playstation::Mode {
++            panic!("only Auto should consult LARP_DUALSENSE")
++        };
++        assert_eq!(
++            hook_disabled_by(HapticsSetting::Off, mode),
++            Some(HookDisabledBy::Haptics)
++        );
++        assert_eq!(hook_disabled_by(HapticsSetting::ForceOn, mode), None);
++    }
++
+     #[test]
+     fn haptics_env_parser_trims_whitespace() {
+         assert_eq!(parse_haptics_setting(None), HapticsSetting::Auto);
+diff --git a/crates/larp-hle/src/modules/gameinput/haptics/cadence.rs b/crates/larp-hle/src/modules/gameinput/haptics/cadence.rs
+new file mode 100644
+index 0000000..e583caa
+--- /dev/null
++++ b/crates/larp-hle/src/modules/gameinput/haptics/cadence.rs
+@@ -0,0 +1,305 @@
++//! LARP_MIXER_CADENCE=1 observes the first live group with an output object
++//! through the existing haptics hook. It never requests a hook or a player.
++//! The title can skip inactive groups. Even a long gap between visits to this
++//! group says nothing by itself about spatial render passes or underruns.
++
++use super::{FRAME, GROUP_OUTPUT, RATE};
++use std::sync::atomic::{AtomicI64, AtomicU32, AtomicUsize, Ordering};
++use std::sync::{Mutex, OnceLock};
++use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
++use windows_sys::Win32::System::Threading::GetCurrentThreadId;
++
++// Five minutes at nominal cadence. Single-use slots keep the callback
++// independent of slow reports, even if two mixer threads overlap.
++const LIMIT: usize = 300 * RATE as usize / FRAME;
++static PROBE: OnceLock<Probe> = OnceLock::new();
++
++#[derive(Default)]
++struct Slot {
++    qpc: AtomicI64,
++    output: AtomicUsize,
++    tid: AtomicU32,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Visit {
++    qpc: i64,
++    output: usize,
++    tid: u32,
++}
++
++#[derive(Default)]
++struct Gaps {
++    ticks: Vec<i64>,
++    worst: Option<(i64, Visit)>,
++}
++
++impl Gaps {
++    fn add(&mut self, before: Visit, after: Visit) {
++        if before.tid != after.tid || before.output != after.output || after.qpc < before.qpc {
++            return;
++        }
++        let ticks = after.qpc - before.qpc;
++        self.ticks.push(ticks);
++        if self.worst.is_none_or(|(max, _)| ticks > max) {
++            self.worst = Some((ticks, before));
++        }
++    }
++}
++
++struct Probe {
++    hz: i64,
++    group: AtomicUsize,
++    next: AtomicUsize,
++    slots: Box<[Slot]>,
++}
++
++impl Probe {
++    fn new(hz: i64, limit: usize) -> Self {
++        Self {
++            hz,
++            group: AtomicUsize::new(0),
++            next: AtomicUsize::new(0),
++            slots: (0..limit).map(|_| Slot::default()).collect(),
++        }
++    }
++
++    fn record(
++        &self,
++        group: usize,
++        output: impl FnOnce() -> usize,
++        stamp: impl FnOnce() -> (i64, u32),
++    ) {
++        let selected = self.group.load(Ordering::Relaxed);
++        if (selected != 0 && selected != group)
++            || self.next.load(Ordering::Relaxed) >= self.slots.len()
++        {
++            return;
++        }
++        let output = output();
++        if output == 0 {
++            return;
++        }
++        if selected == 0
++            && let Err(winner) =
++                self.group
++                    .compare_exchange(0, group, Ordering::Relaxed, Ordering::Relaxed)
++            && winner != group
++        {
++            return;
++        }
++        let Some(slot) = self.slots.get(self.next.fetch_add(1, Ordering::Relaxed)) else {
++            return;
++        };
++        let (qpc, tid) = stamp();
++        slot.qpc.store(qpc, Ordering::Relaxed);
++        slot.output.store(output, Ordering::Relaxed);
++        // Publish last. The reporter stops at the first unfinished reservation.
++        slot.tid.store(tid, Ordering::Release);
++    }
++
++    fn read(&self, index: usize) -> Option<Visit> {
++        let slot = self.slots.get(index)?;
++        let tid = slot.tid.load(Ordering::Acquire);
++        (tid != 0).then(|| Visit {
++            qpc: slot.qpc.load(Ordering::Relaxed),
++            output: slot.output.load(Ordering::Relaxed),
++            tid,
++        })
++    }
++
++    fn window(&self, cursor: &mut usize) -> Option<(Visit, Visit, Gaps)> {
++        let first = self.read(*cursor)?;
++        let mut gaps = Gaps::default();
++        if let Some(previous) = cursor.checked_sub(1).and_then(|i| self.read(i)) {
++            gaps.add(previous, first);
++        }
++        let mut last = first;
++        *cursor += 1;
++        while let Some(current) = self.read(*cursor) {
++            gaps.add(last, current);
++            last = current;
++            *cursor += 1;
++        }
++        Some((first, last, gaps))
++    }
++}
++
++// install() runs once before the title starts. Report its outcome here, never
++// from the mixer callback, even if the hook could not be installed.
++pub(super) fn on_hook(hook: Result<(), &'static str>) {
++    let requested = super::super::playstation::env_flag("LARP_MIXER_CADENCE");
++    if let Err(reason) = start_if_requested(requested, hook, arm) {
++        tracing::warn!(
++            reason,
++            "audio: mixer cadence unavailable (LARP_MIXER_CADENCE=1)"
++        );
++    }
++}
++
++fn start_if_requested(
++    requested: bool,
++    hook: Result<(), &'static str>,
++    arm: impl FnOnce() -> Result<(), &'static str>,
++) -> Result<(), &'static str> {
++    if requested {
++        hook?;
++        arm()?;
++    }
++    Ok(())
++}
++
++fn arm() -> Result<(), &'static str> {
++    let mut hz = 0;
++    // SAFETY: writable frequency result, queried once before the title runs.
++    if unsafe { QueryPerformanceFrequency(&mut hz) } == 0 || hz <= 0 {
++        return Err("performance counter frequency unavailable");
++    }
++    if PROBE.set(Probe::new(hz, LIMIT)).is_ok() {
++        larp_gpu::on_report(report);
++        tracing::info!(
++            samples = FRAME,
++            rate_hz = RATE,
++            limit = LIMIT,
++            "audio: mixer cadence armed"
++        );
++    }
++    Ok(())
++}
++
++/// # Safety
++/// `group` is a live mixer group at the original output step.
++pub(super) unsafe fn observe(group: usize) {
++    let Some(probe) = PROBE.get() else { return };
++    probe.record(
++        group,
++        || {
++            // SAFETY: same field as the original prologue. Never follow it or read samples.
++            unsafe { std::ptr::read_volatile((group + GROUP_OUTPUT) as *const usize) }
++        },
++        || {
++            let mut qpc = 0;
++            // SAFETY: writable counter result and the calling thread's native ID.
++            unsafe {
++                QueryPerformanceCounter(&mut qpc);
++                (qpc, GetCurrentThreadId())
++            }
++        },
++    );
++}
++
++// Only the GPU diagnostics reporter reads the slots. Keep the preceding visit
++// across report boundaries, but never time across a thread or output change.
++fn report() {
++    static CURSOR: Mutex<usize> = Mutex::new(0);
++    let Some(probe) = PROBE.get() else { return };
++    let mut cursor = CURSOR.lock().unwrap_or_else(|e| e.into_inner());
++    let start = *cursor;
++    let Some((first, last, Gaps { mut ticks, worst })) = probe.window(&mut cursor) else {
++        return;
++    };
++    let end = *cursor;
++    drop(cursor);
++    ticks.sort_unstable();
++    let us = |ticks: i64| ticks as f64 * 1e6 / probe.hz as f64;
++    let median_us = (!ticks.is_empty())
++        .then(|| (us(ticks[(ticks.len() - 1) / 2]) + us(ticks[ticks.len() / 2])) / 2.0);
++    tracing::info!(
++        group = format_args!("{:#x}", probe.group.load(Ordering::Relaxed)),
++        first_seq = start,
++        visits = end - start,
++        complete = end == LIMIT,
++        qpc_hz = probe.hz,
++        first_qpc = first.qpc,
++        first_tid = first.tid,
++        last_qpc = last.qpc,
++        last_tid = last.tid,
++        intervals = ticks.len(),
++        ?median_us,
++        max_us = ?worst.map(|w| us(w.0)),
++        max_start_qpc = ?worst.map(|(_, visit)| visit.qpc),
++        max_end_qpc = ?worst.map(|(gap, visit)| visit.qpc + gap),
++        max_tid = ?worst.map(|(_, visit)| visit.tid),
++        "audio: mixer group visits (inactive groups may be skipped)"
++    );
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn disabled_or_unhooked_probe_never_arms() {
++        let unavailable = Err("hook disabled");
++        for hook in [Ok(()), unavailable] {
++            assert_eq!(start_if_requested(false, hook, || unreachable!()), Ok(()));
++        }
++        assert_eq!(
++            start_if_requested(true, unavailable, || unreachable!()),
++            unavailable
++        );
++    }
++
++    #[test]
++    fn requested_probe_reports_startup_failure_after_hooking() {
++        let failure = Err("no counter");
++        assert_eq!(start_if_requested(true, Ok(()), || failure), failure);
++        assert_eq!(start_if_requested(true, Ok(()), || Ok(())), Ok(()));
++    }
++
++    #[test]
++    fn pins_one_output_group_without_sampling_other_groups_or_exceeding_the_limit() {
++        let probe = Probe::new(48_000, 2);
++        probe.record(1, || 0, || panic!("no output"));
++        probe.record(2, || 42, || (100, 7));
++        probe.record(3, || panic!("other group"), || unreachable!());
++        probe.record(2, || 0, || panic!("detached"));
++        probe.record(2, || 42, || (356, 7));
++        probe.record(2, || panic!("full"), || unreachable!());
++        assert_eq!(probe.group.load(Ordering::Relaxed), 2);
++        assert_eq!(probe.next.load(Ordering::Relaxed), 2);
++        let mut cursor = 0;
++        let (first, last, gaps) = probe.window(&mut cursor).unwrap();
++        assert_eq!((first.qpc, last.qpc), (100, 356));
++        assert_eq!(gaps.ticks, [256]);
++        assert!(probe.window(&mut cursor).is_none());
++    }
++
++    #[test]
++    fn gaps_span_reports_but_never_bridge_threads_outputs_or_reversed_timestamps() {
++        let probe = Probe::new(48_000, 6);
++        let mut cursor = 0;
++        probe.record(2, || 42, || (100, 7));
++        let (first, _, gaps) = probe.window(&mut cursor).unwrap();
++        assert!(gaps.worst.is_none());
++        assert!(probe.window(&mut cursor).is_none());
++        for (qpc, tid, output) in [
++            (48_100, 7, 42),
++            (48_200, 8, 42),
++            (48_300, 8, 43),
++            (48_299, 8, 43),
++            (48_555, 8, 43),
++        ] {
++            probe.record(2, || output, || (qpc, tid));
++        }
++        let (_, _, gaps) = probe.window(&mut cursor).unwrap();
++        assert_eq!(gaps.ticks, [48_000, 256]);
++        assert_eq!(gaps.worst, Some((48_000, first)));
++    }
++
++    #[test]
++    fn reporter_waits_for_a_reserved_slot_to_be_published() {
++        let probe = Probe::new(48_000, 2);
++        let mut cursor = 0;
++        probe.record(
++            2,
++            || 42,
++            || {
++                probe.record(2, || 42, || (356, 7));
++                assert!(probe.window(&mut cursor).is_none());
++                (100, 7)
++            },
++        );
++        assert_eq!(probe.window(&mut cursor).unwrap().2.ticks, [256]);
++    }
++}
+diff --git a/crates/larp-hle/src/modules/gameinput/menumouse.rs b/crates/larp-hle/src/modules/gameinput/menumouse.rs
+index 672728a..48b8c92 100644
+--- a/crates/larp-hle/src/modules/gameinput/menumouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/menumouse.rs
+@@ -33,6 +33,9 @@ pub enum UiMode {
+ 
+ /// Drag past this (squared pixels) before the map pans.
+ const DRAG_THRESHOLD_SQ: i32 = 16;
++// WM_MOUSEMOVE carries the button state at the time of the move.
++const MK_LBUTTON: usize = 0x0001;
++const MK_MBUTTON: usize = 0x0010;
+ /// Client-pixel motion squared required on the open map before mouse takes over the map cursor
+ /// (ignores stationary/synthetic `WM_MOUSEMOVE` messages when a gamepad user opens the map).
+ const MAP_CURSOR_ACTIVATE_SQ: i32 = 4;
+@@ -99,6 +102,11 @@ fn clear_map_inputs() {
+     *lock(&DRAG) = None;
+ }
+ 
++/// Discard any gesture interrupted by focus loss or the F10 overlay.
++pub(super) fn cancel() {
++    lock(&UI).sync(UiMode::None);
++}
++
+ /// Real host gamepad input arrived: yield the map cursor back to the controller
+ /// immediately so a resting Windows cursor never blocks gamepad map navigation.
+ pub(crate) fn on_pad_activity() {
+@@ -124,6 +132,11 @@ struct Held {
+ }
+ 
+ impl Held {
++    fn release(&mut self) -> bool {
++        let was = std::mem::take(self);
++        was.down && !was.dragged
++    }
++
+     fn press(&mut self, at: (i32, i32), norm: [f32; 2]) {
+         *self = Held { down: true, origin: at, last: at, origin_norm: norm, last_norm: norm, dragged: false };
+     }
+@@ -182,6 +195,36 @@ static UI: Mutex<Ui> = Mutex::new(Ui {
+ });
+ 
+ impl Ui {
++    fn poll_buttons(&mut self, buttons_held: u32) {
++        let held = |vk: u32| buttons_held & (1 << vk) != 0;
++        // A map click is emitted on button-up. The physical poll can see
++        // a release before the window receives that message (#218,
++        // @hodenbaer in #1201). Use the message order for map gestures.
++        if self.mode != UiMode::Map && !held(1) {
++            self.lmb = Held::default();
++        }
++        if !held(2) {
++            self.rmb = false;
++        }
++        if !held(5) {
++            self.xb1 = false;
++        }
++        if !held(6) {
++            self.xb2 = false;
++        }
++    }
++
++    fn map_move_buttons(&mut self, wparam: usize) {
++        // If a release was lost outside the client area, the next move
++        // must not drag the map or finish the old click.
++        if wparam & MK_LBUTTON == 0 {
++            self.lmb = Held::default();
++        }
++        if wparam & MK_MBUTTON == 0 {
++            self.mmb = Held::default();
++        }
++    }
++
+     fn note_move_xy(&mut self, x: i32, y: i32) -> bool {
+         match self.last_xy {
+             None => {
+@@ -268,6 +311,7 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
+     match message {
+         wm::WM_MOUSEMOVE => {
+             if map {
++                ui.map_move_buttons(wparam);
+                 let already_active = map_cursor_active();
+                 let moved_enough = ui.note_move_xy(at.0, at.1);
+                 if !already_active && !moved_enough && !ui.lmb.down && !ui.mmb.down {
+@@ -304,8 +348,7 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
+             }
+         }
+         wm::WM_LBUTTONUP => {
+-            let was = std::mem::take(&mut ui.lmb);
+-            if map && was.down && !was.dragged {
++            if ui.lmb.release() && map {
+                 ui.pulse(A);
+             }
+         }
+@@ -316,8 +359,7 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
+             ui.mmb.press(at, norm);
+         }
+         wm::WM_MBUTTONUP if map => {
+-            let was = std::mem::take(&mut ui.mmb);
+-            if was.down && !was.dragged {
++            if ui.mmb.release() {
+                 ui.pulse(X);
+             }
+         }
+@@ -365,22 +407,7 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
+     if mode == UiMode::None {
+         return PadState::default();
+     }
+-    let held = |vk: u32| buttons_held & (1 << vk) != 0;
+-    if !held(1) {
+-        ui.lmb = Held::default();
+-    }
+-    if !held(2) {
+-        ui.rmb = false;
+-    }
+-    if !held(4) {
+-        ui.mmb = Held::default();
+-    }
+-    if !held(5) {
+-        ui.xb1 = false;
+-    }
+-    if !held(6) {
+-        ui.xb2 = false;
+-    }
++    ui.poll_buttons(buttons_held);
+     let now = Instant::now();
+     ui.pulses.retain(|(_, at)| now.duration_since(*at) < PULSE);
+     let mut buttons = ui.pulses.iter().fold(0, |v, (b, _)| v | b);
+@@ -429,6 +456,45 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_poll_before_the_map_receives_button_up_must_not_lose_the_click() {
++        let mut ui = Ui { mode: UiMode::Map, ..Default::default() };
++        ui.lmb.press((100, 100), [0.5; 2]);
++        ui.mmb.press((100, 100), [0.5; 2]);
++        // The poll sees the physical release before Windows dispatches either up message.
++        ui.poll_buttons(0);
++        assert!(ui.lmb.release());
++        assert!(ui.mmb.release());
++        assert!(!ui.lmb.release());
++        assert!(!ui.mmb.release());
++    }
++
++    #[test]
++    fn queued_drag_and_missed_release_do_not_set_waypoints() {
++        let mut ui = Ui { mode: UiMode::Map, ..Default::default() };
++        ui.lmb.press((100, 100), [0.5; 2]);
++        ui.poll_buttons(0);
++        ui.map_move_buttons(MK_LBUTTON);
++        assert!(ui.lmb.moved((120, 120), [0.6; 2]).is_some());
++        assert!(!ui.lmb.release());
++
++        ui.lmb.press((100, 100), [0.5; 2]);
++        ui.mmb.press((100, 100), [0.5; 2]);
++        ui.map_move_buttons(0);
++        assert!(ui.lmb.moved((120, 120), [0.6; 2]).is_none());
++        assert!(ui.mmb.moved((120, 120), [0.6; 2]).is_none());
++        assert!(!ui.lmb.release());
++        assert!(!ui.mmb.release());
++    }
++
++    #[test]
++    fn menu_hold_still_ends_even_when_button_up_is_lost() {
++        let mut ui = Ui { mode: UiMode::Menu, ..Default::default() };
++        ui.lmb.press((100, 100), [0.5; 2]);
++        ui.poll_buttons(0);
++        assert!(!ui.lmb.down);
++    }
++
+     #[test]
+     fn presses_and_the_wheel_wait_out_the_pipeline_hold_but_releases_do_not() {
+         for down in [wm::WM_LBUTTONDOWN, wm::WM_RBUTTONDOWN, wm::WM_MBUTTONDOWN, wm::WM_XBUTTONDOWN, wm::WM_MOUSEWHEEL] {
+diff --git a/crates/larp-hle/src/modules/gameinput/mnk.rs b/crates/larp-hle/src/modules/gameinput/mnk.rs
+index 1c0d2bd..6818b21 100644
+--- a/crates/larp-hle/src/modules/gameinput/mnk.rs
++++ b/crates/larp-hle/src/modules/gameinput/mnk.rs
+@@ -21,6 +21,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+ 
+ use super::menumouse::UiMode;
++use super::taps::Taps;
+ use super::{
+     A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK, UP,
+     VIEW, X, Y,
+@@ -72,11 +73,13 @@ const TAP_KEEP_US: u64 = 500_000;
+ struct MouseButtons {
+     bits: AtomicU32,
+     pressed_at: [AtomicU64; 7],
++    focus_lost: AtomicBool,
+ }
+ 
+ static LATCHED: MouseButtons = MouseButtons {
+     bits: AtomicU32::new(0),
+     pressed_at: [const { AtomicU64::new(0) }; 7],
++    focus_lost: AtomicBool::new(false),
+ };
+ 
+ impl MouseButtons {
+@@ -104,9 +107,22 @@ impl MouseButtons {
+         held
+     }
+ 
++    /// A release outside the client area may never reach the window (#1125,
++    /// Kal0s-design). Reconcile holds for both readers with the pad poll's
++    /// existing physical sample. Each reader still owns its unread clicks.
++    fn poll_pad(&self, physical: u32, now: u64) -> u32 {
++        self.bits.fetch_and(!0xff | physical, Relaxed);
++        physical | self.take(PAD_PRESS, now)
++    }
++
+     fn clear(&self) {
+         self.bits.store(0, Relaxed);
+     }
++
++    fn lose_focus(&self) {
++        self.clear();
++        self.focus_lost.store(true, Release);
++    }
+ }
+ 
+ pub(crate) fn take_aim_presses() -> u32 {
+@@ -136,6 +152,17 @@ fn button_message(message: u32, wparam: usize) -> Option<(u8, bool)> {
+     })
+ }
+ 
++// This branch consumes the window message before note_button. Keep the
++// click out of gameplay even if F10 closes the menu while it is still down.
++fn rebind_button(message: u32, wparam: usize, swallowed: &AtomicU32, captured: &AtomicU8) -> bool {
++    let Some((vk, true)) = button_message(message, wparam) else {
++        return false;
++    };
++    swallowed.fetch_or(1 << vk, Relaxed);
++    captured.store(vk, Release);
++    true
++}
++
+ /// A mouse message from the window's loop. Returns whether it was a button's.
+ pub(crate) fn note_button(message: u32, wparam: usize) -> bool {
+     let Some((vk, held)) = button_message(message, wparam) else {
+@@ -440,6 +467,8 @@ AimSensitivity = 0.0015
+ InvertY = 0
+ MenuMouse = 1
+ Prompts = auto
++# Set to 0 when your on-foot bindings already match the game controller layout.
++AutoPadLayout = 1
+ KeyboardDriving = 1
+ VehicleAutoCenter = auto
+ NativeActions = 1
+@@ -537,13 +566,16 @@ struct Bindings {
+     vehicle: VehicleSettings,
+     native_actions: NativeActionSettings,
+     prompts: PromptMode,
++    /// Follow the game's on-foot button layout unless the user mapped it directly.
++    auto_pad_layout: bool,
+     /// 1-button Focus / Special (`LS + RS` simultaneously; default CapsLock).
+     focus: Vec<u8>,
+     /// Land-vehicle handbrake key (`Seat::Driver` -> `A`; default Space; yields to `X`
+     /// on boats for boat-to-boat jump and in Cinematic Camera for Auto Drive).
+     handbrake: u8,
+-    /// Land buttons needing filtered keys when no driving action claims them.
++    /// Buttons needing filtered keys when no driving action claims them.
+     land_literals: Vec<u8>,
++    boat_literals: Vec<u8>,
+     horn: u8,
+     /// Aircraft yaw left / right keys (`Seat::AircraftPilot` -> `X` / `B`; default Q / E).
+     aircraft_yaw_left: u8,
+@@ -565,6 +597,8 @@ struct FlightControls {
+     pitch: [Vec<u8>; 2],
+     gear: u8,
+     consumed: Vec<u8>,
++    fire_fallback: u8,
++    caps: larp_game::prompts::KeyCapLayout,
+ }
+ 
+ impl FlightControls {
+@@ -613,6 +647,27 @@ impl FlightControls {
+         if flight.gear != 0 {
+             flight.consumed.extend(key_sides(flight.gear));
+         }
++        // Resolve the existing pilot-only Space fallback once, so its
++        // prompt and its button use the same decision (#1164, cf. #1084).
++        let yaw = [b.aircraft_yaw_left, b.aircraft_yaw_right];
++        let yaw_stole_rb = b.buttons.iter().any(|&(vk, bit)| {
++            bit == RIGHT_SHOULDER && vk != 0 && yaw.contains(&vk)
++        });
++        let space_is_only_x = b.buttons.contains(&(0x20, X))
++            && !b.buttons.iter().any(|&(vk, bit)| vk == 0x20 && bit != X);
++        if yaw_stole_rb && space_is_only_x && !yaw.contains(&0x20) {
++            flight.fire_fallback = 0x20;
++            // The stock X and RB caps already carry Space and Q. Swap them
++            // only when those exact primary keys trade places in flight.
++            let first = |bit| b.buttons.iter().find(|&&(_, button)| button == bit).map(|&(vk, _)| vk);
++            if first(X) == Some(0x20) && first(RIGHT_SHOULDER) == Some(b.aircraft_yaw_left)
++                && flight.remaining(0x20) != 0 && flight.remaining(b.aircraft_yaw_left) != 0
++            {
++                flight.caps = larp_game::prompts::KeyCapLayout::foot(|source| match source {
++                    7 => 11, 11 => 7, other => other,
++                });
++            }
++        }
+         flight
+     }
+ 
+@@ -870,9 +925,11 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
+         vehicle: VehicleSettings::default(),
+         native_actions: NativeActionSettings::default(),
+         prompts: PromptMode::default(),
++        auto_pad_layout: true,
+         focus: vec![0x14],
+         handbrake: 0x20,
+         land_literals: Vec::new(),
++        boat_literals: Vec::new(),
+         horn: b'N',
+         aircraft_yaw_left: b'Q',
+         aircraft_yaw_right: b'E',
+@@ -928,6 +985,10 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
+             b.prompts = PromptMode::parse(input).ok_or_else(err)?;
+             continue;
+         }
++        if out.eq_ignore_ascii_case("AutoPadLayout") || out.eq_ignore_ascii_case("auto_pad_layout") {
++            b.auto_pad_layout = flag(input).ok_or_else(err)?;
++            continue;
++        }
+         if out.eq_ignore_ascii_case("KeyboardDriving") || out.eq_ignore_ascii_case("keyboard_driving") {
+             b.vehicle.keyboard_driving = flag(input).ok_or_else(err)?;
+             continue;
+@@ -1072,21 +1133,24 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
+         [light_key(0, b'7'), light_key(0, b'8')],
+         [light_key(1, b'9'), light_key(1, b'0')],
+     ];
+-    if b.handbrake != 0 {
+-        // If the handbrake moves, A is a literal button too. Its normal
+-        // first key can be a lean or sprint key that never sends A here.
+-        if literal_keys(&b, A).next().is_some() {
+-            b.land_literals.push(6);
+-        }
+-        if b.buttons.contains(&(b.handbrake, B)) {
+-            b.land_literals.push(5);
++    // Lean and horn consume keys on both seats. Boats keep the land
++    // handbrake key (normally Space for X). Only substitute a filtered
++    // cap on a boat if the usual first key really is taken there.
++    for (bit, source) in [(A, 6), (B, 5), (X, 7)] {
++        let first = b.buttons.iter().find(|&&(_, button)| button == bit).map(|&(vk, _)| vk);
++        let has_literal = literal_keys(&b, bit).next().is_some();
++        let taken_on_both = first.is_some_and(|vk| lean_key(vk) || vk == b.horn);
++        if has_literal && taken_on_both {
++            b.boat_literals.push(source);
++        }
++        if bit == A {
++            if has_literal && (b.handbrake != 0 || taken_on_both) {
++                b.land_literals.push(source);
++            }
++        } else if b.buttons.iter().any(|&(vk, button)| button == bit && reserved_land_key(&b, vk)) {
++            b.land_literals.push(source);
+         }
+     }
+-    // A held X prompt needs a usable key even if the rider moved or
+-    // disabled the handbrake. Horn and lean still consume their keys.
+-    if b.buttons.iter().any(|&(vk, bit)| bit == X && reserved_land_key(&b, vk)) {
+-        b.land_literals.push(7);
+-    }
+     Ok((b, has_actions))
+ }
+ 
+@@ -1405,13 +1469,22 @@ pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+     bound_keys_of(&b)
+ }
+ 
++// Keep inputs and captions on the same on-foot layout (#1202, @hodenbaer in #1201).
++fn on_foot_layout(b: &Bindings, layout: PadLayout) -> (PadLayout, larp_game::prompts::KeyCapLayout) {
++    use larp_game::prompts::KeyCapLayout;
++    if !b.auto_pad_layout || layout == PadLayout::default() {
++        return (PadLayout::default(), KeyCapLayout::default());
++    }
++    (layout, KeyCapLayout::foot(|source| layout.source(source)))
++}
++
+ fn driving_caps(b: &Bindings, seat: Seat, layout: PadLayout) -> larp_game::prompts::KeyCapLayout {
+     // Boats free the handbrake binding. If it becomes the first usable fire
+     // key, reuse its prebuilt cap at the actual fire destination.
+     let boat_fire = seat == Seat::BoatDriver && b.handbrake != 0
+         && driving_fire_keys(b, 0).next() == Some(b.handbrake);
+     // The inverse considers these only after reserving all action destinations.
+-    let literal = if seat == Seat::Driver { b.land_literals.as_slice() } else { &[] };
++    let literal = if seat == Seat::Driver { &b.land_literals } else { &b.boat_literals };
+     larp_game::prompts::KeyCapLayout::driving_with_literals(|source| match source {
+         6 if boat_fire => Some(layout.source(11)),
+         11 if boat_fire => None,
+@@ -1494,13 +1567,13 @@ fn bound_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+         )
+     };
+     let axis = |idx: usize| -> Vec<u8> { dedup(b.axes[idx].clone()) };
+-    let a_keys = if !b.sprint.is_empty() && matches!(b.sprint_mode, SprintMode::TapA | SprintMode::HoldA) {
+-        let mut combined = b.sprint.clone();
+-        combined.extend(btn(A));
+-        dedup(combined)
+-    } else {
+-        btn(A)
+-    };
++    // The same cap names menu Confirm and on-foot A. Only direct A keys
++    // work in menus, so keep movement-only sprint keys as label fallbacks.
++    let mut a_keys = btn(A);
++    if !b.sprint.is_empty() && matches!(b.sprint_mode, SprintMode::TapA | SprintMode::HoldA) {
++        a_keys.extend_from_slice(&b.sprint);
++        a_keys = dedup(a_keys);
++    }
+     vec![
+         (C::Menu, btn(MENU)),
+         (C::View, btn(VIEW)),
+@@ -1607,6 +1680,14 @@ pub(crate) fn set_wheel_weapon_switch_enabled(on: bool) -> Result<PathBuf, Strin
+     mutate_key("WheelWeaponSwitch", &["wheel_weapon_switch"], if on { "1" } else { "0" })
+ }
+ 
++pub(crate) fn auto_pad_layout_enabled() -> bool {
++    load_bindings().is_some_and(|b| b.auto_pad_layout)
++}
++
++pub(crate) fn set_auto_pad_layout(on: bool) -> Result<PathBuf, String> {
++    mutate_key("AutoPadLayout", &["auto_pad_layout"], if on { "1" } else { "0" })
++}
++
+ pub(crate) fn format_binding(control_key: &str) -> String {
+     let Some(b) = load_bindings() else {
+         return "(off)".to_owned();
+@@ -1856,6 +1937,15 @@ fn recenter(hwnd: HWND, centered: bool) -> Option<[i32; 2]> {
+ }
+ 
+ impl Mouse {
++    fn sync_window(&mut self, window: usize, buttons: &MouseButtons, taps: &mut Taps) {
++        // Focus can leave and return to the same HWND between polls. Reset
++        // both analog state and unread presses before sampling any new clicks.
++        if buttons.focus_lost.swap(false, Acquire) || self.window != window {
++            *self = Self { window, ..Default::default() };
++            taps.reset();
++        }
++    }
++
+     fn update_look(&mut self, delta: [i32; 2], now: Instant, elapsed: Duration, sensitivity: f32) {
+         if delta != [0, 0] {
+             self.last_motion = Some(now);
+@@ -1977,26 +2067,16 @@ fn eval_pad(
+             .iter()
+             .any(|&(vk, bit)| bit == DOWN && other_held(vk));
+     let driving = in_world && matches!(seat, Seat::Driver | Seat::BoatDriver);
+-    // Lean consumes Ctrl and Shift while driving (#814). Keep non-lean
+-    // LS mappings working for players who already moved their horn (#278).
+-    let horn_active = driving && !cinematic && !quick_nav_held && !radial_wheel && b.horn != 0;
+-    let handbrake_active =
+-        in_world && seat == Seat::Driver && !cinematic && !quick_nav_held && b.handbrake != 0;
++    // The wheel shows literal button caps. Give it Space, Shift and Ctrl
++    // while keeping steering, throttle and brake available.
++    let driving_buttons = driving && !radial_wheel;
++    let driving_shortcuts = driving_buttons && !cinematic && !quick_nav_held;
++    let horn_active = driving_shortcuts && b.horn != 0;
++    let handbrake_active = driving_shortcuts && seat == Seat::Driver && b.handbrake != 0;
+     let piloting = flying && !quick_nav_held;
+     let yaw_left_vk = if piloting { b.aircraft_yaw_left } else { 0 };
+     let yaw_right_vk = if piloting { b.aircraft_yaw_right } else { 0 };
+-    let yaw_stole_rb = piloting
+-        && b.buttons.iter().any(|&(vk, bit)| {
+-            bit == RIGHT_SHOULDER && vk != 0 && (vk == yaw_left_vk || vk == yaw_right_vk)
+-        });
+-    let space_is_only_x = b.buttons.iter().any(|&(vk, bit)| vk == 0x20 && bit == X)
+-        && !b.buttons.iter().any(|&(vk, bit)| vk == 0x20 && bit != X);
+-    let shoot_fallback_vk =
+-        if yaw_stole_rb && space_is_only_x && yaw_left_vk != 0x20 && yaw_right_vk != 0x20 {
+-            0x20
+-        } else {
+-            0
+-        };
++    let shoot_fallback_vk = if piloting { b.flight.fire_fallback } else { 0 };
+     // While aiming on foot with `NativeActions = 1`, suppress the `SwitchShoulder` key
+     // (default `X`) from pressing Xbox pad buttons (e.g. `X = Space, X`) so it only fires
+     // native `INPUT_SWITCH_SHOULDER` without jumping/rolling/reloading.
+@@ -2028,7 +2108,7 @@ fn eval_pad(
+         .buttons
+         .iter()
+         .filter(|&&(vk, bit)| {
+-            !(driving && lean_key(vk))
++            !(driving_buttons && lean_key(vk))
+                 && !(horn_active && vk == b.horn)
+                 && !(handbrake_active && vk == b.handbrake)
+                 && !(yaw_left_vk != 0 && vk == yaw_left_vk)
+@@ -2124,7 +2204,7 @@ fn eval_pad(
+                 vehicle_actions |= RIGHT_SHOULDER;
+             }
+             // Keep explicit pad keys in other contexts (radial / quick nav).
+-            if !radial_wheel && !quick_nav_held {
++            if driving_shortcuts {
+                 vehicle_actions |= buttons & (Y | RIGHT_SHOULDER);
+                 buttons &= !(Y | RIGHT_SHOULDER);
+             }
+@@ -2140,7 +2220,7 @@ fn eval_pad(
+         // A side-specific horn or handbrake consumes just that side. A
+         // generic Shift/Ctrl binding consumes both physical keys.
+         let lean_held = |generic, left, right| {
+-            !driving_key(generic)
++            driving_buttons && !driving_key(generic)
+                 && [left, right].into_iter().any(|vk| !driving_key(vk) && key_held(keys, vk))
+         };
+         let lean_fwd = u8::from(lean_held(0x10, 0xA0, 0xA1)) as f32;
+@@ -2207,7 +2287,7 @@ pub(super) struct Sample {
+ 
+ /// The pad mouse and keyboard make now, `keys` the keyboard's held keys as
+ /// the poll has them; `None` while off.
+-pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
++pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
+     let b = load_bindings()?;
+     let b = b.as_ref();
+     let mut m = mouse();
+@@ -2219,15 +2299,16 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
+         crate::mouselook::set_captured(hwnd, false);
+         crate::mouselook::set_right_stick_override(false);
+         crate::mouselook::set_stick_routed(false);
++        if m.window != 0 {
++            super::menumouse::cancel();
++        }
+         *m = Mouse::default();
+         *wheel() = Wheel::default();
+         crate::native_actions::clear_wheel();
+         forget_buttons();
+         return Some(Sample { pad: PadState::default(), retain_taps: false });
+     }
+-    if m.window != hwnd as usize {
+-        *m = Mouse { window: hwnd as usize, ..Default::default() };
+-    }
++    m.sync_window(hwnd as usize, &LATCHED, taps);
+     // The mouse buttons held now, a bit per virtual key.
+     // SAFETY: plain Win32 queries.
+     let physical = [1u8, 2, 4, 5, 6]
+@@ -2257,7 +2338,7 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
+     FOCUS_CLICK.fetch_and(physical, Relaxed);
+     SWALLOWED.fetch_and(physical, Relaxed);
+     let swallowed = ignored_buttons() & physical;
+-    let mouse_buttons = physical | LATCHED.take(PAD_PRESS, super::now());
++    let mouse_buttons = LATCHED.poll_pad(physical, super::now());
+     let ui_pad = super::menumouse::pad(ui, physical);
+     let now = Instant::now();
+     static START: OnceLock<Instant> = OnceLock::new();
+@@ -2374,23 +2455,20 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
+     m.triggers.step(now, mode, [aiming, b.axes[1].iter().copied().any(&held)], mode.trim(b, held));
+     let on_foot = foot_gameplay && !any_cinematic && !minigame_override && !analog;
+     let mut gameplay_controls = GameplayControls::default();
+-    if on_foot {
+-        gameplay_controls.layout = crate::native_actions::pad_layout(Seat::None);
++    // Menus, quick navigation, F5 and physical pads retain their own icons.
++    let caps = if on_foot {
++        let (layout, caps) = on_foot_layout(b, crate::native_actions::pad_layout(Seat::None));
++        gameplay_controls.layout = layout;
+         gameplay_controls.shoulder_bound = crate::native_actions::shoulder_bound();
+         gameplay_controls.sprint_tap_release = sprint_tap_release && !unlocked && !positional_stick;
++        caps
+     } else if in_world && driving && !radial_wheel && !quick_nav && !any_cinematic {
+         gameplay_controls.layout = crate::native_actions::pad_layout(seat);
+-    }
+-    // Select pre-rendered keyboard labels for these routes. Menus, the
+-    // quick-nav overlay, aircraft, F5 and physical pads retain their own icons.
+-    let layout = gameplay_controls.layout;
+-    use larp_game::prompts::KeyCapLayout;
+-    let caps = if on_foot && layout != PadLayout::default() {
+-        KeyCapLayout::foot(|source| layout.source(source))
+-    } else if in_world && driving && !radial_wheel && !quick_nav && !any_cinematic {
+-        driving_caps(b, seat, layout)
++        driving_caps(b, seat, gameplay_controls.layout)
++    } else if in_world && seat == Seat::AircraftPilot && !quick_nav && !radial_wheel {
++        b.flight.caps
+     } else {
+-        KeyCapLayout::default()
++        larp_game::prompts::KeyCapLayout::default()
+     };
+     caps.show();
+     if gameplay && !analog {
+@@ -2639,6 +2717,7 @@ pub(super) fn update_pad_cursor(pad: bool, keyboard: bool) {
+ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
+     if message == wm::WM_KILLFOCUS {
+         PAD_CURSOR_HIDDEN.store(false, Relaxed);
++        super::menumouse::cancel();
+     } else if message == wm::WM_SETCURSOR && PAD_CURSOR_HIDDEN.load(Relaxed) {
+         // Mouse-generated WM_SETCURSOR has a mouse message in the high word.
+         if lparam == wm::HTCLIENT as isize
+@@ -2660,18 +2739,8 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam:
+         return None;
+     }
+     // Capture Mouse1..Mouse5 clicks while `F10 -> Controls` is listening for a rebind.
+-    if REBIND_CAPTURING.load(Acquire) {
+-        let mvk = match message {
+-            wm::WM_LBUTTONDOWN => Some(1u8),
+-            wm::WM_RBUTTONDOWN => Some(2u8),
+-            wm::WM_MBUTTONDOWN => Some(4u8),
+-            wm::WM_XBUTTONDOWN => Some(if ((wparam >> 16) & 0xffff) == 2 { 6u8 } else { 5u8 }),
+-            _ => None,
+-        };
+-        if let Some(vk) = mvk {
+-            REBIND_MOUSE_VK.store(vk, Release);
+-            return Some(0);
+-        }
++    if REBIND_CAPTURING.load(Acquire) && rebind_button(message, wparam, &SWALLOWED, &REBIND_MOUSE_VK) {
++        return Some(0);
+     }
+     crate::mouselook::window_message(hwnd, message, lparam);
+     if !MENU_OPEN.load(Relaxed)
+@@ -2695,7 +2764,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam:
+                 unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+                 return Some(1);
+             }
+-            wm::WM_KILLFOCUS => forget_buttons(),
++            wm::WM_KILLFOCUS => LATCHED.lose_focus(),
+             _ => {
+                 super::menumouse::window_message(ui, hwnd, message, wparam, lparam);
+             }
+@@ -2740,7 +2809,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam:
+             wheel_scroll(hwnd, i32::from((wparam >> 16) as u16 as i16));
+         }
+         wm::WM_KILLFOCUS => {
+-            forget_buttons();
++            LATCHED.lose_focus();
+             crate::mouselook::clear_motion();
+             crate::native_actions::clear_wheel();
+         }
+@@ -2791,6 +2860,18 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn auto_pad_layout_is_a_live_setting_not_an_action_binding() {
++        assert!(parse(DEFAULT_BINDINGS_INI).unwrap().auto_pad_layout);
++        let b = parse("auto_pad_layout = off").unwrap();
++        assert!(!b.auto_pad_layout);
++        assert_eq!(b.axes[5], [b'W']);
++        assert!(parse_bindings("AutoPadLayout = 0", true).is_err());
++        assert!(parse_bindings("A = Space\nAutoPadLayout = maybe", true).is_err());
++        let text = "A = Space\nAutoPadLayout = 0\nAUTO_PAD_LAYOUT = Yes # restore";
++        assert!(parse_bindings(text, true).unwrap().auto_pad_layout);
++    }
++
+     #[test]
+     fn only_stable_valid_external_edits_can_replace_bindings() {
+         let mut watch = BindingWatch::default();
+@@ -2840,7 +2921,7 @@ mod tests {
+         let initial = crate::mouselook::sensitivity();
+         assert!(set_aim_sensitivity(0.0014).is_err());
+         assert_eq!(crate::mouselook::sensitivity(), initial);
+-        save_atomic(&path, "MoveUp = Z\nAimSensitivity = 0.0012\n").unwrap();
++        save_atomic(&path, "MoveUp = Z\nAimSensitivity = 0.0012\nAutoPadLayout = 0\n").unwrap();
+         let start = Instant::now();
+         while forward() != vec![b'Z'] {
+             assert!(start.elapsed() < Duration::from_secs(5));
+@@ -2848,15 +2929,31 @@ mod tests {
+         }
+         assert_eq!(aim_sensitivity(), 0.0012);
+         assert_eq!(crate::mouselook::sensitivity(), 0.0012);
++        // A live F10 rebind must preserve the layout choice on disk and in the poll cache.
++        assert!(!auto_pad_layout_enabled());
++        set_binding("A", Some(0x20)).unwrap();
++        assert!(!auto_pad_layout_enabled());
++        assert!(std::fs::read_to_string(&path).unwrap().contains("AutoPadLayout = 0"));
++        // Merge the latest external edit and collapse aliases into a single assignment.
++        save_atomic(&path, "MoveUp = S\nauto_pad_layout = 0\nAutoPadLayout = off\n").unwrap();
++        set_auto_pad_layout(true).unwrap();
++        assert!(auto_pad_layout_enabled());
++        assert_eq!(forward(), vec![b'S']);
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), "MoveUp = S\nAutoPadLayout = 1\n");
++        set_auto_pad_layout(false).unwrap();
++        assert!(!auto_pad_layout_enabled());
+         std::fs::write(&path, "MoveUp = S\n").unwrap();
+         set_aim_sensitivity(0.0014).unwrap();
+         assert_eq!(forward(), vec![b'S']);
++        assert!(auto_pad_layout_enabled());
+         let saved = std::fs::read_to_string(&path).unwrap();
+         assert!(saved.contains("MoveUp = S"));
+         // Block the atomic save and check that neither the live hook nor the
+         // thread-local cache sees the failed edit.
+         let temp = path.with_extension("ini.new");
+         std::fs::create_dir(&temp).unwrap();
++        assert!(set_auto_pad_layout(false).is_err());
++        assert!(auto_pad_layout_enabled());
+         let result = set_aim_sensitivity(0.002);
+         let step = step_aim_sensitivity(1.15);
+         std::fs::remove_dir(temp).unwrap();
+@@ -3291,6 +3388,204 @@ mod tests {
+         assert_eq!(buttons.take(PAD_PRESS, 2), 0);
+     }
+ 
++    #[test]
++    fn a_release_the_window_missed_does_not_hold_the_button() {
++        let buttons = MouseButtons::default();
++        let bindings = stock_bindings();
++        let mut taps = super::super::taps::Taps::default();
++        let mut triggers = |physical, now, real_lt| {
++            let mask = buttons.poll_pad(physical, now);
++            let pad = eval_pad(
++                &bindings, |vk| is_mouse_button(vk) && mask & (1 << vk) != 0, &[], Seat::None, false, false,
++                UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default(),
++            );
++            let host = PadState { left_trigger: real_lt, ..PadState::default() };
++            let pad = super::super::with_keys(host, &taps.poll(pad, true, now));
++            taps.read(pad);
++            (pad.left_trigger, pad.right_trigger)
++        };
++        let (left, right) = (1 << 1, 1 << 2);
++        buttons.note(2, true, 0);
++        buttons.note(1, true, 0);
++        assert_eq!(triggers(left | right, 1, 0.25), (1.0, 1.0));
++        assert_eq!(buttons.take(AIM_PRESS, 1), left | right);
++
++        // No WM_RBUTTONUP. LT follows the physical pad again while Mouse1 holds RT.
++        assert_eq!(triggers(left, 2, 0.25), (0.25, 1.0));
++        assert_eq!(buttons.take(AIM_PRESS, 2), left);
++        assert_eq!(triggers(left, TAP_KEEP_US + 1, 0.0), (0.0, 1.0));
++        assert_eq!(buttons.take(AIM_PRESS, TAP_KEEP_US + 1), left);
++        assert_eq!(triggers(0, TAP_KEEP_US + 2, 0.0), (0.0, 0.0));
++        assert_eq!(buttons.take(AIM_PRESS, TAP_KEEP_US + 2), 0);
++    }
++
++    #[test]
++    fn refocus_between_polls_discards_unread_digital_lt_before_pad_merge() {
++        use super::super::{
++            GAMEPAD_KIND, Hub, PAD, S_OK, Value, current_reading, gamepad_state, host, reading_release, with_keys,
++        };
++
++        // Threadless hub. Poll the mapped mouse independently of the title's reads.
++        let hub = Hub::new(Box::new(host::Host::default()));
++        let buttons = MouseButtons::default();
++        let mut mouse = Mouse::default();
++        let b = stock_bindings();
++        let at = Instant::now();
++        let mut poll = |ms: u64, physical| {
++            let now = ms * 1000;
++            let mut state = hub.state();
++            mouse.sync_window(1, &buttons, &mut state.taps);
++            let mask = buttons.poll_pad(physical, now);
++            let keys: &[u8] = if mask & (1 << 2) != 0 { &[2] } else { &[] };
++            let time = at + Duration::from_millis(ms);
++            let s = pressure_sample(&mut mouse, &b, time, Seat::None, false, true, keys);
++            let typed = state.taps.poll(s.pad, s.retain_taps, now);
++            let physical_pad = PadState { left_trigger: 0.25, ..PadState::default() };
++            let merged = with_keys(physical_pad, &typed);
++            state.update(&hub.devices, PAD, Some(Value::Pad(merged)), now, &mut Vec::new());
++            merged.left_trigger
++        };
++        let read_lt = || {
++            let mut out = std::ptr::null();
++            assert_eq!(current_reading(&hub.object, GAMEPAD_KIND, &hub.devices[PAD], &mut out), S_OK);
++            let mut pad = PadState::default();
++            assert!(gamepad_state(out.cast(), &mut pad));
++            reading_release(out.cast());
++            pad.left_trigger
++        };
++
++        // Release outside the window and return to the same HWND before the next poll.
++        buttons.note(2, true, 0);
++        assert_eq!(poll(0, 1 << 2), 1.0); // Sampled, still unread by the title.
++        buttons.lose_focus();
++        poll(8, 0);
++        assert_eq!(read_lt(), 0.25);
++
++        // With uninterrupted focus the same unread click survives until one read.
++        buttons.note(2, true, 16_000);
++        poll(16, 1 << 2);
++        buttons.note(2, false, 17_000);
++        poll(24, 0);
++        assert_eq!(read_lt(), 1.0);
++        poll(32, 0);
++        assert_eq!(read_lt(), 0.25);
++
++        // A fresh click on return must be retained even on the reset poll.
++        buttons.lose_focus();
++        buttons.note(2, true, 34_000);
++        buttons.note(2, false, 35_000);
++        poll(40, 0);
++        poll(48, 0);
++        assert_eq!(read_lt(), 1.0);
++        poll(56, 0);
++        assert_eq!(read_lt(), 0.25);
++    }
++
++    #[test]
++    fn refocus_between_polls_discards_scripted_pressure_before_pad_merge() {
++        let buttons = MouseButtons::default();
++        let mut mouse = Mouse::default();
++        let mut taps = Taps::default();
++        let b = stock_bindings();
++        let at = Instant::now();
++        let mut poll = |ms, physical| {
++            mouse.sync_window(1, &buttons, &mut taps);
++            let mask = buttons.poll_pad(physical, ms * 1000);
++            let keys: &[u8] = if mask & (1 << 2) != 0 { &[2] } else { &[] };
++            let now = at + Duration::from_millis(ms);
++            let s = pressure_sample(&mut mouse, &b, now, Seat::None, true, true, keys);
++            let host = PadState { left_trigger: 0.25, ..PadState::default() };
++            super::super::with_keys(host, &s.pad).left_trigger
++        };
++        buttons.note(2, true, 0);
++        for ms in (0..1300).step_by(100) {
++            poll(ms, 1 << 2);
++        }
++        assert_eq!(poll(1300, 1 << 2), 1.0);
++        // No background poll, no WM_RBUTTONUP, same foreground window.
++        buttons.lose_focus();
++        assert_eq!(poll(1308, 0), 0.25);
++        assert_eq!(buttons.take(AIM_PRESS, 1_308_000), 0);
++        buttons.note(2, true, 1_309_000);
++        assert!((poll(1408, 1 << 2) - 0.08).abs() < 1e-6);
++    }
++
++    #[test]
++    fn scripted_mouse_release_decays_and_hands_back_each_trigger() {
++        use larp_core::pad::PadControl;
++        for (lt, binding) in [(2, "Mouse2"), (5, "Mouse4")] {
++            let b = parse(&format!(
++                "NativeAim = 1\nNativeActions = 1\nKeyboardDriving = 1\nLT = {binding}\nRT = Mouse1"
++            )).unwrap();
++            assert!(bound_keys_of(&b).contains(&(PadControl::LeftTrigger, vec![lt])));
++            for missed_up in [false, true] {
++                let buttons = MouseButtons::default();
++                let mut mouse = Mouse::default();
++                let mut taps = super::super::taps::Taps::default();
++                let at = Instant::now();
++                let mut poll = |ms, physical, scripted| {
++                    let mask = buttons.poll_pad(physical, ms * 1000);
++                    let keys: Vec<_> = [lt, 1].into_iter()
++                        .filter(|vk| mask & (1 << *vk) != 0)
++                        .collect();
++                    let now = at + Duration::from_millis(ms);
++                    let s = pressure_sample(&mut mouse, &b, now, Seat::None, scripted, true, &keys);
++                    let typed = taps.poll(s.pad, s.retain_taps, ms * 1000);
++                    let host = PadState { left_trigger: 0.25, ..PadState::default() };
++                    let pad = super::super::with_keys(host, &typed);
++                    taps.read(pad);
++                    (pad.left_trigger, pad.right_trigger)
++                };
++                let both = (1 << lt) | (1 << 1);
++                buttons.note(lt, true, 0);
++                buttons.note(1, true, 0);
++                for ms in (0..1300).step_by(100) {
++                    poll(ms, both, true);
++                }
++                assert_eq!(poll(1300, both, true), (1.0, 1.0));
++                if !missed_up {
++                    buttons.note(lt, false, 1_301_000);
++                }
++                let (left, right) = poll(1400, 1 << 1, true);
++                assert!((left - 0.94).abs() < 1e-6);
++                assert_eq!(right, 1.0);
++                for ms in (1500..3000).step_by(100) {
++                    poll(ms, 1 << 1, true);
++                }
++                assert_eq!(poll(3000, 1 << 1, true), (0.25, 1.0));
++                // The drill ends while RT is held. Only a new press may fire.
++                assert_eq!(poll(3008, 1 << 1, false), (0.25, 0.0));
++                assert_eq!(poll(3016, 0, false), (0.25, 0.0));
++                buttons.note(1, true, 3_017_000);
++                assert_eq!(poll(3024, 1 << 1, false), (0.25, 1.0));
++            }
++        }
++    }
++
++    #[test]
++    fn missed_mouse_up_keeps_only_unread_taps() {
++        for aim_first in [false, true] {
++            let buttons = MouseButtons::default();
++            buttons.note(2, true, 0);
++            if aim_first {
++                assert_eq!(buttons.take(AIM_PRESS, 1), 1 << 2);
++            }
++            // Press inside and release outside the window between two pad polls.
++            assert_eq!(buttons.poll_pad(0, 2), 1 << 2);
++            assert_eq!(buttons.poll_pad(0, 3), 0);
++            assert_eq!(buttons.take(AIM_PRESS, 3), if aim_first { 0 } else { 1 << 2 });
++            assert_eq!(buttons.take(AIM_PRESS, 4), 0);
++        }
++        let buttons = MouseButtons::default();
++        buttons.note(2, true, 0);
++        assert_eq!(buttons.poll_pad(0, TAP_KEEP_US + 1), 0);
++        assert_eq!(buttons.take(AIM_PRESS, TAP_KEEP_US + 1), 0);
++        buttons.note(5, true, TAP_KEEP_US + 2);
++        buttons.clear();
++        assert_eq!(buttons.poll_pad(0, TAP_KEEP_US + 3), 0);
++        assert_eq!(buttons.take(AIM_PRESS, TAP_KEEP_US + 3), 0);
++    }
++
+     #[test]
+     fn stale_clicks_expire_individually_and_focus_loss_clears_both_readers() {
+         let buttons = MouseButtons::default();
+@@ -3334,6 +3629,39 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn sprint_prompt_prefers_the_key_that_confirms_in_menus() {
++        let a_keys = |b: &Bindings| {
++            bound_keys_of(b)
++                .into_iter()
++                .find(|(control, _)| *control == larp_core::pad::PadControl::A)
++                .unwrap()
++                .1
++        };
++        for (mode, fallback) in [("tap", true), ("holda", true), ("click", false), ("hold", false)] {
++            let bindings = |a| {
++                parse(&format!("MoveUp = W\nSprint = LShift\nSprintMode = {mode}\nA = {a}\n")).unwrap()
++            };
++            let b = bindings("Enter");
++            let keys = a_keys(&b);
++            assert_eq!(keys, if fallback { vec![13, 0xA0] } else { vec![13] });
++            assert_eq!(a_keys(&bindings("none")), if fallback { vec![0xA0] } else { vec![] });
++            assert_eq!(a_keys(&bindings("K, LShift, Enter")), vec![b'K', 0xA0, 13]);
++
++            let menu = |pressed: &[KeyState]| {
++                let held = |vk| key_held(pressed, vk);
++                let (buttons, _) = Sprint::default().sample(&b, held, false, Instant::now());
++                eval_pad(
++                    &b, held, pressed, Seat::None, false, false, UiMode::Menu,
++                    PadState::default(), buttons, [0.0; 2], GameplayControls::default(),
++                ).buttons
++            };
++            assert_eq!(menu(&[ks(keys[0])]), A);
++            assert_eq!(menu(&[]), 0);
++            assert_eq!(menu(&[ks(b'W'), ks(0xA0)]), 0);
++        }
++    }
++
+     #[test]
+     fn sprint_taps_release_a_shared_key_before_layout_routing() {
+         let b = parse("MoveUp = W\nSprint = Shift\nSprintMode = tap\nA = Shift, Enter\nX = Shift\n").unwrap();
+@@ -3402,6 +3730,37 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn custom_on_foot_buttons_and_labels_can_bypass_the_detected_layout() {
++        let detected = PadLayout::with_routes(&[(6, 10), (10, 5), (5, 7), (7, 6)]);
++        let keys = "LS = Shift\nA = Space, Enter\nB = Ctrl, Backspace\nX = R, X\n";
++        for (setting, auto) in [("", true), ("AutoPadLayout = 1", true), ("AutoPadLayout = 0", false)] {
++            let b = parse(&format!("{keys}{setting}")).unwrap();
++            let (layout, caps) = on_foot_layout(&b, detected);
++            let controls = GameplayControls { layout, ..Default::default() };
++            let press = |vk, ui, radial| {
++                let keys = [ks(vk)];
++                eval_pad(
++                    &b, |vk| key_held(&keys, vk), &keys, Seat::None, false, radial,
++                    ui, PadState::default(), 0, [0.0; 2], controls,
++                ).buttons
++            };
++            for (vk, literal, routed) in [
++                (0x20, A, LEFT_STICK), (0xa0, LEFT_STICK, B), (0xa2, B, X), (b'R', X, A),
++            ] {
++                assert_eq!(press(vk, UiMode::None, false), if auto { routed } else { literal }, "{setting}");
++                assert_eq!(press(vk, UiMode::Menu, false), literal);
++                assert_eq!(press(vk, UiMode::None, true), literal);
++            }
++            if auto {
++                assert_eq!(caps.foot_label(10), Some(6));
++                assert_eq!(caps.foot_label(6), Some(7));
++            } else {
++                assert_eq!(caps, larp_game::prompts::KeyCapLayout::default());
++            }
++        }
++    }
++
+     #[test]
+     fn on_foot_keys_follow_the_active_pad_layout() {
+         let b = stock_bindings();
+@@ -3495,25 +3854,65 @@ mod tests {
+     fn driving_partner_prompts_send_distinct_dpad_right_chords() {
+         use larp_core::pad::PadControl as C;
+         let b = parse(DEFAULT_BINDINGS_INI).unwrap();
+-        let caps = driving_caps(&b, Seat::Driver, PadLayout::default());
+         let normal = bound_keys_of(&b);
+         let driving = driving_keys_of(&b);
+-        let prompt = |source, control| {
+-            let keys = if caps.driving_label(source) == Some(source) { &driving } else { &normal };
+-            keys.iter().find(|(c, _)| *c == control).unwrap().1[0]
+-        };
+-        let right = prompt(1, C::Right);
+-        let press = |vk| {
++        for (seat, a_key, x_key) in [(Seat::Driver, 0x20, b'X'), (Seat::Passenger, 0x10, 0x20)] {
++            let caps = if seat == Seat::Driver {
++                driving_caps(&b, seat, PadLayout::default())
++            } else {
++                larp_game::prompts::KeyCapLayout::default()
++            };
++            let prompt = |source, control| {
++                let keys = if caps.driving_label(source) == Some(source) { &driving } else { &normal };
++                keys.iter().find(|(c, _)| *c == control).unwrap().1[0]
++            };
++            let right = prompt(1, C::Right);
++            assert_eq!(right, b'E');
++            for (source, control, expected, button) in [
++                (6, C::A, a_key, A), (7, C::X, x_key, X), (5, C::B, b'R', B),
++            ] {
++                let shown = prompt(source, control);
++                assert_eq!(shown, expected, "{seat:?}");
++                let keys = [ks(right), ks(key_sides(shown)[0])];
++                let press = |keys: &[KeyState]| {
++                    eval_pad(
++                        &b, |vk| key_held(keys, vk), keys, seat, false, false,
++                        UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default(),
++                    ).buttons
++                };
++                assert_eq!(press(&keys), RIGHT | button, "{seat:?}");
++                assert_eq!(press(&keys[..1]), RIGHT);
++            }
++        }
++    }
++
++    #[test]
++    fn driving_radial_wheel_uses_literal_buttons_without_lean_or_fire() {
++        use larp_core::pad::PadControl as C;
++        let b = parse(DEFAULT_BINDINGS_INI).unwrap();
++        let normal = bound_keys_of(&b);
++        let sample = |seat, wheel, ui, held: &[u8]| {
++            let keys: Vec<_> = held.iter().copied().map(ks).collect();
+             eval_pad(
+-                &b, |key| key == right || key == vk, &[], Seat::Driver, false, false,
+-                UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default(),
+-            ).buttons
++                &b, |vk| key_held(&keys, vk), &keys, seat, false, wheel, ui,
++                PadState::default(), 0, [0.0; 2], GameplayControls::default(),
++            )
+         };
+-        assert_eq!(right, b'E');
+-        assert_eq!(prompt(6, C::A), 0x20);
+-        assert_eq!(press(prompt(6, C::A)), RIGHT | A);
+-        assert_eq!(press(prompt(7, C::X)), RIGHT | X);
+-        assert_eq!(prompt(7, C::X), b'X');
++        for seat in [Seat::Driver, Seat::BoatDriver] {
++            for (control, button) in [(C::X, X), (C::B, B), (C::A, A), (C::LeftStick, LEFT_STICK)] {
++                let shown = normal.iter().find(|(c, _)| *c == control).unwrap().1[0];
++                let vk = key_sides(shown)[0];
++                let wheel = sample(seat, true, UiMode::None, &[vk, b'W']);
++                assert_eq!((wheel.buttons, wheel.left_y, wheel.right_trigger), (button, 0.0, 1.0));
++                assert_eq!(sample(seat, false, UiMode::Menu, &[vk]).buttons, button);
++            }
++            let released = sample(seat, true, UiMode::None, &[b'N', 1]);
++            assert_eq!((released.buttons, released.right_trigger), (0, 0.0));
++            let driving = sample(seat, false, UiMode::None, &[b'N', 1, 0xA0, 0x20]);
++            let space = if seat == Seat::Driver { A } else { X };
++            assert_eq!(driving.buttons, LEFT_STICK | RIGHT_SHOULDER | space);
++            assert_eq!(driving.left_y, 1.0);
++        }
+     }
+ 
+     #[test]
+@@ -3604,7 +4003,7 @@ mod tests {
+             assert_eq!(drive(&b, seat, ui, 0xA0).buttons, A);
+             assert_eq!(drive(&b, seat, ui, 0x20).buttons, X);
+         }
+-        assert_eq!(driving_caps(&b, Seat::BoatDriver, layout).driving_label(6), None);
++        assert_eq!(driving_caps(&b, Seat::BoatDriver, layout).driving_label(6), Some(6));
+         assert_eq!(drive(&b, Seat::BoatDriver, UiMode::None, 0x20).buttons, X);
+ 
+         let b = parse("Handbrake = J\nHorn = H\nSprint = P\nA = Shift, J, H, Ctrl, WheelDown, K, L").unwrap();
+@@ -3618,12 +4017,44 @@ mod tests {
+         }
+         let ambiguous = PadLayout::with_routes(&[(6, 7), (10, 6), (12, 6)]);
+         assert_eq!(driving_caps(&b, Seat::Driver, ambiguous).driving_label(6), None);
+-        for text in ["Handbrake = none\nA = Shift, Enter", "A = none", "A = Ctrl, Space, WheelUp"] {
++        for text in ["Handbrake = none\nA = Enter", "A = none", "A = Ctrl, Space, WheelUp"] {
+             let b = parse(text).unwrap();
+             assert_eq!(driving_caps(&b, Seat::Driver, layout).driving_label(6), None);
+         }
+     }
+ 
++    #[test]
++    fn literal_driving_prompts_skip_lean_and_horn_even_without_a_handbrake() {
++        use larp_core::pad::{PadControl as C, VK_RETURN};
++        for (seat, text) in [
++            (Seat::BoatDriver, DEFAULT_BINDINGS_INI),
++            (Seat::Driver, "Handbrake = none\nA = Shift, Enter\nX = Space, X"),
++        ] {
++            let b = parse(text).unwrap();
++            let caps = driving_caps(&b, seat, PadLayout::default());
++            assert_eq!(caps.driving_label(6), Some(6));
++            assert_eq!(caps.driving_label(7), None); // Space remains usable
++            let keys = driving_keys_of(&b);
++            let shown = keys.iter().find(|(c, _)| *c == larp_game::prompts::LITERAL_A_SLOT).unwrap().1[0];
++            assert_eq!(shown, VK_RETURN);
++            for (vk, buttons, lean) in [(0xA0, 0, 1.0), (shown, A, 0.0), (0x20, X, 0.0)] {
++                let pad = flight_pad(&b, &[vk], seat, UiMode::None);
++                assert_eq!((pad.buttons, pad.left_y), (buttons, lean));
++            }
++            assert_eq!(flight_pad(&b, &[], seat, UiMode::None), PadState::default());
++        }
++        let b = parse("Horn = H\nB = H, R\nX = Ctrl, K").unwrap();
++        let keys = driving_keys_of(&b);
++        assert!(keys.contains(&(C::B, vec![b'R'])));
++        assert!(keys.contains(&(C::X, vec![b'K'])));
++        for seat in [Seat::Driver, Seat::BoatDriver] {
++            let caps = driving_caps(&b, seat, PadLayout::default());
++            assert_eq!(caps.driving_label(5), Some(5));
++            assert_eq!(caps.driving_label(7), Some(7));
++            assert_eq!(flight_pad(&b, b"HRK", seat, UiMode::None).buttons, LEFT_STICK | B | X);
++        }
++    }
++
+     #[test]
+     fn land_handbrake_fallbacks_respect_custom_bindings_and_explicit_routes() {
+         use larp_core::pad::PadControl as C;
+@@ -3893,6 +4324,27 @@ mod tests {
+         assert_eq!(lit_x.buttons, X);
+     }
+ 
++    #[test]
++    fn a_rebind_click_stays_suppressed_when_f10_closes_before_release() {
++        let swallowed = AtomicU32::new(0);
++        let captured = AtomicU8::new(0);
++        for (down, up, param, vk) in [
++            (wm::WM_LBUTTONDOWN, wm::WM_LBUTTONUP, 0, 1),
++            (wm::WM_RBUTTONDOWN, wm::WM_RBUTTONUP, 0, 2),
++            (wm::WM_MBUTTONDOWN, wm::WM_MBUTTONUP, 0, 4),
++            (wm::WM_XBUTTONDOWN, wm::WM_XBUTTONUP, 1 << 16, 5),
++            (wm::WM_XBUTTONDOWN, wm::WM_XBUTTONUP, 2 << 16, 6),
++        ] {
++            assert!(rebind_button(down, param, &swallowed, &captured));
++            assert_eq!(captured.swap(0, Acquire), vk);
++            assert_eq!(swallowed.load(Relaxed), 1 << vk);
++            // Up must reach normal release handling, not be re-captured.
++            assert!(!rebind_button(up, param, &swallowed, &captured));
++            assert_eq!(captured.load(Acquire), 0);
++            swallowed.fetch_and(0, Relaxed);
++        }
++    }
++
+     #[test]
+     fn a_click_that_brings_the_window_to_the_front_presses_nothing() {
+         // `WM_MOUSEACTIVATE`'s lParam: the hit test, then the mouse message.
+@@ -4107,6 +4559,31 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn pilot_yaw_and_fire_prompts_match_the_keys_during_throttle() {
++        use larp_core::pad::PadControl as C;
++        let b = parse(DEFAULT_BINDINGS_INI).unwrap();
++        let normal = bound_keys_of(&b);
++        let key = |control| normal.iter().find(|(c, _)| *c == control).unwrap().1[0];
++        assert_eq!(b.flight.caps.foot_label(7), Some(11));
++        assert_eq!(b.flight.caps.foot_label(11), Some(7));
++        let (yaw, fire) = (key(C::RightShoulder), key(C::X));
++        assert_eq!((yaw, fire), (b'Q', 0x20));
++        let fly = |vks: &[u8]| flight_pad(&b, vks, Seat::AircraftPilot, UiMode::None);
++        for (vk, button) in [(yaw, X), (fire, RIGHT_SHOULDER)] {
++            for _ in 0..2 {
++                let pad = fly(&[b'W', 0xA2, vk]);
++                assert_eq!((pad.buttons, pad.left_y, pad.right_trigger), (button, -1.0, 1.0));
++            }
++            assert_eq!(fly(b"W").buttons, 0);
++            assert_eq!(fly(&[]), PadState::default());
++        }
++        for text in ["X = J, Space\nRB = Q", "X = Space\nRB = P", "X = Space\nRB = Q\nY = Space"] {
++            let custom = parse(text).unwrap();
++            assert_eq!(custom.flight.caps, larp_game::prompts::KeyCapLayout::default());
++        }
++    }
++
+     #[test]
+     fn aircraft_pilot_maps_q_e_to_x_b_yaw_and_space_to_shoot_and_focus() {
+         let b = stock_bindings();
+@@ -4187,19 +4664,6 @@ mod tests {
+         assert_eq!(keys_of(C::Right), vec![b'E', 39]);
+         assert!(keys_of(C::RightStickUp).is_empty());
+ 
+-        // Dedicated Sprint key in tap/holda mode also surfaces Shift on A prompts; click/hold (LS) does not.
+-        let tap_sprint = parse("Sprint = Shift\nSprintMode = tap\nA = Enter\n").expect("tap sprint parses");
+-        let tap_bound = bound_keys_of(&tap_sprint);
+-        assert_eq!(
+-            tap_bound.iter().find(|(k, _)| *k == C::A).map(|(_, v)| v.clone()).unwrap_or_default(),
+-            vec![16, 13]
+-        );
+-        let click_sprint = parse("Sprint = Shift\nSprintMode = click\nA = Enter\n").expect("click sprint parses");
+-        assert_eq!(
+-            click_sprint_keys(&click_sprint),
+-            vec![13]
+-        );
+-
+         // Legacy v2026.12.05 bindings.ini (Enabled, MouseSensitivity, unknown keys, [section]) parses cleanly.
+         let legacy = parse(
+             "[Controls]\n\
+@@ -4381,12 +4845,4 @@ mod tests {
+         );
+         assert_eq!(off_aim_x.buttons & X, X);
+     }
+-
+-    fn click_sprint_keys(b: &Bindings) -> Vec<u8> {
+-        bound_keys_of(b)
+-            .into_iter()
+-            .find(|(k, _)| *k == larp_core::pad::PadControl::A)
+-            .map(|(_, v)| v)
+-            .unwrap_or_default()
+-    }
+ }
+diff --git a/crates/larp-hle/src/modules/gameinput/script.rs b/crates/larp-hle/src/modules/gameinput/script.rs
+index 2049ed2..1f70ec7 100644
+--- a/crates/larp-hle/src/modules/gameinput/script.rs
++++ b/crates/larp-hle/src/modules/gameinput/script.rs
+@@ -243,15 +243,16 @@ impl Scripted {
+ }
+ 
+ impl Source for Scripted {
+-    fn pad(&mut self, slot: usize) -> Option<PadState> {
++    fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
+         self.host.pad(slot)
+     }
+     fn pad_is_playstation(&self, slot: usize) -> bool {
+         self.host.pad_is_playstation(slot)
+     }
+-    fn apply_script(&mut self, slot_zero: &mut Option<PadState>) {
++    fn apply_script(&mut self, slot_zero: &mut Option<PadState>) -> bool {
+         self.advance();
+         *slot_zero = Some(self.over(slot_zero.unwrap_or_default()));
++        self.buttons & B != 0
+     }
+     fn keys(&mut self) -> Vec<super::KeyState> {
+         self.host.keys()
+diff --git a/crates/larp-hle/src/modules/gameinput/sdl.rs b/crates/larp-hle/src/modules/gameinput/sdl.rs
+index 9369371..caf3af4 100644
+--- a/crates/larp-hle/src/modules/gameinput/sdl.rs
++++ b/crates/larp-hle/src/modules/gameinput/sdl.rs
+@@ -252,6 +252,7 @@ fn is_playstation_name(name: &str) -> bool {
+ /// A slot's pad as the poll reads it.
+ #[derive(Clone, Copy)]
+ struct Snapshot {
++    id: u32,
+     state: PadState,
+     /// What is down, in [`Packets`]' layout.
+     down: u32,
+@@ -276,13 +277,13 @@ pub(super) struct Sdl {
+ }
+ 
+ impl Source for Sdl {
+-    fn pad(&mut self, slot: usize) -> Option<PadState> {
++    fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
+         let Some(pad) = lock(&self.shared.pads)[slot] else {
+             self.packets.gone(slot);
+             return None;
+         };
+         self.packets.read(slot, pad.changes, pad.down);
+-        Some(pad.state)
++        Some((pad.state, pad.id))
+     }
+ 
+     fn pad_is_playstation(&self, slot: usize) -> bool {
+@@ -544,6 +545,7 @@ impl Thread<'_> {
+             });
+             self.changes[slot] = self.changes[slot].wrapping_add(1);
+             lock(&self.shared.pads)[slot] = Some(Snapshot {
++                id,
+                 state: raw.state(),
+                 down: raw.down(),
+                 changes: self.changes[slot],
+@@ -564,6 +566,7 @@ impl Thread<'_> {
+                 pad.raw = raw;
+                 self.changes[slot] = self.changes[slot].wrapping_add(1);
+                 changed[slot] = Some(Snapshot {
++                    id: pad.id,
+                     state: raw.state(),
+                     down: raw.down(),
+                     changes: self.changes[slot],
+diff --git a/crates/larp-hle/src/modules/gameinput/taps.rs b/crates/larp-hle/src/modules/gameinput/taps.rs
+index 8d66455..bb92fe8 100644
+--- a/crates/larp-hle/src/modules/gameinput/taps.rs
++++ b/crates/larp-hle/src/modules/gameinput/taps.rs
+@@ -36,9 +36,13 @@ fn bits(p: PadState) -> u16 {
+ }
+ 
+ impl Taps {
++    pub(super) fn reset(&mut self) {
++        *self = Self::default();
++    }
++
+     pub(super) fn poll(&mut self, mut keys: PadState, active: bool, now: u64) -> PadState {
+         if !active {
+-            *self = Taps::default();
++            self.reset();
+             return keys;
+         }
+         let down = bits(keys);
+diff --git a/crates/larp-hle/src/native_actions.rs b/crates/larp-hle/src/native_actions.rs
+index 726fc10..d53fada 100644
+--- a/crates/larp-hle/src/native_actions.rs
++++ b/crates/larp-hle/src/native_actions.rs
+@@ -903,23 +903,28 @@ unsafe fn update_control_indices(base: u64, st: &mut EngineState, seat: Option<S
+ 
+ /// Reads the currently active single-button alternatives for a mapping. A source
+ /// paired with another source or a stick direction cannot stand in for a key.
+-unsafe fn active_pad_sources(base: u64, m: u64) -> u16 {
++/// Only inactive mappings are absent. An active chord or an unreadable set
++/// still counts as an assignment when deciding whether to fill a missing key.
++unsafe fn active_pad_sources(base: u64, m: u64, enabled: bool) -> Option<u16> {
+     if unsafe { ((m + 0x41) as *const u8).read() } != 1 {
+-        return 0;
++        return None;
++    }
++    if !enabled {
++        return Some(0);
+     }
+     let class = unsafe { (m as *const u64).read_unaligned() }.wrapping_sub(base);
+     if !matches!(class, CLASS_PLAIN | CLASS_STEPS | CLASS_THRESHOLD) {
+-        return 0;
++        return Some(0);
+     }
+     let set = unsafe { ((m + 0x10) as *const u64).read_unaligned() };
+     if !ptr_ok(set) {
+-        return 0;
++        return Some(0);
+     }
+     let count = unsafe { ((set + 4) as *const u32).read_unaligned() } as usize;
+     let entries = unsafe { ((set + 8) as *const u64).read_unaligned() };
+     let capacity = unsafe { (set as *const u32).read_unaligned() } as usize;
+     if count == 0 || count > 32 || count > capacity || !ptr_ok(entries) {
+-        return 0;
++        return Some(0);
+     }
+ 
+     let mut sources = 0;
+@@ -931,7 +936,7 @@ unsafe fn active_pad_sources(base: u64, m: u64) -> u16 {
+             sources |= 1 << (source - 0x3000);
+         }
+     }
+-    sources
++    Some(sources)
+ }
+ 
+ fn choose_pad_source(sources: u16, preferred: u8) -> Option<u8> {
+@@ -948,15 +953,17 @@ fn choose_pad_source(sources: u16, preferred: u8) -> Option<u8> {
+ struct LayoutMasks {
+     common: [u16; 14],
+     specific: [u16; 14],
++    observed: u16,
+ }
+ 
+ impl LayoutMasks {
+     fn include(&mut self, target: LayoutTarget, mask: u16) {
++        self.observed |= 1 << target.source;
+         let masks = if target.specific { &mut self.specific } else { &mut self.common };
+         masks[usize::from(target.source)] |= mask;
+     }
+ 
+-    fn resolve(&self) -> PadLayout {
++    fn resolve(&self, seat: Option<Seat>) -> PadLayout {
+         let mut layout = PadLayout::default();
+         for (from, (&common, &specific)) in self.common.iter().zip(&self.specific).enumerate() {
+             let mask = if specific != 0 { specific } else { common };
+@@ -964,6 +971,19 @@ impl LayoutMasks {
+                 layout.set(from as u8, to);
+             }
+         }
++        // In Standard, sprint moves A to L3, crouch L3 to B and jump X to A.
++        // When an interaction hides reload, literal B would duplicate crouch
++        // and leave X unreachable. Complete only this exact on-foot cycle
++        // from the current scan, without carrying a previous preset forward.
++        if seat == Some(Seat::None)
++            && self.common[6] == 1 << 10
++            && self.common[10] == 1 << 5
++            && self.common[7] == 1 << 6
++            && self.observed & (1 << 5) == 0
++            && !self.common.iter().any(|mask| mask & (1 << 7) != 0)
++        {
++            layout.set(5, 7);
++        }
+         layout
+     }
+ }
+@@ -974,12 +994,12 @@ unsafe fn read_layout(base: u64, count: usize, cptr: u64, st: &EngineState, cand
+     for &mapping in candidates {
+         let ctl = unsafe { ((mapping + 0x18) as *const u16).read_unaligned() };
+         if let Some(&Some(target)) = st.layout_targets.get(usize::from(ctl))
+-            && unsafe { control_enabled(cptr, count, ctl) }
++            && let Some(mask) = unsafe { active_pad_sources(base, mapping, control_enabled(cptr, count, ctl)) }
+         {
+-            masks.include(target, unsafe { active_pad_sources(base, mapping) });
++            masks.include(target, mask);
+         }
+     }
+-    masks.resolve()
++    masks.resolve(st.layout_seat)
+ }
+ 
+ struct MinigameScan {
+@@ -1819,15 +1839,97 @@ mod tests {
+         mapping[0] = base + CLASS_PLAIN;
+         mapping[2] = std::ptr::addr_of!(sources) as u64;
+         let address = mapping.as_ptr() as u64;
+-        assert_eq!(unsafe { active_pad_sources(base, address) }, 0);
++        assert_eq!(unsafe { active_pad_sources(base, address, true) }, None);
+         mapping[8] = 1 << 8; // active flag at +0x41
+-        let mask = unsafe { active_pad_sources(base, mapping.as_ptr() as u64) };
++        let mask = unsafe { active_pad_sources(base, mapping.as_ptr() as u64, true) }.unwrap();
+         assert_eq!(mask, 1 << 7);
+         assert_eq!(choose_pad_source(mask, 5), Some(7));
+         assert_eq!(choose_pad_source(mask | (1 << 5), 5), Some(5));
+         assert_eq!(choose_pad_source(mask | (1 << 6), 5), None);
+     }
+ 
++    fn standard_without_reload() -> LayoutMasks {
++        let mut masks = LayoutMasks::default();
++        for (from, to) in [(6, 10), (10, 5), (7, 6)] {
++            masks.include(LayoutTarget { source: from, specific: false }, 1 << to);
++        }
++        masks
++    }
++
++    #[test]
++    fn standard_interaction_keeps_reload_and_crouch_distinct_when_reload_is_absent() {
++        let layout = standard_without_reload().resolve(Some(Seat::None));
++        assert_eq!([7, 5, 10, 6].map(|from| layout.source(from)), [6, 7, 5, 10]);
++        let caps = larp_game::prompts::KeyCapLayout::foot(|from| layout.source(from));
++        assert_eq!(caps.foot_label(7), Some(5), "X shows the reload key");
++        assert_eq!(caps.foot_label(5), Some(10), "B shows the crouch key");
++        assert_eq!(caps.foot_label(6), Some(7), "A shows the jump key");
++    }
++
++    #[test]
++    fn standard_interaction_distinguishes_inactive_reload_from_an_active_chord() {
++        let base = 0x1_4000_0000;
++        let foot = Some(Seat::None);
++        let st = EngineState {
++            layout_seat: foot,
++            layout_targets: ["INPUT_SPRINT", "INPUT_DUCK", "INPUT_JUMP", "INPUT_RELOAD"]
++                .map(|name| layout_target(foot, joaat(name))).to_vec(),
++            ..Default::default()
++        };
++        let mut controls = [[0u8; CONTROL_SIZE]; 4];
++        let entries = [
++            [0x300a, NO_SOURCE, 0],
++            [0x3005, NO_SOURCE, 0],
++            [0x3006, NO_SOURCE, 0],
++            [0x3004, 0x3006, 0],
++        ];
++        let sets = entries.each_ref().map(|entry| [1u64 | (1 << 32), entry.as_ptr() as u64]);
++        let mut mappings = [[0u64; 9]; 4];
++        for (i, mapping) in mappings.iter_mut().enumerate() {
++            controls[i][CONTROL_FLAGS_OFFSET as usize] = CONTROL_ENABLED_BIT;
++            mapping[0] = base + CLASS_PLAIN;
++            mapping[2] = sets[i].as_ptr() as u64;
++            mapping[3] = i as u64;
++            mapping[8] = 1 << 8;
++        }
++        let scan = |controls: &[[u8; CONTROL_SIZE]; 4], mappings: &[[u64; 9]; 4]| {
++            let candidates = mappings.each_ref().map(|mapping| mapping.as_ptr() as u64);
++            unsafe { read_layout(base, controls.len(), controls.as_ptr() as u64, &st, &candidates) }.source(5)
++        };
++        assert_eq!(scan(&controls, &mappings), 5, "active chord");
++        controls[3][CONTROL_FLAGS_OFFSET as usize] = 0;
++        assert_eq!(scan(&controls, &mappings), 5, "active but disabled");
++        mappings[3][8] = 0;
++        assert_eq!(scan(&controls, &mappings), 7, "stale inactive candidate");
++        controls[3][CONTROL_FLAGS_OFFSET as usize] = CONTROL_ENABLED_BIT;
++        assert_eq!(scan(&controls, &mappings), 7, "no active reload");
++    }
++
++    #[test]
++    fn standard_interaction_respects_other_assignments_and_contexts() {
++        let foot = Some(Seat::None);
++        for seat in [None, Some(Seat::Driver), Some(Seat::BoatDriver)] {
++            assert_eq!(standard_without_reload().resolve(seat).source(5), 5);
++        }
++        for (source, mask, expected) in [
++            (5, 0, 5), // disabled, chord-only or unsupported
++            (5, 1 << 5, 5),
++            (5, 1 << 4, 4),
++            (5, (1 << 7) | (1 << 6), 5),
++            (11, 1 << 7, 5), // X already taken by cover
++            (6, 1 << 4, 5),  // ambiguous sprint
++        ] {
++            let mut masks = standard_without_reload();
++            masks.include(LayoutTarget { source, specific: false }, mask);
++            assert_eq!(masks.resolve(foot).source(5), expected);
++        }
++        for missing in [6, 7, 10] {
++            let mut masks = standard_without_reload();
++            masks.common[missing] = 0;
++            assert_eq!(masks.resolve(foot).source(5), 5);
++        }
++    }
++
+     #[test]
+     fn vehicle_layout_prefers_its_own_controls_and_never_leaks_into_foot_input() {
+         let car = Some(Seat::Driver);
+@@ -1839,17 +1941,17 @@ mod tests {
+         assert_eq!(layout_target(None, joaat("INPUT_VEH_HORN")), None);
+         let mut masks = LayoutMasks::default();
+         masks.include(common, 1 << 5);
+-        assert_eq!(masks.resolve().source(12), 5);
++        assert_eq!(masks.resolve(car).source(12), 5);
+         masks.include(specific, 1 << 7);
+         masks.include(layout_target(car, joaat("INPUT_VEH_HORN")).unwrap(), 1 << 6);
+-        let active = masks.resolve();
++        let active = masks.resolve(car);
+         assert_eq!((active.source(12), active.source(10)), (7, 6));
+         let packed = PadLayout::tag(Seat::Driver) | active.0;
+         assert_eq!(PadLayout::for_seat(packed, Seat::Driver), active);
+         assert_eq!(PadLayout::for_seat(packed, Seat::None), PadLayout::default());
+         assert_eq!(PadLayout::for_seat(packed, Seat::BoatDriver), PadLayout::default());
+         masks.include(specific, 1 << 8);
+-        assert_eq!(masks.resolve().source(12), 12, "ambiguous assignments stay literal");
++        assert_eq!(masks.resolve(car).source(12), 12, "ambiguous assignments stay literal");
+     }
+ 
+     #[test]
+diff --git a/crates/larp-hle/src/settings.rs b/crates/larp-hle/src/settings.rs
+index d21cb85..4340090 100644
+--- a/crates/larp-hle/src/settings.rs
++++ b/crates/larp-hle/src/settings.rs
+@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+ use larp_game::hooks::SettingsManager;
+ use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
+ 
++pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
+ pub use menu::{
+     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
+     input_with_keys,
+@@ -431,6 +432,22 @@ fn save_choice(
+     Ok(())
+ }
+ 
++/// Offline translation needs the same screen effects as gameplay before
++/// the first cache lookup. Do not create settings, initialize the F10 menu,
++/// or apply unrelated options when preparing shaders.
++pub fn prepare_screen_effects(path: &Path) {
++    let text = read_settings(path).unwrap_or_else(|e| {
++        tracing::warn!(error = ?e.kind(), "settings: could not read the screen effects for shader preparation, using defaults");
++        None
++    });
++    let file = file::File::parse(text.as_deref().unwrap_or_default());
++    for o in options(path, &file) {
++        if matches!(o.def.target, Target::ScreenEffect(_)) {
++            ours(o.def.target, o.written());
++        }
++    }
++}
++
+ /// Reads the settings file at `path`, writing it with its defaults first
+ /// if there is none, and says in the log what it changes. Call before the
+ /// title runs.
+@@ -460,6 +477,19 @@ pub fn load(path: PathBuf) {
+         }
+     };
+     let file = file::File::parse(&text);
++    let opts = options(&path, &file);
++    for o in &opts {
++        ours(o.def.target, o.written());
++        if o.def.key == "frame_rate" {
++            larp_gpu::frame::configure_fps(o.written().map(|v| v.round() as u32));
++        }
++    }
++    install(path, file, opts);
++}
++
++/// The last valid file choice wins, with environment overrides taking
++/// precedence through `Opt::written` on both startup paths.
++fn options(path: &Path, file: &file::File) -> Vec<Opt> {
+     let mut opts: Vec<Opt> = SETTINGS
+         .iter()
+         .map(|def| Opt {
+@@ -514,8 +544,11 @@ pub fn load(path: PathBuf) {
+     }
+     for o in &mut opts {
+         o.running = o.wanted;
+-        ours(o.def.target, o.written());
+     }
++    opts
++}
++
++fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
+     let set: Vec<String> = opts
+         .iter()
+         .filter(|o| o.wanted.is_some())
+@@ -1189,7 +1222,7 @@ pub unsafe fn asking(manager: usize) {
+         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
+     };
+     let mut given = Vec::new();
+-    let mut live_frame_rate: Option<Option<u32>> = None;
++    let mut live_frame_rate = None;
+     let mut recalc_draw_scale = false;
+     for o in &mut s.opts {
+         let Some(pick) = o.queued.take() else {
+@@ -1199,6 +1232,9 @@ pub unsafe fn asking(manager: usize) {
+         if o.def.key == "scaling_mode" {
+             ask_render_scale(o);
+         }
++        if o.def.key == "frame_rate" {
++            live_frame_rate = Some((o.written(), o.title));
++        }
+         if o.def.target == Target::DrawScale {
+             recalc_draw_scale = true;
+             given.push(format!(
+@@ -1211,14 +1247,9 @@ pub unsafe fn asking(manager: usize) {
+             // SAFETY: our copy, BLOCK_SIZE bytes.
+             unsafe { put(block, o.def.target, v) };
+             given.push(format!("{}={}", o.def.key, o.number(v)));
+-            if o.def.key == "frame_rate" {
+-                live_frame_rate = Some(Some(v.round() as u32));
+-            }
+             if is_draw_scale_controlled(o.def.key) && pick.is_none() {
+                 recalc_draw_scale = true;
+             }
+-        } else if o.def.key == "frame_rate" {
+-            live_frame_rate = Some(None);
+         }
+     }
+     if recalc_draw_scale {
+@@ -1228,12 +1259,18 @@ pub unsafe fn asking(manager: usize) {
+     }
+     QUEUED.store(false, Ordering::Release);
+     drop(guard);
++    // Clearing the cap also clears the clock override when the title has
++    // supplied no value to write back to its settings block.
++    if let Some((configured, title)) = live_frame_rate {
++        if let Some(fps) = configured {
++            larp_gpu::frame::apply_live_fps(Some(fps.round() as u32));
++        } else {
++            larp_gpu::frame::restore_title_fps(title.map(|v| v.round() as u32));
++        }
++    }
+     if given.is_empty() {
+         return;
+     }
+-    if let Some(fps) = live_frame_rate {
+-        larp_gpu::frame::apply_live_fps(fps);
+-    }
+     // SAFETY: the manager's vtable and its set slot (the table); the set
+     // reads the copy (frame_settings_copy into its pending block) and does
+     // not keep it.
+@@ -1268,6 +1305,41 @@ fn thread() -> String {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
++        let file = file::File::parse("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\n");
++        let mut opts = options(Path::new("settings.ini"), &file);
++        let rate = opts.iter_mut().find(|o| o.def.key == "frame_rate").unwrap();
++        rate.env = None;
++        assert_eq!(rate.written(), Some(40.0));
++        rate.env = Some(("60".to_owned(), 60.0));
++        assert_eq!(rate.written(), Some(60.0));
++        rate.env = Some(("40".to_owned(), 40.0));
++        rate.running = parse(rate.def, "30").unwrap();
++        assert_eq!(rate.written(), Some(40.0));
++        rate.env = None;
++        rate.title = Some(40.0);
++        rate.running = parse(rate.def, "default").unwrap();
++        assert_eq!(rate.written(), None);
++        assert_eq!(rate.title, Some(40.0));
++    }
++
++    #[test]
++    fn offline_screen_effects_use_the_runtime_file_and_override_precedence() {
++        let file = file::File::parse(
++            "[picture]\nvignette = on\nvignette = OFF\nvignette = typo\nheat_haze = off\nheat_haze = default\n",
++        );
++        let mut opts = options(Path::new("settings.ini"), &file);
++        let vignette = opts.iter_mut().find(|o| o.def.key == "vignette").unwrap();
++        vignette.env = None;
++        assert_eq!(vignette.written(), Some(0.0));
++        vignette.env = Some(("on".to_owned(), 1.0));
++        assert_eq!(vignette.written(), Some(1.0));
++        let haze = opts.iter_mut().find(|o| o.def.key == "heat_haze").unwrap();
++        haze.env = None;
++        assert_eq!(haze.written(), None);
++    }
++
+     #[test]
+     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {
+         let def = SETTINGS.iter().find(|d| d.target == Target::PanelScale).unwrap();
+diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
+index 269a518..c92b06a 100644
+--- a/crates/larp-hle/src/settings/menu.rs
++++ b/crates/larp-hle/src/settings/menu.rs
+@@ -1,7 +1,9 @@
+ //! The settings menu over the game: toggled with F10, driven by a pad's
+ //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
+ //! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
+-//! gives the buttons held at each of its polls). Drawn by `larp_gpu::overlay`.
++//! gives the buttons held at each of its polls). The menu takes the input
++//! while open and through release of the closing press. Other held inputs
++//! can delay handoff only briefly. Drawn by `larp_gpu::overlay`.
+ 
+ mod fov;
+ 
+@@ -27,11 +29,25 @@ pub const NEXT_PAGE: u32 = 0x80;
+ pub const TOGGLE: u32 = 0x100;
+ /// F7 switches the `first_person` option even when the menu is closed.
+ pub const FIRST_PERSON: u32 = 0x200;
++/// Keep each host slot and the selected HID input distinct from Escape
++/// until we compute navigation edges. Only the closing sources get a hold.
++pub(crate) const PAD_BACK: u32 = 0x400;
++pub(crate) const BACK_PADS: usize = 5;
++pub(crate) const SCRIPT_BACK: u32 = PAD_BACK << BACK_PADS;
++const BACK_SOURCES: u32 = BACK | SCRIPT_BACK | (((1 << BACK_PADS) - 1) * PAD_BACK);
++
++#[derive(Clone, Copy, Debug, Default)]
++pub(crate) struct BackPads {
++    pub held: u32,
++    pub ids: [u64; BACK_PADS],
++}
+ 
+ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
+ /// A direction held repeats after this, then this often.
+ const REPEAT_AFTER: Duration = Duration::from_millis(350);
+ const REPEAT_EVERY: Duration = Duration::from_millis(90);
++/// Bound the wait for neutral input after closing (#1078, @oVolkra's #1118).
++const SWALLOW_MAX: Duration = Duration::from_millis(350);
+ 
+ const COLUMNS: u16 = 76;
+ /// Options shown at once; the list scrolls past them.
+@@ -65,6 +81,7 @@ enum ControlRow {
+     VehicleAutoCenter,
+     NativeActions,
+     WheelWeaponSwitch,
++    AutoPadLayout,
+     PromptStyle,
+     Bind(usize),
+     ResetDefaults,
+@@ -80,6 +97,7 @@ fn control_rows() -> Vec<ControlRow> {
+         ControlRow::VehicleAutoCenter,
+         ControlRow::NativeActions,
+         ControlRow::WheelWeaponSwitch,
++        ControlRow::AutoPadLayout,
+         ControlRow::PromptStyle,
+     ];
+     for i in 0..mnk::CONTROLS.len() {
+@@ -97,11 +115,27 @@ fn nearest_idx(steps: &[f32], cur: f32) -> usize {
+         .map_or(0, |(i, _)| i)
+ }
+ 
+-#[derive(Clone, Copy, Debug)]
++#[derive(Debug)]
+ struct Rebind {
+     control_idx: usize,
+     /// Wait for the Enter/A press that started rebinding to be released first.
+     wait_release: bool,
++    /// A key already down when capture starts is not the player's next press.
++    ignored: Vec<u8>,
++}
++
++impl Rebind {
++    fn next_key(&mut self, raw_vks: &[u8]) -> Option<u8> {
++        self.ignored.retain(|key| raw_vks.contains(key));
++        let mut fresh = raw_vks.iter().copied().filter(|vk| *vk != 0 && !self.ignored.contains(vk));
++        fresh.clone().find(|&vk| !matches!(vk, 0x10..=0x12 | 0xA0..=0xA5)).or_else(|| fresh.next())
++    }
++}
++
++struct CloseHold {
++    /// Only closing buttons held continuously since close can outlast the deadline.
++    sources: u32,
++    deadline: Instant,
+ }
+ 
+ #[derive(Default)]
+@@ -118,13 +152,12 @@ pub(super) struct Menu {
+     slider: Option<fov::Slider>,
+     /// While listening for a key or Mouse1..Mouse5 click to rebind.
+     rebind: Option<Rebind>,
+-    /// Swallow keys until all keys are released after a rebind finishes.
+-    rebind_swallow: bool,
+     /// What was held at the last poll.
+     held: u32,
++    back_ids: [u64; BACK_PADS],
+     /// The direction repeating and when it repeats next.
+     repeat: Option<(u32, Instant)>,
+-    swallow: Option<Instant>,
++    swallow: Option<CloseHold>,
+     /// A line for the next panel (status / feedback note).
+     note: Option<String>,
+ }
+@@ -175,48 +208,80 @@ pub fn input(held: u32, anything: bool) -> bool {
+ /// and `raw_vks` (currently held keyboard virtual keys for live key rebinding).
+ /// Returns true if the title is to get no input from this poll.
+ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
++    input_with_pad_ids(held, anything, raw_vks, [0; BACK_PADS])
++}
++
++pub(crate) fn input_with_pad_ids(held: u32, anything: bool, raw_vks: &[u8], ids: [u64; BACK_PADS]) -> bool {
+     let mut guard = state();
+     let Some(s) = guard.as_mut() else {
+         return false;
+     };
++    poll_with_pad_ids(s, held, anything, raw_vks, ids)
++}
+ 
+-    if s.menu.open && (s.menu.rebind.is_some() || s.menu.rebind_swallow)
+-        && held & TOGGLE != 0 && s.menu.held & TOGGLE == 0
+-    {
+-        close(s);
+-        s.menu.held = held;
++fn poll_with_pad_ids(s: &mut State, held: u32, anything: bool, raw_vks: &[u8], ids: [u64; BACK_PADS]) -> bool {
++    // Retire a replaced connection permanently, even if it returns during grace.
++    // Leave the navigation mask alone so uninterrupted B is still one Back edge.
++    if let Some(hold) = &mut s.menu.swallow {
++        for (slot, (&old, &new)) in s.menu.back_ids.iter().zip(&ids).enumerate() {
++            if old != new {
++                hold.sources &= !(PAD_BACK << slot);
++            }
++        }
++    }
++    s.menu.back_ids = ids;
++    poll(s, held, anything, raw_vks)
++}
++
++fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
++    // Switching between Escape and B without releasing both is still one
++    // Back action, but a different button must not prolong the closing press.
++    let escape_pressed = held & BACK != 0 && s.menu.held & BACK == 0;
++    let mut pressed = held & !s.menu.held & !BACK_SOURCES;
++    if held & BACK_SOURCES != 0 && s.menu.held & BACK_SOURCES == 0 {
++        pressed |= BACK;
++    }
++    s.menu.held = held;
++
++    // F10 is reserved even while waiting for Enter/A to go up or capturing
++    // a new binding. Neither a stuck key nor a simultaneous click can trap it.
++    if pressed & TOGGLE != 0 {
++        if s.menu.open {
++            close_with(s, TOGGLE);
++        } else {
++            s.menu.open = true;
++            s.menu.swallow = None;
++            show(s);
++        }
+         return true;
+     }
+ 
+     // While listening for a rebind, capture the next keyboard key or Mouse1..Mouse5 click.
+     if s.menu.open
+-        && let Some(mut rb) = s.menu.rebind
++        && let Some(rb) = &mut s.menu.rebind
+     {
+-        if rb.wait_release {
++        // A fresh Escape cancels even on the exact poll that releases
++        // Enter/A. Otherwise it becomes an ignored key and a later click
++        // or keystroke can silently save a binding.
++        if rb.wait_release && !escape_pressed {
+             mnk::set_capturing_rebind(false);
+             let _ = mnk::take_rebind_mouse_vk();
+-            if (held & CONFIRM) == 0 && raw_vks.is_empty() {
++            if held & CONFIRM == 0 {
+                 rb.wait_release = false;
+-                s.menu.rebind = Some(rb);
++                rb.ignored.extend_from_slice(raw_vks);
+                 mnk::set_capturing_rebind(true);
+             }
+-            s.menu.held = held;
+             return true;
+         }
+-        let is_modifier = |vk: u8| matches!(vk, 0x10..=0x12 | 0xA0..=0xA5);
+-        let key_vk = mnk::take_rebind_mouse_vk()
+-            .or_else(|| raw_vks.iter().copied().find(|&vk| vk != 0 && !is_modifier(vk)))
+-            .or_else(|| raw_vks.iter().copied().find(|&vk| vk != 0));
++        let mouse = mnk::take_rebind_mouse_vk();
++        let key_vk = if escape_pressed { Some(0x1b) } else { mouse.or_else(|| rb.next_key(raw_vks)) };
+         if let Some(vk) = key_vk {
+             mnk::set_capturing_rebind(false);
+-            if vk == 0x79 /* VK_F10 */ {
+-                close(s);
+-                s.menu.held = held;
+-                return true;
+-            }
+-            s.menu.rebind = None;
+-            s.menu.rebind_swallow = true;
+             let meta = mnk::CONTROLS[rb.control_idx];
++            // The next poll uses rising edges against this poll's held mask.
++            // The captured key cannot navigate or repeat until pressed again.
++            s.menu.rebind = None;
++            s.menu.repeat = None;
+             if vk == 0x1B /* Esc */ {
+                 s.menu.note = Some("Rebind cancelled.".to_owned());
+             } else if vk == 0x2E /* Delete */ {
+@@ -241,21 +306,9 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
+             }
+             show(s);
+         }
+-        s.menu.held = held;
+-        return true;
+-    }
+-
+-    if s.menu.open && s.menu.rebind_swallow {
+-        let _ = mnk::take_rebind_mouse_vk();
+-        if raw_vks.is_empty() && held == 0 {
+-            s.menu.rebind_swallow = false;
+-        }
+-        s.menu.held = held;
+         return true;
+     }
+ 
+-    let pressed = held & !s.menu.held;
+-    s.menu.held = held;
+     if pressed & FIRST_PERSON != 0
+         && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
+     {
+@@ -264,18 +317,19 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
+             show(s);
+         }
+     }
+-    if pressed & TOGGLE != 0 {
+-        if s.menu.open {
+-            close(s);
+-        } else {
+-            s.menu.open = true;
++    if !s.menu.open {
++        if let Some(hold) = &mut s.menu.swallow {
++            hold.sources &= held;
++            if hold.sources != 0 || (anything && Instant::now() < hold.deadline) {
++                return true;
++            }
++            if anything {
++                tracing::warn!(keyboard_keys = raw_vks.len(), actions = held,
++                    "settings menu: input still held after closing, given back to the title");
++            }
+             s.menu.swallow = None;
+-            show(s);
+         }
+-        return true;
+-    }
+-    if !s.menu.open {
+-        return release_pending(&mut s.menu.swallow, anything, Instant::now());
++        return false;
+     }
+     let now = Instant::now();
+     let mut act = pressed;
+@@ -302,25 +356,23 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
+     true
+ }
+ 
+-fn release_pending(deadline: &mut Option<Instant>, anything: bool, now: Instant) -> bool {
+-    if anything && deadline.is_some_and(|until| now < until) {
+-        return true;
+-    }
+-    *deadline = None;
+-    false
++fn close(s: &mut State) {
++    close_with(s, BACK_SOURCES);
+ }
+ 
+-fn close(s: &mut State) {
++fn close_with(s: &mut State, sources: u32) {
+     fov::cancel(s);
+     s.menu.slider = None;
+     mnk::set_capturing_rebind(false);
+     s.menu.open = false;
+     s.menu.edit = None;
+     s.menu.rebind = None;
+-    s.menu.rebind_swallow = false;
+     s.menu.repeat = None;
+     s.menu.note = None;
+-    s.menu.swallow = Some(Instant::now() + Duration::from_millis(350));
++    s.menu.swallow = Some(CloseHold {
++        sources: s.menu.held & sources,
++        deadline: Instant::now() + SWALLOW_MAX,
++    });
+     overlay::hide();
+ }
+ 
+@@ -331,6 +383,7 @@ fn control_choice_count(row: ControlRow) -> usize {
+         ControlRow::InvertY
+         | ControlRow::KeyboardDriving
+         | ControlRow::NativeActions
++        | ControlRow::AutoPadLayout
+         | ControlRow::WheelWeaponSwitch => 2,
+         ControlRow::SprintMode => mnk::SprintMode::ALL.len(),
+         ControlRow::VehicleAutoCenter => 3,
+@@ -356,6 +409,7 @@ fn control_current_idx(row: ControlRow) -> usize {
+         },
+         ControlRow::NativeActions => usize::from(mnk::native_actions_enabled()),
+         ControlRow::WheelWeaponSwitch => usize::from(mnk::wheel_weapon_switch_enabled()),
++        ControlRow::AutoPadLayout => usize::from(mnk::auto_pad_layout_enabled()),
+         ControlRow::PromptStyle => mnk::PromptMode::ALL
+             .iter()
+             .position(|&m| m == mnk::prompt_mode())
+@@ -375,6 +429,7 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
+         ControlRow::InvertY
+         | ControlRow::KeyboardDriving
+         | ControlRow::NativeActions
++        | ControlRow::AutoPadLayout
+         | ControlRow::WheelWeaponSwitch => {
+             if idx != 0 { "on" } else { "off" }.to_owned()
+         }
+@@ -458,6 +513,12 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
+                 )
+             })
+         }
++        ControlRow::AutoPadLayout => {
++            let on = idx != 0;
++            mnk::set_auto_pad_layout(on).map(|p| {
++                format!("AutoPadLayout -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
++            })
++        }
+         ControlRow::PromptStyle => {
+             let mode = mnk::PromptMode::ALL.get(idx).copied().unwrap_or_default();
+             mnk::set_prompt_mode(mode).map(|p| {
+@@ -508,7 +569,7 @@ fn act_on_controls(s: &mut State, act: u32) {
+         }
+         match row {
+             ControlRow::Bind(i) => {
+-                s.menu.rebind = Some(Rebind { control_idx: i, wait_release: true });
++                s.menu.rebind = Some(Rebind { control_idx: i, wait_release: true, ignored: Vec::new() });
+                 return;
+             }
+             ControlRow::ResetDefaults => {
+@@ -752,7 +813,7 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
+             "Native PC actions",
+             if mnk::native_actions_enabled() { "on" } else { "off" }.to_owned(),
+             "now",
+-            "Surgical GTA VI native controls: wheel weapon switch, H headlights, G quick-throw, X shoulder, Ctrl dive, RMB car aim.",
++            "Direct PC native controls: wheel weapon switch, H headlights, G quick-throw, X shoulder, Ctrl dive, RMB car aim.",
+         ),
+         ControlRow::WheelWeaponSwitch => (
+             "Wheel weapon switch",
+@@ -760,6 +821,12 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
+             "now",
+             "Scroll wheel cycles weapons on foot and items inside Weapon Wheel (Map zoom and Menus unaffected).",
+         ),
++        ControlRow::AutoPadLayout => (
++            "Automatic controller layout",
++            if mnk::auto_pad_layout_enabled() { "on" } else { "off" }.to_owned(),
++            "now",
++            "Adapt on-foot keys to the controller layout. Turn off to send the buttons you mapped.",
++        ),
+         ControlRow::PromptStyle => (
+             "Button prompts",
+             mnk::prompt_mode().as_str().to_owned(),
+@@ -1019,18 +1086,306 @@ fn show(s: &mut State) {
+ mod tests {
+     use super::*;
+ 
++    fn open_menu() -> State {
++        State {
++            path: Default::default(),
++            file: file::File::parse(""),
++            opts: Vec::new(),
++            menu: Menu { open: true, ..Menu::default() },
++            manager: None,
++            live: false,
++            applied: false,
++        }
++    }
++
++    #[test]
++    fn automatic_pad_layout_is_one_switch_outside_the_action_list() {
++        let rows = control_rows();
++        assert_eq!(rows.iter().filter(|r| matches!(r, ControlRow::AutoPadLayout)).count(), 1);
++        assert_eq!(control_choice_count(ControlRow::AutoPadLayout), 2);
++        assert_eq!(control_choice_text(ControlRow::AutoPadLayout, 0), "off");
++        assert_eq!(control_choice_text(ControlRow::AutoPadLayout, 1), "on");
++        assert!(!mnk::CONTROLS.iter().any(|m| m.key == "AutoPadLayout"));
++    }
++
++    #[test]
++    fn close_waits_for_the_original_press_even_past_the_deadline() {
++        for (action, keys) in [(TOGGLE, &[0x79][..]), (BACK, &[0x1b][..]), (PAD_BACK, &[][..])] {
++            let mut s = open_menu();
++            // Controls accepts Back without a settings file or picture rows.
++            s.menu.page = CONTROLS_PAGE;
++            assert!(poll(&mut s, action, true, keys));
++            assert!(!s.menu.open);
++            assert!(poll(&mut s, action, true, keys));
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++            assert!(poll(&mut s, action, true, keys));
++            assert!(!poll(&mut s, 0, false, &[]));
++            assert!(!poll(&mut s, BACK, true, &[0x1b]));
++        }
++    }
++
++    #[test]
++    fn closing_back_follows_only_continuous_visible_connections() {
++        use crate::modules::gameinput::back_sample;
++        let sample = |reports: &[(u64, bool)]| back_sample(true, Some((1, true)), true, reports);
++        let hid = sample(&[(8, true)]);
++        let replaced = sample(&[(7, true), (8, false)]);
++        let disconnected = sample(&[(7, true)]);
++        let overlap = back_sample(false, Some((1, true)), false, &[(8, true)]);
++        let host = back_sample(false, Some((1, true)), false, &[]);
++        let script = back_sample(false, None, true, &[]);
++        let script_on_idle_pad = back_sample(false, Some((1, false)), true, &[]);
++        assert_eq!(script_on_idle_pad.held, SCRIPT_BACK);
++        let both = back_sample(false, Some((1, true)), true, &[]);
++        assert_eq!(hid.held, PAD_BACK << 4);
++        assert_eq!(sample(&[(7, false), (8, true)]).held, 0);
++        assert_eq!(both.held, PAD_BACK | SCRIPT_BACK);
++        assert_eq!(overlap.held, PAD_BACK | (PAD_BACK << 4));
++        let read = |s: &mut State, b: BackPads| poll_with_pad_ids(s, b.held, b.held != 0, &[], b.ids);
++        for (first, next, last, taken) in [
++            (hid, hid, hid, true),
++            (hid, replaced, replaced, false),
++            (hid, replaced, hid, false),
++            (hid, disconnected, disconnected, false),
++            (overlap, host, host, true),
++            (overlap, hid, hid, true),
++            (host, both, script, false),
++            (script, both, host, false),
++            (script_on_idle_pad, both, host, false),
++            (both, script, script, true),
++            (host, host, back_sample(false, Some((2, true)), false, &[]), false),
++            (both, hid, hid, false),
++        ] {
++            let mut s = open_menu();
++            s.menu.page = CONTROLS_PAGE;
++            assert!(read(&mut s, first));
++            assert!(!s.menu.open);
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now() + Duration::from_secs(3600);
++            assert!(read(&mut s, next));
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++            assert_eq!(read(&mut s, last), taken, "{first:?} -> {next:?} -> {last:?}");
++        }
++    }
++
++    fn poll_back(s: &mut State, sources: u32) -> bool {
++        let keys: &[u8] = if sources & BACK != 0 { &[0x1b] } else { &[] };
++        poll(s, sources, sources != 0, keys)
++    }
++
+     #[test]
+-    fn menu_release_cannot_lock_game_input_indefinitely() {
+-        let now = Instant::now();
+-        let mut deadline = Some(now + Duration::from_millis(350));
+-        assert!(release_pending(&mut deadline, true, now));
+-        assert!(release_pending(&mut deadline, true, now + Duration::from_millis(349)));
+-        assert!(!release_pending(&mut deadline, true, now + Duration::from_millis(350)));
+-        assert!(!release_pending(&mut deadline, true, now + Duration::from_secs(1)));
+-        let mut early = Some(now + Duration::from_millis(350));
+-        assert!(!release_pending(&mut early, false, now));
+-        assert!(early.is_none());
+-        assert!(!release_pending(&mut early, true, now));
++    fn back_handoff_without_a_neutral_poll_keeps_only_the_grace_period() {
++        for (first, second) in [(BACK, PAD_BACK), (PAD_BACK, BACK), (PAD_BACK, PAD_BACK << 1)] {
++            let mut s = open_menu();
++            s.menu.page = CONTROLS_PAGE;
++            assert!(poll_back(&mut s, first));
++            assert!(!s.menu.open);
++            assert!(poll_back(&mut s, second));
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++            assert!(!poll_back(&mut s, second));
++            assert!(s.menu.swallow.is_none());
++        }
++    }
++
++    #[test]
++    fn back_handoff_during_overlap_waits_only_for_continuous_closing_presses() {
++        for (first, second) in [(BACK, PAD_BACK), (PAD_BACK, BACK), (PAD_BACK << 4, PAD_BACK << 1)] {
++            let mut s = open_menu();
++            s.menu.page = CONTROLS_PAGE;
++            assert!(poll_back(&mut s, first));
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++            assert!(poll_back(&mut s, first | second));
++            assert!(!poll_back(&mut s, second));
++
++            // Both closed together. Once released, the first button cannot
++            // take over again when the second is finally released.
++            let mut s = open_menu();
++            s.menu.page = CONTROLS_PAGE;
++            assert!(poll_back(&mut s, first | second));
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++            assert!(poll_back(&mut s, second));
++            assert!(poll_back(&mut s, first | second));
++            assert!(!poll_back(&mut s, first));
++        }
++    }
++
++    #[test]
++    fn back_handoff_does_not_turn_edit_cancel_into_a_second_navigation_press() {
++        let mut s = open_menu();
++        // Redraw an in-memory settings row without loading live bindings.
++        s.opts = crate::settings::options(&s.path, &s.file);
++        s.opts.retain(|o| o.def.key == "reflection_quality");
++        s.menu.page = 1;
++        s.menu.edit = Some(0);
++        assert!(poll_back(&mut s, PAD_BACK));
++        assert!(s.menu.open && s.menu.edit.is_none());
++        let mut ids = [0; BACK_PADS];
++        ids[0] = 7;
++        assert!(poll_with_pad_ids(&mut s, PAD_BACK, true, &[], ids));
++        assert!(s.menu.open);
++        assert!(poll_back(&mut s, PAD_BACK | BACK));
++        assert!(poll_back(&mut s, BACK));
++        assert!(s.menu.open);
++        assert!(poll_back(&mut s, 0));
++        assert!(poll_back(&mut s, BACK));
++        assert!(!s.menu.open);
++    }
++
++    #[test]
++    fn a_neutral_poll_releases_immediately_but_drift_and_unrelated_holds_are_bounded() {
++        let mut s = open_menu();
++        assert!(poll(&mut s, TOGGLE, true, &[0x79]));
++        assert!(!poll(&mut s, 0, false, &[]));
++        assert!(!poll(&mut s, 0, true, b"W"));
++
++        // A trigger or mild drift contributes only to "anything". Larger
++        // left-stick drift also contributes a menu direction.
++        for (held, keys) in [(0, &[][..]), (UP, &[][..]), (0, &b"W"[..]), (BACK, &[0x1b][..])] {
++            let mut s = open_menu();
++            assert!(poll(&mut s, TOGGLE | held, true, &[0x79]));
++            assert!(poll(&mut s, held, true, keys));
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++            assert!(!poll(&mut s, held, true, keys));
++            assert!(s.menu.swallow.is_none());
++            assert!(!poll(&mut s, held, true, keys));
++        }
++    }
++
++    #[test]
++    fn reopening_cancels_the_previous_hold_and_a_new_back_press_is_not_the_old_one() {
++        let mut s = open_menu();
++        assert!(poll(&mut s, TOGGLE, true, &[0x79]));
++        assert!(poll(&mut s, 0, true, &[]));
++        assert!(poll(&mut s, TOGGLE, true, &[0x79]));
++        assert!(s.menu.open && s.menu.swallow.is_none());
++        assert!(poll(&mut s, 0, false, &[]));
++        s.menu.page = CONTROLS_PAGE;
++        assert!(poll(&mut s, PAD_BACK, true, &[]));
++        assert!(poll(&mut s, 0, true, &[]));
++        s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++        assert!(!poll(&mut s, PAD_BACK, true, &[]));
++    }
++
++    #[test]
++    fn escape_cancels_even_when_confirm_releases_in_the_same_poll() {
++        for confirm in [0, CONFIRM] {
++            let mut s = open_menu();
++            s.menu.rebind = Some(Rebind { control_idx: 0, wait_release: true, ignored: Vec::new() });
++            assert!(poll(&mut s, CONFIRM, true, &[0x0d]));
++            assert!(poll(&mut s, confirm | BACK, true, &[0x1b]));
++            assert!(s.menu.open && s.menu.rebind.is_none());
++            assert_eq!(s.menu.note.as_deref(), Some("Rebind cancelled."));
++            assert!(poll(&mut s, BACK, true, &[0x1b, b'K']));
++            assert!(s.menu.open && s.menu.rebind.is_none());
++        }
++    }
++
++    #[test]
++    fn escape_beats_a_fresh_key_and_click_on_release_or_during_rebind() {
++        use windows_sys::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN;
++
++        // The bindings store and mouse queue are process-wide. An empty file
++        // loads built-in defaults. Block the atomic writer even on regression.
++        const CHILD: &str = "LARP_TEST_REBIND_ESCAPE";
++        let Some(root) = std::env::var_os(CHILD) else {
++            let root = std::env::temp_dir().join(format!("larp-rebind-{}", std::process::id()));
++            std::fs::create_dir(&root).unwrap();
++            let path = root.join("bindings.ini");
++            std::fs::File::create_new(&path).unwrap();
++            let blocker = path.with_extension("ini.new");
++            std::fs::create_dir(&blocker).unwrap();
++            let output = std::process::Command::new(std::env::current_exe().unwrap())
++                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
++                .env(CHILD, &root)
++                .env("LARP_MNK", "1")
++                .env("LARP_MNK_BINDINGS", &path)
++                .env("LARP_DATA_DIR", &path)
++                .output();
++            std::fs::remove_dir(blocker).unwrap();
++            std::fs::remove_file(path).unwrap();
++            std::fs::remove_dir(root).unwrap();
++            let output = output.unwrap();
++            let stdout = String::from_utf8_lossy(&output.stdout);
++            assert!(
++                output.status.success() && stdout.contains("1 passed;"),
++                "{stdout}{}",
++                String::from_utf8_lossy(&output.stderr)
++            );
++            return;
++        };
++        let root = std::path::PathBuf::from(root);
++        let path = root.join("bindings.ini");
++        assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
++        assert_eq!(std::env::var_os("LARP_MNK_BINDINGS").as_deref(), Some(path.as_os_str()));
++        assert!(path.is_file() && path.with_extension("ini.new").is_dir());
++        assert_eq!(mnk::bindings_path(), Some(path));
++
++        for (capturing, click) in [(false, false), (true, false), (true, true)] {
++            let mut s = open_menu();
++            s.menu.page = CONTROLS_PAGE;
++            s.menu.cursor[CONTROLS_PAGE] = control_rows()
++                .iter()
++                .position(|r| matches!(r, ControlRow::Bind(0)))
++                .unwrap();
++            assert!(poll(&mut s, CONFIRM, true, &[0x0d, b'W']));
++            assert!(s.menu.rebind.as_ref().unwrap().wait_release);
++            if capturing {
++                assert!(poll(&mut s, 0, true, b"W"));
++                assert!(!s.menu.rebind.as_ref().unwrap().wait_release);
++            }
++            if click {
++                assert_eq!(mnk::window_message(std::ptr::null_mut(), WM_LBUTTONDOWN, 0, 0), Some(0));
++            }
++            // K precedes Escape so ordinary first-key selection would try to save.
++            assert!(poll(&mut s, BACK, true, &[b'W', b'K', 0x1b]));
++            assert!(s.menu.open && s.menu.rebind.is_none());
++            // A save attempt, including a failed one, reports a different note.
++            assert_eq!(s.menu.note.as_deref(), Some("Rebind cancelled."));
++            assert_eq!(mnk::take_rebind_mouse_vk(), None);
++            assert!(poll(&mut s, BACK, true, &[b'W', b'K', 0x1b]));
++            assert!(s.menu.open);
++
++            // Start another edit without releasing W or K. Neither key nor
++            // the cancelled click may complete it, even after both keys lift.
++            assert!(poll(&mut s, CONFIRM, true, &[0x0d, b'W', b'K']));
++            assert!(poll(&mut s, 0, true, b"WK"));
++            assert!(poll(&mut s, 0, true, b"WK"));
++            assert!(poll(&mut s, 0, false, &[]));
++            let rb = s.menu.rebind.as_mut().unwrap();
++            assert!(!rb.wait_release);
++            assert_eq!(rb.next_key(b"K"), Some(b'K'));
++            assert!(poll(&mut s, BACK, true, &[0x1b]));
++            assert_eq!(s.menu.note.as_deref(), Some("Rebind cancelled."));
++        }
++    }
++
++    #[test]
++    fn rebind_ignores_preexisting_keys_and_f10_can_always_close() {
++        let mut s = open_menu();
++        s.menu.rebind = Some(Rebind { control_idx: 0, wait_release: true, ignored: Vec::new() });
++        assert!(poll(&mut s, CONFIRM, true, &[0x0d, b'W']));
++        assert!(poll(&mut s, 0, true, b"W"));
++        let rb = s.menu.rebind.as_mut().unwrap();
++        assert!(!rb.wait_release);
++        assert_eq!(rb.next_key(b"W"), None);
++        assert_eq!(rb.next_key(&[b'W', 0x10, b'K']), Some(b'K'));
++        assert_eq!(rb.next_key(&[]), None);
++        assert_eq!(rb.next_key(b"W"), Some(b'W'));
++        // Escape cancels the rebind. A held Escape must not close the menu too.
++        assert!(poll(&mut s, BACK, true, &[0x1b]));
++        assert!(s.menu.open && s.menu.rebind.is_none());
++        assert!(poll(&mut s, BACK, true, &[0x1b]));
++        assert!(s.menu.open);
++        assert!(poll(&mut s, BACK | TOGGLE, true, &[0x1b, 0x79]));
++        assert!(!s.menu.open);
++        for wait_release in [false, true] {
++            let mut s = open_menu();
++            s.menu.rebind = Some(Rebind { control_idx: 0, wait_release, ignored: Vec::new() });
++            assert!(poll(&mut s, CONFIRM | TOGGLE, true, &[0x0d, 0x79]));
++            assert!(!s.menu.open && s.menu.rebind.is_none());
++            s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
++            assert!(poll(&mut s, TOGGLE, true, &[0x79]));
++            assert!(!poll(&mut s, CONFIRM, true, &[0x0d]));
++        }
+     }
+ 
+     #[test]
