@@ -1,0 +1,1465 @@
+vodka.exe : [2m2026-12-14T16:47:14.383475Z[0m [32m INFO[0m [2mvodka[0m[2m:[0m vodka build [3mbuild[0m[2m=[0m"VODKA-BUILD-ID:v0.8.5-vodka;"
+ËùÔÚÎ»ÖÃ D:\GTA6.CYBERLEEK\build\v070test\deploy085p\Launch-LARP-Bench.ps1:232 ×Ö·û: 1
++ & $LarpExe @argList 2>&1 | Tee-Object -FilePath $logFile
++ ~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2m2026-12-14T...:v0.8.5-vodka;":String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2m2026-12-14T16:47:14.655988Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replacements: folde
+r read [3mfolder[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\deploy085p\shader-replace [3musable[0m[2m=[0m94 [3m
+wide[0m[2m=[0m94 [3mno_ray[0m[2m=[0m8 [3mno_ray_wide[0m[2m=[0m8 [3mwith_structure_views[0m[2m=[0m64 [3mwith_interface[0m[2m=[0m5 [3mrefused[0m[2m=[0m0
+[2m2026-12-14T16:47:14.657412Z[0m [32m INFO[0m [2mlarp_hle::modules::dstorage::store[0m[2m:[0m dstorage store: 
+read [3mdir[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\deploy085p\cache\dstorage [3mentries[0m[2m=[0m3412 [3mmb
+[0m[2m=[0m297 [3mcap_gb[0m[2m=[0m256 [3mbad_records[0m[2m=[0m0 [3mtorn_index_bytes[0m[2m=[0m0 [3munindexed_data_bytes[0m[2m=[0m0
+[2m2026-12-14T16:47:14.852838Z[0m [32m INFO[0m [2mlarp_loader::console_insn[0m[2m:[0m clzero: patched zeroing l
+oops into native thunks [3mpatched[0m[2m=[0m6 [3mstats[0m[2m=[0mfalse
+[2m2026-12-14T16:47:14.861154Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory: budget 14848 MB (--c
+ard-budget); the lower of it and the system's holds
+[2m2026-12-14T16:47:14.877715Z[0m [32m INFO[0m [2mlarp_hle::modules::gameinput::mnk[0m[2m:[0m mouse and keyboar
+d: on, as bindings.ini binds them [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\deploy085p\bindings.ini [3mbut
+tons[0m[2m=[0m20 [3msensitivity[0m[2m=[0m0.13500000536441803 [3msprint[0m[2m=[0mTapA
+[2m2026-12-14T16:47:14.879887Z[0m [32m INFO[0m [2mlarp_hle::modules::gameinput::playstation[0m[2m:[0m adaptive 
+triggers: hooks ready in standby (will activate automatically when a PlayStation pad connects; LARP_DS_TRIGGERS=0 disab
+les)
+[2m2026-12-14T16:47:14.880356Z[0m [32m INFO[0m [2mlarp_hle::modules::gameinput::haptics[0m[2m:[0m haptics: mixe
+r hook ready in standby (will start automatically when a PlayStation pad connects; LARP_DS_HAPTICS=0 disables)
+[2m2026-12-14T16:47:14.880418Z[0m [32m INFO[0m [2mlarp_hle::modules::placement[0m[2m:[0m thread placement: sele
+cted title and background processors [3mbound[0m[2m=[0m"0-1, 6-9, 18-19" [3mfree[0m[2m=[0m"0-19" [3mbackground[0m[2m=[0mSome("2-5, 10-17")
+[2m2026-12-14T16:47:15.109788Z[0m [32m INFO[0m [2mvodka::subrender[0m[2m:[0m recording threads: 8 (index bytes 
+[21, 22, 23] for the added ones), 100 setters reach each; async compute off
+[2m2026-12-14T16:47:15.109851Z[0m [32m INFO[0m [2mlarp_gpu::bvh[0m[2m:[0m ray-tracing structure builder: the ti
+tle's calls into it are hooked (prebuild, build, rehydrate, copy), and its structure memory's two functions (a block, a
+ free); the host answers them while it has ray tracing
+[2m2026-12-14T16:47:15.109881Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: installed title fence wait (WaitOnAddress)
+[2m2026-12-14T16:47:15.109889Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: spatial audio initializer at tit
+le+0x1e7f580 hooked for COM diagnostics and endpoint fallback
+[2m2026-12-14T16:47:15.109896Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: audio mix unlocks when it has no output (title+0x5267747)
+[2m2026-12-14T16:47:15.110320Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: back-buffer block of 0x4800000 b
+ytes for a 1280x720 output, 2 of 2 budgets patched [3multrawide_ui[0m[2m=[0mNone
+[2m2026-12-14T16:47:15.110336Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: range allocator slot lock and free-node guard installed
+[2m2026-12-14T16:47:15.110711Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m mouse aiming: 1:1 through the t
+itle's look (released on its menus, F10 and the weapon wheel) [3mat[0m[2m=[0m0x140e4e3d0 [3msensitivity[0m[2m=[
+0m0.001500000013038516 [3minvert_y[0m[2m=[0mfalse
+[2m2026-12-14T16:47:15.112531Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m mouse aiming: dedicated raw-inp
+ut thread active (decoupled from game window pump)
+[2m2026-12-14T16:47:15.114072Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m menu mouse: map cursor, drag an
+d wheel zoom hooked [3mzoom[0m[2m=[0mtrue [3mraycast[0m[2m=[0mtrue [3mhelpers[0m[2m=[0mtrue
+[2m2026-12-14T16:47:15.114312Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m menu mouse: hover-to-select on the title's menus hooked
+[2m2026-12-14T16:47:15.114328Z[0m [32m INFO[0m [2mlarp_hle::vehicle[0m[2m:[0m vehicle controls: keyboard drivin
+g on (W/S gas/brake, Space handbrake / boat jump, Q/E aircraft yaw, F5 on-foot toggle)
+[2m2026-12-14T16:47:15.114392Z[0m [32m INFO[0m [2mlarp_hle::vehicle[0m[2m:[0m vehicle controls: camera auto-cen
+ter hook installed (F8 cycles auto/off/on) [3mmode[0m[2m=[0m"auto"
+[2m2026-12-14T16:47:15.114619Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: hooked inp
+ut update (instant minigame context + surgical PC actions) [3mnative_actions[0m[2m=[0mtrue [3mwheel_weapon_switch[0m[2m=[0mtrue
+[2m2026-12-14T16:47:15.114632Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m pipelines: menu input enabled during startup, waiting at render phases
+[2m2026-12-14T16:47:15.276659Z[0m [33m WARN[0m [2mlarp_gpu::nvprofile[0m[2m:[0m NVIDIA driver profile: the shad
+er heap setting is not set, and writing it needs administrator rights: run `larp nvprofile` as administrator once (the 
+package's configure.cmd does, with one prompt), or set it by hand in this program's profile (NVIDIA Profile Inspector) 
+[3msetting[0m[2m=[0m0x001abc0f [3mbit[0m[2m=[0m0x40000000 [3mwhy[0m[2m=[0m"NvAPI_DRS_SetSetting: status -137"
+[2m2026-12-14T16:47:15.503741Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m automatic GPU compatibility profile 
+[3mmesh[0m[2m=[0mSome(false) [3mbarycentrics[0m[2m=[0mSome(false) [3mmesh_emulation[0m[2m=[0mtrue [3mno_barycentrics[0m[2m=[0mtrue
+[2m2026-12-14T16:47:15.503766Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host ray query policy [3mtier[0m[2m=[0mSome(10) [3mno_rt[0m[2m=[0mtrue [3mrt_miss[0m[2m=[0mtrue
+[2m2026-12-14T16:47:15.503779Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host device: selected hardware adapt
+er [3mname[0m[2m=[0m"NVIDIA Tesla V100-SXM2-16GB (RainCandy Technology)" [3mvendor[0m[2m=[0m0x10de [3mdevice[0m[2m=[0m0x1db1 [3mvram_mib[0m[2m=[0m16144 [3mrdna2[0m[2m=[0mfalse
+[2m2026-12-14T16:47:15.956081Z[0m [33m WARN[0m [2mlarp_gpu::streamline[0m[2m:[0m Streamline: [00-47-15][streaml
+ine][warn][tid:34924][0s:426ms:049us]dlss_gEntry.cpp:143[updateEmbeddedJSON] Failed to obtain DLSS-G min spec requireme
+nts from NGX, using SL defaults
+[2m2026-12-14T16:47:15.956114Z[0m [33m WARN[0m [2mlarp_gpu::streamline[0m[2m:[0m Streamline: [00-47-15][streaml
+ine][warn][tid:34924][0s:426ms:112us]dlss_gEntry.cpp:345[updateEmbeddedJSON] Disabling DLSS-G since it is not supported
+ on current hardware
+[2m2026-12-14T16:47:15.973435Z[0m [33m WARN[0m [2mlarp_gpu::streamline[0m[2m:[0m Streamline: [00-47-15][streaml
+ine][warn][tid:34924][0s:443ms:432us]pluginManager.cpp:1090[loadPlugins] Ignoring plugin 'sl.dlss_g' since it is not su
+pported on this platform
+[2m2026-12-14T16:47:15.974942Z[0m [32m INFO[0m [2mlarp_gpu::streamline[0m[2m:[0m Streamline: not set up (DLSS f
+rame generation is not supported here: slIsFeatureSupported result 6 (sl_result.h: 2 the driver is too old, 3 the syste
+m is, 4 hardware-accelerated GPU scheduling is off, 6 or 7 not on this card)); no DLSS frame generation, Reflex is the 
+driver's own, the swap chain the system's
+[2m2026-12-14T16:47:15.974971Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host device: wave lanes [3mmin[0m[2m=[0m32 [3mmax[0m[2m=[0m32 [3meffective[0m[2m=[0m32 [3mrequested[0m[2m=[0mNone
+[2m2026-12-14T16:47:16.001434Z[0m [32m INFO[0m [2mlarp_gpu::queues[0m[2m:[0m host queues: async compute [3menabled[0m[2m=[0mtrue [3mdefault[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.024664Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host device: barycentrics emulation [3memulated[0m[2m=[0mfalse
+[2m2026-12-14T16:47:16.024687Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m shader translation: pixel waterfall 
+policy (LARP_PS_KEEP_WATERFALL) [3mdefault[0m[2m=[0mfalse [3meffective[0m[2m=[0mfalse
+[2m2026-12-14T16:47:16.024698Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host device: D3D12 device made
+[2m2026-12-14T16:47:16.025283Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::samplers[0m[2m:[0m static samplers: made 
+first, in a fixed order (NVIDIA) [3msamplers[0m[2m=[0m27
+[2m2026-12-14T16:47:16.106350Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: motion vectors follow the camera
+ through fast turns (title+0x8752d4)
+[2m2026-12-14T16:47:16.106891Z[0m [32m INFO[0m [2mlarp_hle::fov[0m[2m:[0m field of view: hook installed (F10, the four FOV rows)
+[2m2026-12-14T16:47:16.107187Z[0m [32m INFO[0m [2mlarp_hle::modules::placement[0m[2m:[0m title threads: denorma
+l floats flushed to zero as on the console (LARP_DENORMALS=keep turns it off) [3mflush[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.148234Z[0m [33m WARN[0m [2mlarp_hle::modules::kernel[0m[2m:[0m host DLL: outside the hos
+t policy, refused [3mdll[0m[2m=[0m"rpcrt4.dll"
+[2m2026-12-14T16:47:16.148372Z[0m [32m INFO[0m [2mlarp_hle::modules::placement[0m[2m:[0m title thread priority 
+capped at ABOVE_NORMAL (+1) on <=12T bound/logical pool (MiniXS #501; LARP_TITLE_PRIORITY_MAX=off disables) [3mmax_pri
+ority[0m[2m=[0m1 [3mlogical[0m[2m=[0m8
+[2m2026-12-14T16:47:16.162789Z[0m [32m INFO[0m [2mlarp_hle::modules::gameinput::sdl[0m[2m:[0m host pads: PlaySt
+ation pads left to the HID reader (adaptive triggers, light bar, rumble). LARP_DS_SDL=1 selects SDL in Auto or Both mod
+e only
+[2m2026-12-14T16:47:16.346345Z[0m [32m INFO[0m [2mlarp_hle::modules::gameinput::sdl[0m[2m:[0m host pads: from S
+DL 3.4.20 (D:\GTA6.CYBERLEEK\build\v070test\deploy085p\SDL3.dll)
+[2m2026-12-14T16:47:16.347346Z[0m [32m INFO[0m [2mlarp_hle::modules::placement[0m[2m:[0m thread placement: back
+ground decompression & in-world pipeline workers offloaded to E-cores (LARP_BG_ECORES=1) [3mecores[0m[2m=[0m"2-5, 10-17" [3mcount[0m[2m=[0m12
+[2m2026-12-14T16:47:16.424188Z[0m [32m INFO[0m [2mlarp_gpu::device[0m[2m:[0m device: D3D12.X device made [3mversion[0m[2m=[0m0x20004
+[2m2026-12-14T16:47:16.424518Z[0m [32m INFO[0m [2mlarp_gpu::list::thin[0m[2m:[0m deferred lists: list calls are
+ written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried) [3mthreads[0m[2m=[0m8 [3ml
+argest_first[0m[2m=[0mfalse [3mpriority[0m[2m=[0m"above_normal" [3mcores[0m[2m=[0m"all"
+[2m2026-12-14T16:47:16.426944Z[0m [32m INFO[0m [2mlarp_gpu::dxgi[0m[2m:[0m display: the mode reported to the title [3mwidth[0m[2m=[0m3840 [3mheight[0m[2m=[0m2160
+[2m2026-12-14T16:47:16.426960Z[0m [32m INFO[0m [2mlarp_gpu::frame[0m[2m:[0m frame interval: asked by the title [3minterval[0m[2m=[0m33.333ms [3masked_us[0m[2m=[0m33333
+[2m2026-12-14T16:47:16.449129Z[0m [32m INFO[0m [2mlarp_gpu::cullfirst[0m[2m:[0m culling: the title's culling ch
+ain waits for its pipelines and is never skipped (LARP_CULL_FIRST) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.451992Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::make[0m[2m:[0m pipelines: startup menu in
+put hold disabled (LARP_NO_HOLD=1)
+[2m2026-12-14T16:47:16.452676Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::make[0m[2m:[0m pipelines: selective start
+up for lazy compilation [3mdrawn[0m[2m=[0m1502
+[2m2026-12-14T16:47:16.452754Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::make[0m[2m:[0m host pipeline workers: sta
+rted [3mworkers[0m[2m=[0m8 [3mwhile_held[0m[2m=[0m9 [3mlogical[0m[2m=[0m20 [3mram_gib[0m[2m=[0mSome(31) [3mavail_phys_mb[0m[2m=[0mSome(15092)
+[2m2026-12-14T16:47:16.453301Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::make[0m[2m:[0m host pipeline workers: in-
+world concurrency caps [3mbackground[0m[2m=[0m3 [3mrequested[0m[2m=[0m4 [3mlogical[0m[2m=[0m20
+[2m2026-12-14T16:47:16.453376Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::make[0m[2m:[0m pipelines: graphics_no_depth startup preload mode [3mmode[0m[2m=[0mAuto
+[2m2026-12-14T16:47:16.453502Z[0m [32m INFO[0m [2mlarp_gpu::descriptor::host[0m[2m:[0m host view heaps: hold 10
+00000 views, view indices are clamped to the null slot at the end from the first shader on [3mviews[0m[2m=[0m1000000
+[2m2026-12-14T16:47:16.454747Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: placed textures' allocat
+ion info asked once (LARP_TEXTURE_ALLOC_INFO_CACHE) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.454764Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: placed textures' heap se
+arch narrowed (LARP_TEXHEAP_FAST_SEARCH) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.454789Z[0m [32m INFO[0m [2mlarp_gpu::texheap[0m[2m:[0m placed textures: host textures cu
+t from D3D12 Memory Allocator's size-segregated pools (top block 128 MiB)
+[2m2026-12-14T16:47:16.456649Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: shared texture upload ar
+enas (LARP_UPLOAD_ARENA_SHARED) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.456666Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: one heap creation per ki
+nd at a time, upload heaps ahead (LARP_HEAP_GROW_ONE) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.463029Z[0m [32m INFO[0m [2mlarp_gpu::residency[0m[2m:[0m residency: WDDM tiered residenc
+y priorities (LARP_RESIDENCY_PRIORITY) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.463143Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: background texture uploa
+d arena refill (LARP_UPLOAD_ARENA_AHEAD) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.463184Z[0m [32m INFO[0m [2mlarp_gpu::texevents[0m[2m:[0m textures: views start at the fi
+rst level whose bytes are there (LARP_FILLED_LEVELS) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.463839Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host device: mesh shaders [3msupported[0m[2m=[0mfalse
+[2m2026-12-14T16:47:16.478797Z[0m [32m INFO[0m [2mlarp_hle::modules::dstorage::inflate_cache[0m[2m:[0m dstorage: decoded zlib working set [3mmb[0m[2m=[0m512
+[2m2026-12-14T16:47:16.479148Z[0m [32m INFO[0m [2mlarp_hle::modules::dstorage[0m[2m:[0m dstorage: zlib streams 
+inflated with libdeflate 1.27 (set LARP_INFLATE=zlib for zlib-rs)
+[2m2026-12-14T16:47:16.610850Z[0m [32m INFO[0m [2mlarp_gpu::formatviews[0m[2m:[0m format views: a texture shade
+rs write in a format the pair table casts is made castable to the format it is read in, and the views placed at its mem
+ory in that format are views of it (without the host's answer: copied into a texture of their own) [3mrelaxed_format_c
+asting[0m[2m=[0mtrue [3mdevice10[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.611084Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m streaming pressure: VRAM headroom percentage [3mpct[0m[2m=[0m5
+[2m2026-12-14T16:47:16.612602Z[0m [32m INFO[0m [2mlarp_gpu::heapfeed[0m[2m:[0m the fed graphics heap: announcem
+ents through shards of their own [3mshards[0m[2m=[0m8
+[2m2026-12-14T16:47:16.614776Z[0m [32m INFO[0m [2mlarp_gpu::reflex[0m[2m:[0m Reflex: low latency mode on; the u
+pdate thread sleeps before each game tick for as long as the driver says [3mboost[0m[2m=[0mfalse
+[2m2026-12-14T16:47:16.614865Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared: each gro
+up of a submission goes to the queue once prepared [3mmode[0m[2m=[0m"1" [3mparts[0m[2m=[0m2 [3mmin_weight[0m[2m=[0m512
+[2m2026-12-14T16:47:16.616909Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host submissions: in-flight list limit [3meffective[0m[2m=[0m256 [3mrequested[0m[2m=[0mNone
+[2m2026-12-14T16:47:16.617128Z[0m [32m INFO[0m [2mlarp_gpu::frame[0m[2m:[0m frame interval: asked by the title [3minterval[0m[2m=[0m33.333ms [3masked_us[0m[2m=[0m33333
+[2m2026-12-14T16:47:16.633790Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m44 [3mfreed_mb[0m[2m=[0m0.2
+[2m2026-12-14T16:47:16.636012Z[0m [32m INFO[0m [2mlarp_gpu::wcheap[0m[2m:[0m write-combined heap: original ownership policy active [3mmode[0m[2m=[0m0
+[2m2026-12-14T16:47:16.695519Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m display mode: windowed
+[2m2026-12-14T16:47:16.695789Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m swap chain: presenting to a window 
+[3mwidth[0m[2m=[0m1280 [3mheight[0m[2m=[0m720 [3mformat[0m[2m=[0m28 [3mtearing[0m[2m=[0mtrue [3mvsync[0m[2m=[0mfalse [3msync_interval[0m[2m=[0m0
+[2m2026-12-14T16:47:16.695875Z[0m [32m INFO[0m [2mlarp_gpu::dlssfg[0m[2m:[0m FSR frame generation: on, 1 genera
+ted to each frame of the title (2x) [3mgenerated_each[0m[2m=[0m1
+[2m2026-12-14T16:47:16.862464Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::make[0m[2m:[0m title's watchdog: fed while pipelines are being made
+[2m2026-12-14T16:47:16.865876Z[0m [32m INFO[0m [2mlarp_gpu::frame[0m[2m:[0m frame interval: asked by the title [3minterval[0m[2m=[0m33.333ms [3masked_us[0m[2m=[0m33333
+[2m2026-12-14T16:47:16.868125Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m153.0 [3mpresent_ms[0m[2m=[0m1.5 [3mdlssfg_ms[0m[2m=[0m0.0 [3mprep_ms[0m[2m=[0m0
+.1 [3mpre_prep_ms[0m[2m=[0m0.0 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m1.3 [3mreflex_ms[0m[
+2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopies
+_ms[0m[2m=[0m0.0 [3mcopies_mb[0m[2m=[0m0.00 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m0 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:47:16.868456Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m host device: depth bounds test [3msupported[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.868475Z[0m [33m WARN[0m [2mlarp_gpu::descriptor::host[0m[2m:[0m host view heap: title sl
+ots past 606782 read a null slot [3mcount[0m[2m=[0m1245184 [3mend[0m[2m=[0m606782
+[2m2026-12-14T16:47:16.868479Z[0m [33m WARN[0m [2mlarp_gpu::descriptor::host[0m[2m:[0m descriptor capacity is i
+nsufficient: title textures (including UI) may read null; this is separate from shader heap memory [3mcount[0m[2m=[
+0m1245184 [3mend[0m[2m=[0m606782 [3mmissing[0m[2m=[0m638402 [3mhost_slots[0m[2m=[0m1000000
+[2m2026-12-14T16:47:16.900891Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: bounded upload heap rese
+rve (LARP_UPLOAD_HEAP_RETAIN) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.901653Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: asynchronous residency o
+f new read-only textures (LARP_ASYNC_RESIDENT) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:16.906389Z[0m [32m INFO[0m [2mlarp_gpu::byteviews[0m[2m:[0m buffer views by byte offset (ID
+3D12Device15, D3D12_OPTIONS22): without them a view ending past a buffer's first 4 GiB is refused by Microsoft's runtim
+e, which removes the device [3mdevice15[0m[2m=[0mtrue [3masked[0m[2m=[0mNone [3msupported[0m[2m=[0mfalse
+[2m2026-12-14T16:47:16.992941Z[0m [32m INFO[0m [2mlarp_gpu::heapfeed[0m[2m:[0m the title's graphics heap 0x32d5
+0000+0xae00000: one buffer in the card's memory, fed from title memory at the title's announcements through the copy qu
+eue; nothing compared, nothing fetched back, no guards
+[2m2026-12-14T16:47:16.996820Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m129.3 [3mpresent_ms[0m[2m=[0m0.5 [3mdlssfg_ms[0m[2m=[0m0.0 [3mprep_ms[0m[2m=[0m1
+.0 [3mpre_prep_ms[0m[2m=[0m0.1 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m123.3 [3mreflex_ms[0m
+[2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopi
+es_ms[0m[2m=[0m0.0 [3mcopies_mb[0m[2m=[0m0.00 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m2 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:47:17.009904Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m8 [3mspin_hits[0m[2m=[0m0 [3mwake_hits[0m[2m=[0m1 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m0 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:47:17.028663Z[0m [32m INFO[0m [2mlarp_gpu::pager[0m[2m:[0m streamed memory: up to 256 MB of re
+turned arena pages stay committed (set LARP_ARENA_KEEP=0 to disable) [3mmb[0m[2m=[0m256
+[2m2026-12-14T16:47:17.084601Z[0m [32m INFO[0m [2mlarp_hle::spatial_fallback[0m[2m:[0m audio: the title set up 
+its spatial output on the selected endpoint (no fallback) [3mheadphones[0m[2m=[0m844004609 [3mdevice_changed[0m[2m=[0m2263387393
+[2m2026-12-14T16:47:17.086553Z[0m [32m INFO[0m [2mlarp_hle::modules::apu[0m[2m:[0m audio: Opus decode and DSP c
+onvolution on dedicated threads (LARP_AUDIO_ASYNC) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:17.287507Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"eae3498e6553afa8" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\eae3498e6553afa8.compute.dxil [3msize[0m[2m=[0m3716 [3mblake3[0m[2m=[0m8ff0627911825399 
+[3mvkd3d_hash[0m[2m=[0m73df14914194c9c6 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRVs
+ t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:17.289319Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"b8f3f7979d6bbc50" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\b8f3f7979d6bbc50.compute.dxil [3msize[0m[2m=[0m12556 [3mblake3[0m[2m=[0m1aff90e87cb39848
+ [3mvkd3d_hash[0m[2m=[0m3bacab442abf700d [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:17.299335Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"191ecaed66eea3b1" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\191ecaed66eea3b1.compute.dxil [3msize[0m[2m=[0m40636 [3mblake3[0m[2m=[0m03cea6971f8412b5
+ [3mvkd3d_hash[0m[2m=[0m85de7e798e6f5341 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s4 space0
+[2m2026-12-14T16:47:17.839758Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m106.4 [3mpresent_ms[0m[2m=[0m0.4 [3mdlssfg_ms[0m[2m=[0m0.0 [3mprep_ms[0m[2m=[0m0
+.2 [3mpre_prep_ms[0m[2m=[0m0.0 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m0.0 [3mreflex_ms[0m[
+2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopies
+_ms[0m[2m=[0m0.0 [3mcopies_mb[0m[2m=[0m0.00 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m1 [3mmaking[0m[2m=[0m2318
+[2m2026-12-14T16:47:17.851682Z[0m [32m INFO[0m [2mlarp_game::prompts::hook[0m[2m:[0m prompts: key caps drawn into the icon movie [3mbytes[0m[2m=[0m25989
+[2m2026-12-14T16:47:17.851817Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m25 [3mredraw[0m[2m=[0mStick("R3") [3mshapes[0m[2m=[0m5 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851842Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m5 [3mredraw[0m[2m=[0mDpad([Down]) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([103, 103, 103, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851849Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m6 [3mredraw[0m[2m=[0mDpad([Left]) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([103, 103, 103, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851854Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m4 [3mredraw[0m[2m=[0mDpad([Up]) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([103, 103, 103, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851859Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m9 [3mredraw[0m[2m=[0mDpad([Up, Down, Left, Right]) [3mshapes[0m[2m=[0m2 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851865Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m7 [3mredraw[0m[2m=[0mDpad([Right]) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([103, 103, 103, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851870Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m8 [3mredraw[0m[2m=[0mDpad([Up, Down, Left, Right]) [3mshapes[0m[2m=[0m2 [3mback[0m[2m=[0mSome([103, 103, 103, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851875Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m34 [3mredraw[0m[2m=[0mBumper("L1") [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851884Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m35 [3mredraw[0m[2m=[0mTrigger("L2") [3mshapes[0m[2m=[0m4 [3mback[0m[2m=[0mSome([0, 0, 0, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851892Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m36 [3mredraw[0m[2m=[0mBumper("R1") [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851901Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m37 [3mredraw[0m[2m=[0mTrigger("R2") [3mshapes[0m[2m=[0m4 [3mback[0m[2m=[0mSome([0, 0, 0, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851910Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m38 [3mredraw[0m[2m=[0mOptions [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851917Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m16 [3mredraw[0m[2m=[0mStick("L3") [3mshapes[0m[2m=[0m5 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851924Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m39 [3mredraw[0m[2m=[0mTouchpad [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851929Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m30 [3mredraw[0m[2m=[0mFace(Cross) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851935Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m31 [3mredraw[0m[2m=[0mFace(Circle) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851940Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m32 [3mredraw[0m[2m=[0mFace(Square) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851944Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m10 [3mredraw[0m[2m=[0mDpad([Up, Down]) [3mshapes[0m[2m=[0m4 [3mback[0m[2m=[0mSome([103, 103, 103, 255]) [3mfront[0m[2m=[0mSome([255, 255, 255, 255])
+[2m2026-12-14T16:47:17.851949Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m33 [3mredraw[0m[2m=[0mFace(Triangle) [3mshapes[0m[2m=[0m3 [3mback[0m[2m=[0mSome([255, 255, 255, 255]) [3mfront[0m[2m=[0mSome([0, 0, 0, 255])
+[2m2026-12-14T16:47:17.851955Z[0m [32m INFO[0m [2mlarp_game::prompts::playstation[0m[2m:[0m prompts: PlayStatio
+n icon [3micon[0m[2m=[0m11 [3mredraw[0m[2m=[0mDpad([Left, Right]) [3mshapes[0m[2m=[0m4 [3mback[0m[2m=[0mSome([103, 103, 103, 255]) [3mfront[0m[2m=[0mSome([255, 255, 255, 255])
+[2m2026-12-14T16:47:17.851966Z[0m [32m INFO[0m [2mlarp_game::prompts::hook[0m[2m:[0m prompts: PlayStation symbo
+ls drawn into the icon movie [3mbytes[0m[2m=[0m25929
+[2m2026-12-14T16:47:17.853006Z[0m [32m INFO[0m [2mlarp_game::prompts::hook[0m[2m:[0m prompts: the icon movie ca
+rries every look, for the prompts to follow the last device used [3mbytes[0m[2m=[0m104376
+[2m2026-12-14T16:47:17.853374Z[0m [32m INFO[0m [2mlarp_game::prompts::hook[0m[2m:[0m prompts: the icon movie ca
+rries every look, for the prompts to follow the last device used [3mbytes[0m[2m=[0m102217
+[2m2026-12-14T16:47:17.853720Z[0m [32m INFO[0m [2mlarp_game::prompts::hook[0m[2m:[0m prompts: the icon movie ca
+rries every look, for the prompts to follow the last device used [3mbytes[0m[2m=[0m102157
+[2m2026-12-14T16:47:17.934389Z[0m [32m INFO[0m [2mlarp_hle::modules::xgamesave[0m[2m:[0m game save: provider in
+ventory (metadata is not a gameplay save) [3mcontainers[0m[2m=[0m3 [3mgame_slots[0m[2m=[0m1 [3mblobs[0m[2m=[0m6
+[2m2026-12-14T16:47:17.934471Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: KBM device
+ subscribed to control system [3mslots[0m[2m=[0m[1, 0, 255, 255, 255, 255, 255, 255]
+[2m2026-12-14T16:47:17.971113Z[0m [32m INFO[0m [2mlarp_game::prompts::hook[0m[2m:[0m prompts: the title loads the icon movie with key caps
+[2m2026-12-14T16:47:18.064186Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"2dc364df5d3278b8" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\2dc364df5d3278b8.compute.dxil [3msize[0m[2m=[0m18296 [3mblake3[0m[2m=[0m5433dbbb1548c106
+ [3mvkd3d_hash[0m[2m=[0m9876f8f0e93d7656 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:18.082014Z[0m [32m INFO[0m [2mlarp_gpu::fsr[0m[2m:[0m FidelityFX upscaler context made [3m
+flags[0m[2m=[0m0x29 [3mmax_render[0m[2m=[0m848x480 [3mmax_upscale[0m[2m=[0m1280x720 [3mheaders[0m[2m=[0m"4.1.1" [3mruns[0m[2m=[0m"3.1.6" [3mlibrary[0m[2m=[0m"FSR"
+[2m2026-12-14T16:47:18.082037Z[0m [32m INFO[0m [2mlarp_gpu::dlss[0m[2m:[0m upscaler: the title made its Fidelit
+yFX context [3mupscaler[0m[2m=[0m"FSR" [3mflags[0m[2m=[0m0x29 [3mhdr[0m[2m=[0mtrue [3mdepth_inverted[0m[
+2m=[0mtrue [3mauto_exposure[0m[2m=[0mtrue [3mmax_render[0m[2m=[0m848x480 [3mmax_upscale[0m[2m=[0m1280x720
+[2m2026-12-14T16:47:18.087074Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"940c2635dc1312f4" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\940c2635dc1312f4.compute.dxil [3msize[0m[2m=[0m20696 [3mblake3[0m[2m=[0mffc1f27106a18396
+ [3mvkd3d_hash[0m[2m=[0m18fa50486fd6e32d [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:18.100668Z[0m [32m INFO[0m [2mlarp_gpu::pipeline::make[0m[2m:[0m pipelines: draws and dispa
+tches wait for every pipeline being made, however long (where the title's watchdog is fed) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:47:18.170064Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"f22a76fcb967ee59" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\f22a76fcb967ee59.compute.dxil [3msize[0m[2m=[0m17732 [3mblake3[0m[2m=[0m6ad721013
+ea05e05 [3mvkd3d_hash[0m[2m=[0m41bd218469d5d168 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone 
+declared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data
+ b0 space0 16 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 8:0/Other(260)/0 9:1/Other(257)/8 10:1/Ot
+her(258)/8 11:1/Other(257)/24 12:1/Other(258)/24 13:1/Other(257)/48 14:1/Other(258)/48]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:18.194425Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"34fb51b8a0312e82" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\34fb51b8a0312e82.compute.dxil [3msize[0m[2m=[0m15256 [3mblake3[0m[2m=[0m0df1161bc0836b8f
+ [3mvkd3d_hash[0m[2m=[0ma6b52d7b0cb805ea [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,2
+53]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:18.264109Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"b58eb3ca6ee46427" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\b58eb3ca6ee46427.compute.dxil [3msize[0m[2m=[0m23876 [3mblake3[0m[2m=[0m47db800fb
+ee51fa6 [3mvkd3d_hash[0m[2m=[0mf87fa650a7169ae5 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone 
+declared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data
+ b0 space0 20 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 12:0/Other(260)/0 13:1/Other(257)/16 14:1
+/Other(258)/16 15:1/Other(257)/32 16:1/Other(258)/32 17:1/Other(257)/48 18:1/Other(258)/48]; root CBVs b space1 []; raw
+ SRVs t space1 [252,253,255]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s0 space0
+[2m2026-12-14T16:47:18.266639Z[0m [32m INFO[0m [2mlarp_gpu::frame[0m[2m:[0m frame interval: asked by the title [3minterval[0m[2m=[0m33.333ms [3masked_us[0m[2m=[0m33333
+[2m2026-12-14T16:47:18.288965Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"b1317a69b11072be" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\b1317a69b11072be.compute.dxil [3msize[0m[2m=[0m3508 [3mblake3[0m[2m=[0mb3fb923eb3faa9f6 
+[3mvkd3d_hash[0m[2m=[0m606003400c4db461 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 12 dwords [dword:root parameter/type/dword 5:1/Table/0 6:2/Constants/0 10:0/Other(260)/0]; root CBVs b space1 []; ra
+w SRVs t space1 [252]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:18.290516Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"f607780aa8e502d0" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\f607780aa8e502d0.compute.dxil [3msize[0m[2m=[0m3888 [3mblake3[0m[2m=[0m523cfa19d8
+fb4746 [3mvkd3d_hash[0m[2m=[0mb071c9ac18ca0062 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone d
+eclared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data 
+b0 space0 20 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 6:2/Constants/0 12:0/Other(260)/0 13:1/Oth
+er(257)/32 14:1/Other(258)/32 15:1/Other(257)/24 16:1/Other(258)/24]; root CBVs b space1 []; raw SRVs t space1 [252,253
+]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:18.300962Z[0m [32m INFO[0m [2mlarp_gpu::frame[0m[2m:[0m frame interval: asked by the title [3minterval[0m[2m=[0m33.333ms [3masked_us[0m[2m=[0m33333
+[2m2026-12-14T16:47:18.646801Z[0m [32m INFO[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: the device's ray-tracing tier [3mtier[0m[2m=[0m1.0
+[2m2026-12-14T16:47:18.646823Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: needs tier 1.1 (inli
+ne ray queries, the tier-1.1 vertex formats)
+[2m2026-12-14T16:47:18.646829Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: off, the title's bui
+ld, rehydrate and copy calls make no structures, and the dispatches of the programs translated with host queries are dr
+opped
+[2m2026-12-14T16:47:18.901809Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_SCOPED_DETONATE" [3msource[0m[2m=[0m0x1025 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mtrue
+[2m2026-12-14T16:47:18.901830Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_HUD_QUICK_SELECT_PREV_ITEM" [3msource[0m[2m=[0m0x1023 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mfalse
+[2m2026-12-14T16:47:18.901833Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_SWITCH_SHOULDER" [3msource[0m[2m=[0m0x1026 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mtrue
+[2m2026-12-14T16:47:18.901837Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_VEH_HEADLIGHT_NEXT" [3msource[0m[2m=[0m0x2204 [3mkind[0m[2m=[0m"steps" [3mactive[0m[2m=[0mfalse
+[2m2026-12-14T16:47:18.901840Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_HUD_QUICK_SELECT_NEXT_ITEM" [3msource[0m[2m=[0m0x1022 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mfalse
+[2m2026-12-14T16:47:18.901843Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_DETONATE" [3msource[0m[2m=[0m0x1025 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mtrue
+[2m2026-12-14T16:47:18.901846Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_DIVE" [3msource[0m[2m=[0m0x1027 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mfalse
+[2m2026-12-14T16:47:18.901849Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_VEH_BOAT_AIM" [3msource[0m[2m=[0m0x1028 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mfalse
+[2m2026-12-14T16:47:18.901851Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_VEH_CAR_AIM" [3msource[0m[2m=[0m0x1028 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mfalse
+[2m2026-12-14T16:47:18.901854Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: bound acti
+on [3maction[0m[2m=[0m"INPUT_QUICK_THROW_AIM" [3msource[0m[2m=[0m0x1025 [3mkind[0m[2m=[0m"plain" [3mactive[0m[2m=[0mtrue
+[2m2026-12-14T16:47:19.712354Z[0m [32m INFO[0m [2mlarp_gpu::sparse[0m[2m:[0m tiled resources on the host device
+: ray tracing's structure memory and positions' pool are reserved buffers, mapped where they are used; the buffers of s
+treamed geometry too from tier 2 [3mtier[0m[2m=[0m4
+[2m2026-12-14T16:47:19.872896Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m271.3 [3mpresent_ms[0m[2m=[0m1.0 [3mdlssfg_ms[0m[2m=[0m0.0 [3mprep_ms[0m[2m=[0m5
+.8 [3mpre_prep_ms[0m[2m=[0m0.0 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m0.0 [3mreflex_ms[0m[
+2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopies
+_ms[0m[2m=[0m0.0 [3mcopies_mb[0m[2m=[0m0.00 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m2 [3mmaking[0m[2m=[0m2397
+[2m2026-12-14T16:47:20.302927Z[0m [32m INFO[0m [2mlarp_gpu::ownedslab[0m[2m:[0m perf: pool small shadow buffers
+ (LARP_SHADOW_SLABS) [3mon[0m[2m=[0mtrue [3mdedicated_mb[0m[2m=[0m16144 [3mexplicit_override[0m[2m=[0mfalse
+[2m2026-12-14T16:47:20.989065Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"2561af9577c47289" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\2561af9577c47289.compute.dxil [3msize[0m[2m=[0m135044 [3mblake3[0m[2m=[0m1a3df64284f4e08
+8 [3mvkd3d_hash[0m[2m=[0m9988a2af2c8b3183 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declar
+ed [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 sp
+ace0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,
+253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s4 space0
+[2m2026-12-14T16:47:21.561035Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"7c1419b5888b6d38" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\7c1419b5888b6d38.compute.dxil [3msize[0m[2m=[0m64088 [3mblake3[0m[2m=[0m21ebafa5415b9675
+ [3mvkd3d_hash[0m[2m=[0m7d298bbb8a13da59 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s6 space0
+[2m2026-12-14T16:47:21.635112Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 0 s: frames=134 calls=134 split_calls=0 small_calls=134 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:21.637212Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"0908c3a85098c08c" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\0908c3a85098c08c.compute.dxil [3msize[0m[2m=[0m5788 [3mblake3[0m[2m=[0m9d0db85f6d5a27ef 
+[3mvkd3d_hash[0m[2m=[0mfd3df6903585148c [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252]; 
+structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:21.648339Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"136986812880cead" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\136986812880cead.compute.dxil [3msize[0m[2m=[0m25684 [3mblake3[0m[2m=[0m3ebb6d0ed7794312
+ [3mvkd3d_hash[0m[2m=[0m87dec99ec70aecdf [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,2
+53]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s3 space0
+[2m2026-12-14T16:47:21.689081Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"a1bf269d5b19f025" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\a1bf269d5b19f025.compute.dxil [3msize[0m[2m=[0m4408 [3mblake3[0m[2m=[0mab163f8f11f796e9 
+[3mvkd3d_hash[0m[2m=[0m55b5327fae0ed6cc [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRVs
+ t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:21.745552Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"b1eb5db361c10621" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\b1eb5db361c10621.compute.dxil [3msize[0m[2m=[0m25232 [3mblake3[0m[2m=[0md15d90310b14c33f
+ [3mvkd3d_hash[0m[2m=[0m0d84d521dd6c6503 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:21.748905Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"c07823591d4c66c0" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\c07823591d4c66c0.compute.dxil [3msize[0m[2m=[0m25228 [3mblake3[0m[2m=[0mdf722e162f311ecf
+ [3mvkd3d_hash[0m[2m=[0m1de8c6c004b132e8 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:21.815171Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"002e93a6cc2aa355" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\002e93a6cc2aa355.compute.dxil [3msize[0m[2m=[0m36220 [3mblake3[0m[2m=[0m31530a161
+f66a8f6 [3mvkd3d_hash[0m[2m=[0m0c6f365b77411412 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone 
+declared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data
+ b0 space0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; 
+raw SRVs t space1 [252,255,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:21.820804Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"0e64f14fae060d04" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\0e64f14fae060d04.compute.dxil [3msize[0m[2m=[0m48692 [3mblake3[0m[2m=[0m14079dde9
+ee3f139 [3mvkd3d_hash[0m[2m=[0m85ebf92468479df4 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone 
+declared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data
+ b0 space0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; 
+raw SRVs t space1 [252,255,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:21.832582Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"96ccb14ef981fd85" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\96ccb14ef981fd85.compute.dxil [3msize[0m[2m=[0m69452 [3mblake3[0m[2m=[0ma45cc34de
+1249943 [3mvkd3d_hash[0m[2m=[0m6f4a7df920637bf2 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone 
+declared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data
+ b0 space0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; 
+raw SRVs t space1 [252,255,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:21.849052Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"07c93bfb77fecebb" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\07c93bfb77fecebb.compute.dxil [3msize[0m[2m=[0m29632 [3mblake3[0m[2m=[0mc39d78661
+6a2c197 [3mvkd3d_hash[0m[2m=[0m64fe4fa9dae25119 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone 
+declared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data
+ b0 space0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; 
+raw SRVs t space1 [252,255,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:21.935106Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 142 fram
+es: shortest 4.4 ms, median 33.3, 95th percentile 33.8, 99th 153.0, longest 271.3; change from one to the next: median 
+0.2 ms, 95th percentile 7.5, largest 242.6; total interval 5220339 us
+[2m2026-12-14T16:47:21.935142Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (1932 being made), 0 indirect executions
+[2m2026-12-14T16:47:22.138705Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"dbdbf36298727135" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\no-ray\dbdbf36298727135.compute.dxil [3msize[0m[2m=[0m59008 [3mblake3[0m[2m=[0m250ab4682
+6e2b3dd [3mvkd3d_hash[0m[2m=[0mad2885fa6262f989 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone 
+declared [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data
+ b0 space0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; 
+raw SRVs t space1 [252,255,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s1 space0
+[2m2026-12-14T16:47:26.668421Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=151 calls=151 split_calls=0 small_calls=151 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:27.035264Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.6 ms, median 33.3, 95th percentile 33.6, 99th 33.7, longest 34.0; change from one to the next: median 0
+.2 ms, 95th percentile 0.5, largest 1.3; total interval 5100063 us
+[2m2026-12-14T16:47:27.035286Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (1183 being made), 0 indirect executions
+[2m2026-12-14T16:47:27.450285Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"f0c91b4d2578f5bf" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\f0c91b4d2578f5bf.compute.dxil [3msize[0m[2m=[0m24324 [3mblake3[0m[2m=[0mf2e40e3319026634
+ [3mvkd3d_hash[0m[2m=[0m3a2afb00f254d15c [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 6:2/Constants/0]; root CBVs b space1 []; raw SRVs
+ t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s0 space0
+[2m2026-12-14T16:47:27.949788Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"1f1fbd86759b3da2" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\1f1fbd86759b3da2.compute.dxil [3msize[0m[2m=[0m12224 [3mblake3[0m[2m=[0m4b399d123fc008d7
+ [3mvkd3d_hash[0m[2m=[0m1f82cee83e7443f2 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253,255]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:27.950661Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"b96880482a17f632" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\b96880482a17f632.compute.dxil [3msize[0m[2m=[0m12072 [3mblake3[0m[2m=[0m8ac9046b5e4ba59e
+ [3mvkd3d_hash[0m[2m=[0mda48d4c83ca97bba [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 7:0/Other(260)/0]; root CBVs b space1 []; raw SRV
+s t space1 [252,253,255]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:27.952752Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"e4a9f58e3acfcf7b" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\e4a9f58e3acfcf7b.compute.dxil [3msize[0m[2m=[0m35236 [3mblake3[0m[2m=[0mc556df6496d9f33e
+ [3mvkd3d_hash[0m[2m=[0m61c57e7c1bf29b9c [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 12 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 8:0/Other(260)/0]; root CBVs b space1 []; raw SR
+Vs t space1 [252,253,255]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s0 space0
+[2m2026-12-14T16:47:27.954475Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"c4183d3cbee28e8e" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\c4183d3cbee28e8e.compute.dxil [3msize[0m[2m=[0m35072 [3mblake3[0m[2m=[0m6b82adc81af39ac3
+ [3mvkd3d_hash[0m[2m=[0mbda4ee8a2bac0b13 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 12 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0 8:0/Other(260)/0]; root CBVs b space1 []; raw SR
+Vs t space1 [252,253,255]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s0 space0
+[2m2026-12-14T16:47:28.004311Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"d3c330847c597f3c" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\d3c330847c597f3c.compute.dxil [3msize[0m[2m=[0m8180 [3mblake3[0m[2m=[0m69ddda337dc32552 
+[3mvkd3d_hash[0m[2m=[0m18aa7959b19aa03f [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRVs t space1 [2
+52,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:28.007835Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"ecbdc68c0c21db6f" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\ecbdc68c0c21db6f.compute.dxil [3msize[0m[2m=[0m8220 [3mblake3[0m[2m=[0mf5c169ec589fb7a0 
+[3mvkd3d_hash[0m[2m=[0mcbc8240ec4a8baef [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRVs t space1 [2
+52,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:28.012721Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"d72397c79be4bd1a" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\d72397c79be4bd1a.compute.dxil [3msize[0m[2m=[0m4988 [3mblake3[0m[2m=[0m9c1440bd0e27f42e 
+[3mvkd3d_hash[0m[2m=[0mabc4950382eccdce [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRVs t space1 [2
+52,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:28.013575Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"07fb4c723c4241ed" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\07fb4c723c4241ed.compute.dxil [3msize[0m[2m=[0m4952 [3mblake3[0m[2m=[0ma1a7683a76442d98 
+[3mvkd3d_hash[0m[2m=[0m7983b9f81a6dd386 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 5:1/Table/0 6:0/Other(260)/0]; root CBVs b space1 []; raw SRVs t space1 [2
+52,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:28.025284Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"1aa247ed3653b616" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\1aa247ed3653b616.compute.dxil [3msize[0m[2m=[0m5300 [3mblake3[0m[2m=[0mf804aed244f80efa 
+[3mvkd3d_hash[0m[2m=[0m9e3e6bb0b63b93fd [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,25
+3]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:28.028106Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"6871d6e4b3ac9a10" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\6871d6e4b3ac9a10.compute.dxil [3msize[0m[2m=[0m112620 [3mblake3[0m[2m=[0m24fdafb68b1c536
+9 [3mvkd3d_hash[0m[2m=[0m17a25a18359de73a [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declar
+ed [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 sp
+ace0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,
+253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s5 space0
+[2m2026-12-14T16:47:28.043772Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"926c46bab3b86bd6" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\926c46bab3b86bd6.compute.dxil [3msize[0m[2m=[0m62028 [3mblake3[0m[2m=[0m88ccf72d1fa0c298
+ [3mvkd3d_hash[0m[2m=[0m4ce5862188d8a118 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declare
+d [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spa
+ce0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,2
+53]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s5 space0
+[2m2026-12-14T16:47:28.052687Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"a10179ab7eda0dc3" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\a10179ab7eda0dc3.compute.dxil [3msize[0m[2m=[0m112404 [3mblake3[0m[2m=[0m7c0ef76dc509859
+d [3mvkd3d_hash[0m[2m=[0ma6d21a97af534f5e [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declar
+ed [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 sp
+ace0 8 dwords [dword:root parameter/type/dword 4:0/Table/0 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,
+253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s5 space0
+[2m2026-12-14T16:47:28.484929Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"a25ed0e3d4d521ba" [3mstage[0m[2m=[0m"compute" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\dep
+loy085p\shader-replace\a25ed0e3d4d521ba.compute.dxil [3msize[0m[2m=[0m3412 [3mblake3[0m[2m=[0m505ca59d1450fe56 
+[3mvkd3d_hash[0m[2m=[0m3977016cf91aa9df [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared
+ [3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 spac
+e0 8 dwords [dword:root parameter/type/dword 5:1/Table/0]; root CBVs b space1 []; raw SRVs t space1 [252,253]; structur
+es t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:28.501691Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m282 [3mspin_hits[0m[2m=[0m0 [3mwake_hits[0m[2m=[0m64 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m1 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:47:28.531190Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"7c649c422f6208e4" [3mstage[0m[2m=[0m"pixel" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\deplo
+y085p\shader-replace\7c649c422f6208e4.pixel.dxil [3msize[0m[2m=[0m16960 [3mblake3[0m[2m=[0mdfc1c81a373164fa [3
+mvkd3d_hash[0m[2m=[0m93295668a3b0e775 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared [
+3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 space0 
+12 dwords [dword:root parameter/type/dword 8:0/Table/0 9:1/Table/0 10:0/Other(266)/0]; root CBVs b space1 []; raw SRVs 
+t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s2 space0
+[2m2026-12-14T16:47:29.709865Z[0m [32m INFO[0m [2mlarp_gpu::shader_replace[0m[2m:[0m shader replaced [3mhash[
+0m[2m=[0m"c3f65a5eb6b8cbb3" [3mstage[0m[2m=[0m"pixel" [3mfile[0m[2m=[0mD:\GTA6.CYBERLEEK\build\v070test\deplo
+y085p\shader-replace\c3f65a5eb6b8cbb3.pixel.dxil [3msize[0m[2m=[0m27240 [3mblake3[0m[2m=[0m4bb999b95909f1ad [3
+mvkd3d_hash[0m[2m=[0me99c08302b4d29e9 [3mdigest[0m[2m=[0m"kept" [3mstructure_views[0m[2m=[0mnone declared [
+3mheap_structures[0m[2m=[0mfalse [3mpositions[0m[2m=[0m"not read" [3minterface[0m[2m=[0muser data b0 space0 
+12 dwords [dword:root parameter/type/dword 8:0/Table/0 9:1/Table/0 10:0/Other(266)/0]; root CBVs b space1 []; raw SRVs 
+t space1 [252,253]; structures t space1 []; raw UAVs u space1 []; immediate samplers s0..s-1 space0
+[2m2026-12-14T16:47:30.495028Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m3449 [3mfreed_mb[0m[2m=[0m273.5
+[2m2026-12-14T16:47:31.701467Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=151 calls=151 split_calls=0 small_calls=151 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:32.168446Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 154 fram
+es: shortest 32.8 ms, median 33.3, 95th percentile 33.6, 99th 33.7, longest 34.0; change from one to the next: median 0
+.1 ms, 95th percentile 0.6, largest 1.1; total interval 5133178 us
+[2m2026-12-14T16:47:32.168467Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:47:32.668099Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m343 [3mspin_hits[0m[2m=[0m0 [3mwake_hits[0m[2m=[0m128 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m1 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:47:36.701287Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:37.268268Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.9 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 33.9; change from one to the next: median 0
+.1 ms, 95th percentile 0.4, largest 1.0; total interval 5099740 us
+[2m2026-12-14T16:47:37.268289Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:47:39.501400Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m419 [3mspin_hits[0m[2m=[0m1 [3mwake_hits[0m[2m=[0m256 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m1 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:47:41.701395Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:42.368293Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.7 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 34.0; change from one to the next: median 0
+.1 ms, 95th percentile 0.5, largest 1.3; total interval 5099931 us
+[2m2026-12-14T16:47:42.368314Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:47:46.701221Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:47.134560Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory summary [3mpools[0m
+[2m=[0mTextures 212, FedHeap 174, Streamed 122, Copies 17, Bind 16, Geometry 4 [3mfree_in_layer_heaps_mb[0m[2m=[0
+m289 [3mslab_live_mb[0m[2m=[0m0 [3mslab_kept_mb[0m[2m=[0m16 [3mpacked_copies[0m[2m=[0m0 [3mpacked_heaps[0
+m[2m=[0m0 [3mpacked_refused[0m[2m=[0m0 [3mcard_mb[0m[2m=[0m955 [3mbudget_mb[0m[2m=[0m14848 [3mtarget_mb
+[0m[2m=[0m14384 [3mstream_target_mb[0m[2m=[0m14105 [3mcard_limit[0m[2m=[0m0 [3mheaps_mb[0m[2m=[0m288 [3m
+taken_mb[0m[2m=[0m122 [3mkept_mb[0m[2m=[0m0 [3mmoved[0m[2m=[0m0 [3mmoved_mb[0m[2m=[0m0 [3mdropped[0m[
+2m=[0m0 [3mno_room[0m[2m=[0m0 [3mpool_mb[0m[2m=[0m271 [3mpool_budget_mb[0m[2m=[0m3977 [3mrefused[0m[2m=
+[0m0 [3mlevel[0m[2m=[0m0 [3mpipelines[0m[2m=[0m3422 [3mmade[0m[2m=[0m0 [3mloaded[0m[2m=[0m3422 [3mcom
+piling[0m[2m=[0m0 [3mwaiting[0m[2m=[0m0 [3mheap_count[0m[2m=[0m4 [3mpooled_slack_mb[0m[2m=[0m165 [3move
+r_budget_mb[0m[2m=[0m0 [3mpaged[0m[2m=[0m15 [3mpaging_refused[0m[2m=[0m0 [3mviews_waited[0m[2m=[0m12 [3mqueue_waits[0m[2m=[0m0
+[2m2026-12-14T16:47:47.434714Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 152 fram
+es: shortest 32.4 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 34.2; change from one to the next: median 0
+.2 ms, 95th percentile 0.5, largest 1.9; total interval 5066381 us
+[2m2026-12-14T16:47:47.434737Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:47:51.701239Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:51.734648Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m530 [3mspin_hits[0m[2m=[0m1 [3mwake_hits[0m[2m=[0m512 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m1 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:47:52.534705Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.8 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 33.9; change from one to the next: median 0
+.1 ms, 95th percentile 0.4, largest 1.1; total interval 5099918 us
+[2m2026-12-14T16:47:52.534727Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:47:56.701188Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:47:57.667867Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 154 fram
+es: shortest 32.8 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 33.9; change from one to the next: median 0
+.1 ms, 95th percentile 0.4, largest 1.0; total interval 5133079 us
+[2m2026-12-14T16:47:57.667890Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:48:01.701164Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:02.688947Z[0m [32m INFO[0m [2mlarp_hle::modules::apu[0m[2m:[0m audio decoder: Opus packets 
+decoded with libopus 1.5.2 (set LARP_OPUS=pure for opus-pure)
+[2m2026-12-14T16:48:02.734747Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 152 fram
+es: shortest 32.8 ms, median 33.3, 95th percentile 33.5, 99th 33.7, longest 33.9; change from one to the next: median 0
+.1 ms, 95th percentile 0.5, largest 1.1; total interval 5066752 us
+[2m2026-12-14T16:48:02.734769Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 11 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:48:03.128216Z[0m [32m INFO[0m [2mlarp_hle::modules::xstore[0m[2m:[0m store: add-ons the user owns (LARP_OWNED) [3mowned[0m[2m=[0m[]
+[2m2026-12-14T16:48:03.128234Z[0m [32m INFO[0m [2mlarp_hle::modules::xstore[0m[2m:[0m store: durable licence as
+ked [3mstore_id[0m[2m=[0m9PN4LLBR8RCH [3mowned[0m[2m=[0mfalse
+[2m2026-12-14T16:48:03.128245Z[0m [32m INFO[0m [2mlarp_hle::modules::xstore[0m[2m:[0m store: durable licence as
+ked [3mstore_id[0m[2m=[0m9PLVSSH8849X [3mowned[0m[2m=[0mfalse
+[2m2026-12-14T16:48:04.302172Z[0m [32m INFO[0m [2mlarp_gpu::perf_flags[0m[2m:[0m perf: pooled mip read buffers (LARP_MIPS_READ_POOL) [3mon[0m[2m=[0mtrue
+[2m2026-12-14T16:48:06.701217Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:07.834699Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.5 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 34.2; change from one to the next: median 0
+.1 ms, 95th percentile 0.4, largest 1.7; total interval 5099935 us
+[2m2026-12-14T16:48:07.834725Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 4 draws/frame; dropped per frame: 0 withou
+t a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:48:11.701173Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=150 split_calls=0 small_calls=150 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:12.368675Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m636 [3mspin_hits[0m[2m=[0m2 [3mwake_hits[0m[2m=[0m1024 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m1 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:48:12.934693Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.5 ms, median 33.3, 95th percentile 33.5, 99th 33.5, longest 34.1; change from one to the next: median 0
+.1 ms, 95th percentile 0.4, largest 1.6; total interval 5099913 us
+[2m2026-12-14T16:48:12.934715Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 4 draws/frame; dropped per frame: 0 withou
+t a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:48:16.734421Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=151 calls=151 split_calls=0 small_calls=151 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:17.073678Z[0m [32m INFO[0m [2mlarp_gpu::sessionwatch[0m[2m:[0m session watch (LARP_SESSION_
+WATCH=0 for none): minute 1: no second of it in the world; MB and counts now, with the change since the last line: the 
+card's own in use 1088, its budget 15376, the PC's shared with the card in use 586, on the card in no pool 119, the lay
+er's pools on the card 968, texture objects 280, fed graphics heap 174, streamed textures 159, title memory copies 17, 
+bind scratch, tables 16, geometry pieces 4, free in the layer's heaps on the card 316, free in the streamed textures' h
+eaps 192, the layer's in the PC's memory 398, heaps of placed buffers held 4, alias members held 644, pipeline cache en
+tries 60619, shader cache entries 8626, shader cache containers 87, shader cache translations 1, the process's commit 8
+491, the system's commit 35144, system commit headroom 62630
+[2m2026-12-14T16:48:17.134451Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory summary [3mpools[0m
+[2m=[0mTextures 280, FedHeap 174, Streamed 159, Copies 17, Bind 16, Geometry 4 [3mfree_in_layer_heaps_mb[0m[2m=[0
+m316 [3mslab_live_mb[0m[2m=[0m0 [3mslab_kept_mb[0m[2m=[0m16 [3mpacked_copies[0m[2m=[0m0 [3mpacked_heaps[0
+m[2m=[0m0 [3mpacked_refused[0m[2m=[0m0 [3mcard_mb[0m[2m=[0m1088 [3mbudget_mb[0m[2m=[0m14848 [3mtarget_mb
+[0m[2m=[0m14384 [3mstream_target_mb[0m[2m=[0m14105 [3mcard_limit[0m[2m=[0m0 [3mheaps_mb[0m[2m=[0m352 [3
+mtaken_mb[0m[2m=[0m159 [3mkept_mb[0m[2m=[0m0 [3mmoved[0m[2m=[0m0 [3mmoved_mb[0m[2m=[0m0 [3mdropped[0m
+[2m=[0m0 [3mno_room[0m[2m=[0m0 [3mpool_mb[0m[2m=[0m423 [3mpool_budget_mb[0m[2m=[0m3977 [3mrefused[0m[2m
+=[0m0 [3mlevel[0m[2m=[0m0 [3mpipelines[0m[2m=[0m3422 [3mmade[0m[2m=[0m0 [3mloaded[0m[2m=[0m3422 [3mco
+mpiling[0m[2m=[0m0 [3mwaiting[0m[2m=[0m0 [3mheap_count[0m[2m=[0m5 [3mpooled_slack_mb[0m[2m=[0m192 [3mov
+er_budget_mb[0m[2m=[0m0 [3mpaged[0m[2m=[0m24 [3mpaging_refused[0m[2m=[0m0 [3mviews_waited[0m[2m=[0m12 [3mqueue_waits[0m[2m=[0m0
+[2m2026-12-14T16:48:17.774029Z[0m [32m INFO[0m [2mlarp_gpu::drivercache[0m[2m:[0m driver shader cache (LARP_DRI
+VER_CACHE_TRIM), look 1 of 5: 1 views of 2048 MB mapped; new views 1 trimmed from working set; pieces skipped as the ra
+nge was no longer that view 0 (must be 0); 140 ms
+[2m2026-12-14T16:48:18.101260Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 155 fram
+es: shortest 32.5 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 34.2; change from one to the next: median 0
+.1 ms, 95th percentile 0.4, largest 1.7; total interval 5166498 us
+[2m2026-12-14T16:48:18.101280Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.1 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 4 draws/frame; dropped per frame: 0 withou
+t a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:48:19.396003Z[0m [32m INFO[0m [2mlarp_hle::spatial_fallback[0m[2m:[0m audio: the title set up 
+its spatial output on the selected endpoint (no fallback) [3mheadphones[0m[2m=[0m844004609 [3mdevice_changed[0m[2m=[0m2263387392
+[2m2026-12-14T16:48:19.633919Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m41 [3mfreed_mb[0m[2m=[0m1.2
+[2m2026-12-14T16:48:19.903599Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m67 [3mfreed_mb[0m[2m=[0m1.5
+[2m2026-12-14T16:48:20.465916Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m293 [3mfreed_mb[0m[2m=[0m10.5
+[2m2026-12-14T16:48:20.835256Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m110 [3mfreed_mb[0m[2m=[0m4.4
+[2m2026-12-14T16:48:21.085209Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m52 [3mfreed_mb[0m[2m=[0m1.1
+[2m2026-12-14T16:48:21.160128Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m19 [3mfreed_mb[0m[2m=[0m0.3
+[2m2026-12-14T16:48:21.663536Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m59 [3mfreed_mb[0m[2m=[0m0.5
+[2m2026-12-14T16:48:21.757473Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=149 calls=149 split_calls=0 small_calls=149 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:22.460227Z[0m [32m INFO[0m [2mlarp_gpu::pipeline[0m[2m:[0m shader translations: shed DXIL b
+lobs after warmup (reloaded from shader cache on demand) [3mcount[0m[2m=[0m40 [3mfreed_mb[0m[2m=[0m2.1
+[2m2026-12-14T16:48:23.234202Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 22.5 ms, median 33.3, 95th percentile 33.7, 99th 38.4, longest 59.0; change from one to the next: median 0
+.1 ms, 95th percentile 2.0, largest 27.3; total interval 5132888 us
+[2m2026-12-14T16:48:23.234226Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (0.2 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 9 draws/frame; dropped per frame: 0 withou
+t a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:48:24.478056Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m mouse aiming: LookInputBlock ca
+mera-look lock state changed [3mlocked[0m[2m=[0mtrue
+[2m2026-12-14T16:48:24.557433Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m mouse aiming: LookInputBlock ca
+mera-look lock state changed [3mlocked[0m[2m=[0mfalse
+[2m2026-12-14T16:48:25.599267Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: right-stic
+k minigame context switched [3mactive[0m[2m=[0mfalse [3mcontext[0m[2m=[0mInferred [3mcontrol_hash[0m[2m=[0m0x27a5ebc0
+[2m2026-12-14T16:48:25.972001Z[0m [32m INFO[0m [2mlarp_gpu::mesh_emu[0m[2m:[0m mesh emulation runtime buffers r
+eady [3moutput_mb[0m[2m=[0m8 [3mcompact_kb[0m[2m=[0m64 [3mring[0m[2m=[0m64 [3mpool_mb[0m[2m=[0m524 [3m
+max_group_cap[0m[2m=[0m4096 [3mbatch[0m[2m=[0mtrue [3mbatch_limit[0m[2m=[0m64 [3mcompact[0m[2m=[0mfalse 
+[3mroot_delta[0m[2m=[0mfalse [3mfast[0m[2m=[0mfalse [3mout_va_range[0m[2m=[0m0x3a2c00000..0x3c3000000
+[2m2026-12-14T16:48:25.988062Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m153.2 [3mpresent_ms[0m[2m=[0m0.4 [3mdlssfg_ms[0m[2m=[0m0.0 [3mprep_ms[0m[2m=[0m2
+.5 [3mpre_prep_ms[0m[2m=[0m0.6 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m125.5 [3mreflex_ms[0m
+[2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopi
+es_ms[0m[2m=[0m0.0 [3mcopies_mb[0m[2m=[0m0.00 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m22 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:48:26.299352Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: range allocator geometry [3mcap
+acity[0m[2m=[0m5603 [3mwatermark[0m[2m=[0m2800 [3mhead_a[0m[2m=[0m5601 [3mhead_b[0m[2m=[0m5602
+[2m2026-12-14T16:48:26.442982Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: right-stic
+k minigame context switched [3mactive[0m[2m=[0mfalse [3mcontext[0m[2m=[0mIdle [3mcontrol_hash[0m[2m=[0m0x00000000
+[2m2026-12-14T16:48:26.770444Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=148 calls=148 split_calls=0 small_calls=148 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:27.174694Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: right-stic
+k minigame context switched [3mactive[0m[2m=[0mfalse [3mcontext[0m[2m=[0mInferred [3mcontrol_hash[0m[2m=[0m0x27a5ebc0
+[2m2026-12-14T16:48:27.211696Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: right-stic
+k minigame context switched [3mactive[0m[2m=[0mfalse [3mcontext[0m[2m=[0mIdle [3mcontrol_hash[0m[2m=[0m0x00000000
+[2m2026-12-14T16:48:28.245616Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 147 fram
+es: shortest 12.8 ms, median 33.3, 95th percentile 39.2, 99th 43.4, longest 153.2; change from one to the next: median 
+0.8 ms, 95th percentile 12.4, largest 140.3; total interval 5011340 us
+[2m2026-12-14T16:48:28.245648Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 29.7 fps, 33.6 ms/frame (3.3 ms prep
+aring: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 10 draws/frame; dropped per frame: 0 witho
+ut a host pipeline (0 being made), 0 indirect executions
+[2m2026-12-14T16:48:29.597139Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m keyboard controls: active 
+pad sources [3mseat[0m[2m=[0mNone [3msprint_or_handbrake[0m[2m=[0m6 [3mjump[0m[2m=[0m7 [3mcrouch_or_horn[0m[2m=[0m10 [3mreload[0m[2m=[0m7
+[2m2026-12-14T16:48:29.597171Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: created PC
+-only mapping anchored to INPUT_JUMP [3maction[0m[2m=[0m"INPUT_NEXT_WEAPON" [3mctl[0m[2m=[0m0x86 [3msource[0m[2m=[0m0x1020 [3mmapping[0m[2m=[0m0x93687e740
+[2m2026-12-14T16:48:29.597178Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m native actions: created PC
+-only mapping anchored to INPUT_JUMP [3maction[0m[2m=[0m"INPUT_PREV_WEAPON" [3mctl[0m[2m=[0m0x251 [3msource[0m[2m=[0m0x1021 [3mmapping[0m[2m=[0m0x93687e6e0
+[2m2026-12-14T16:48:29.608320Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m mouse aiming: LookInputBlock ca
+mera-look lock state changed [3mlocked[0m[2m=[0mtrue
+[2m2026-12-14T16:48:29.638417Z[0m [33m WARN[0m [2mlarp_gpu::descriptor::host[0m[2m:[0m unordered buffer view: t
+he host would refuse it, left null [3mformat[0m[2m=[0m39 [3mfirst[0m[2m=[0m10760704 [3mcount[0m[2m=[0m0 [3mstride[0m[2m=[0m0 [3mraw[0m[2m=[0mtrue [3mwidth[0m[2m=[0m182452224
+[2m2026-12-14T16:48:29.729146Z[0m [32m INFO[0m [2mlarp_hle::modules::audio[0m[2m:[0m XMA decoder thread priority [3mcritical[0m[2m=[0mtrue [3mmmcss[0m[2m=[0mtrue
+[2m2026-12-14T16:48:29.729267Z[0m [32m INFO[0m [2mlarp_hle::modules::audio[0m[2m:[0m XMA decoder thread priority [3mcritical[0m[2m=[0mtrue [3mmmcss[0m[2m=[0mtrue
+[2m2026-12-14T16:48:29.881572Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a program with query
+ sites runs with its walks (its translation says why) [3mhash[0m[2m=[0m"36f04a4ed0ad1d9b"
+[2m2026-12-14T16:48:29.882498Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a dispatch over stru
+ctures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it) [3mhash[0m[2m=[0m"6d7fe7745ab9c6d8" [3mtitle
+[0m[2m=[0m0x0 [3mwhy[0m[2m=[0m"its walks of the console's structures, which nothing builds"
+[2m2026-12-14T16:48:29.882515Z[0m [33m WARN[0m [2mlarp_gpu::list[0m[2m:[0m indirect execution: dropped (said on
+ce per signature) [3mstride[0m[2m=[0m12 [3margs[0m[2m=[0m[[2, 9, 0, 0]] [3mmax[0m[2m=[0m1 [3maddress[0m[
+2m=[0mSome("0x95ec9fe60") [3mcounted[0m[2m=[0mfalse [3mrecording[0m[2m=[0mSome((24953, (2178929912576, 2185977
+816768, [0, 2185810678272]))) [3moffset[0m[2m=[0m0 [3mcount_offset[0m[2m=[0m0 [3mcount_address_valid[0m[2m=[0mtrue
+[2m2026-12-14T16:48:29.885048Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a program with query
+ sites runs with its walks (its translation says why) [3mhash[0m[2m=[0m"0873f80dd84a3c5c"
+[2m2026-12-14T16:48:29.886628Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a program with query
+ sites runs with its walks (its translation says why) [3mhash[0m[2m=[0m"b58eb3ca6ee46427"
+[2m2026-12-14T16:48:29.891694Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a program with query
+ sites runs with its walks (its translation says why) [3mhash[0m[2m=[0m"f607780aa8e502d0"
+[2m2026-12-14T16:48:29.892448Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a dispatch over stru
+ctures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it) [3mhash[0m[2m=[0m"a1b20bc47e3c9597" [3mtitle
+[0m[2m=[0m0x0 [3mwhy[0m[2m=[0m"its walks of the console's structures, which nothing builds"
+[2m2026-12-14T16:48:29.892615Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a dispatch over stru
+ctures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it) [3mhash[0m[2m=[0m"17829ac71aab4e8d" [3mtitle
+[0m[2m=[0m0x0 [3mwhy[0m[2m=[0m"its walks of the console's structures, which nothing builds"
+[2m2026-12-14T16:48:29.893018Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a dispatch over stru
+ctures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it) [3mhash[0m[2m=[0m"e8c962358d862e3f" [3mtitle
+[0m[2m=[0m0x0 [3mwhy[0m[2m=[0m"its walks of the console's structures, which nothing builds"
+[2m2026-12-14T16:48:29.893344Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a dispatch over stru
+ctures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it) [3mhash[0m[2m=[0m"afeea48bbb9913ad" [3mtitle
+[0m[2m=[0m0x0 [3mwhy[0m[2m=[0m"its walks of the console's structures, which nothing builds"
+[2m2026-12-14T16:48:29.897377Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m ambient fallback: enabled automat
+ically at 0.72 (once=0, hold=0.45, floor=0.15, alpha=0.5, air_room=1, aside=1; set LARP_AMBIENT=0 to disable)
+[2m2026-12-14T16:48:29.897475Z[0m [33m WARN[0m [2mlarp_gpu::draw[0m[2m:[0m ambient: required render views not v
+alidated; skipping fallback [3mrole[0m[2m=[0mResolve [3mpipeline[0m[2m=[0m[compute 34fb51b8a0312e82]
+[2m2026-12-14T16:48:29.897796Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m the stand-in holds the room's lig
+ht (LARP_AMBIENT_HOLD) [3mshare[0m[2m=[0m0.44999998807907104
+[2m2026-12-14T16:48:29.899161Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a program with query
+ sites runs with its walks (its translation says why) [3mhash[0m[2m=[0m"3592426e3e9142d8"
+[2m2026-12-14T16:48:29.900505Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a program with query
+ sites runs with its walks (its translation says why) [3mhash[0m[2m=[0m"f22a76fcb967ee59"
+[2m2026-12-14T16:48:29.904792Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a program with query
+ sites runs with its walks (its translation says why) [3mhash[0m[2m=[0m"32ed072b9f845048"
+[2m2026-12-14T16:48:29.930741Z[0m [33m WARN[0m [2mlarp_gpu::draw[0m[2m:[0m ambient: required render views not v
+alidated; skipping fallback [3mrole[0m[2m=[0mAir [3mpipeline[0m[2m=[0m[compute b7de1a805fbbac3c]
+[2m2026-12-14T16:48:29.934790Z[0m [33m WARN[0m [2mlarp_gpu::draw[0m[2m:[0m ambient: required render views not v
+alidated; skipping fallback [3mrole[0m[2m=[0mRadiance [3mpipeline[0m[2m=[0m[compute e6d8226a6870f577]
+[2m2026-12-14T16:48:29.996493Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m ambient specular fallback: enable
+d automatically at 0.75,0.0 (stable depth-free fill=1; set LARP_AMBIENT_SPECULAR=0 to disable)
+[2m2026-12-14T16:48:29.996544Z[0m [33m WARN[0m [2mlarp_gpu::draw[0m[2m:[0m ambient: required render views not v
+alidated; skipping fallback [3mrole[0m[2m=[0mMiss [3mpipeline[0m[2m=[0m[compute 06bb6e728c7c99bf]
+[2m2026-12-14T16:48:29.998800Z[0m [33m WARN[0m [2mlarp_gpu::draw[0m[2m:[0m ambient: required render views not v
+alidated; skipping fallback [3mrole[0m[2m=[0mAlpha [3mpipeline[0m[2m=[0m[compute 0b922bb75dab88ed]
+[2m2026-12-14T16:48:30.127878Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m the passes of the stand-in for the indirect light are made [3mms[0m[2m=[0m230
+[2m2026-12-14T16:48:30.130897Z[0m [32m INFO[0m [2mlarp_gpu::fgcar[0m[2m:[0m FSR frame generation car fix: on
+[2m2026-12-14T16:48:30.130915Z[0m [32m INFO[0m [2mlarp_gpu::fgcar[0m[2m:[0m FSR frame generation screen-edge fade: on
+[2m2026-12-14T16:48:30.191669Z[0m [32m INFO[0m [2mlarp_gpu::fgcar[0m[2m:[0m FSR frame generation car fix's shadow: on
+[2m2026-12-14T16:48:30.191688Z[0m [32m INFO[0m [2mlarp_gpu::fsrfg[0m[2m:[0m FSR frame generation fixes: AMD's p
+asses swapped for ours [3mprovider[0m[2m=[0m"3.1.6" [3mwanted[0m[2m=[0mWanted { car: true, edge: true } [3mshadow[0m[2m=[0mtrue
+[2m2026-12-14T16:48:30.191705Z[0m [32m INFO[0m [2mlarp_gpu::dlssfg[0m[2m:[0m FSR frame generation: context made
+[2m2026-12-14T16:48:30.323767Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m922.8 [3mpresent_ms[0m[2m=[0m0.0 [3mdlssfg_ms[0m[2m=[0m196.1 [3mprep_ms[0m[2m=[0
+m15.0 [3mpre_prep_ms[0m[2m=[0m4.3 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m391.2 [3mreflex_ms
+[0m[2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mc
+opies_ms[0m[2m=[0m0.1 [3mcopies_mb[0m[2m=[0m0.25 [3mcopyback_ms[0m[2m=[0m0.2 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m8155 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:48:30.400594Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m a stand-in for the indirect light
+ [3mrole[0m[2m=[0mResolve [3msize[0m[2m=[0m[848, 480] [3mlevel[0m[2m=[0m0.7200000286102295 [3mconstant[0m[2m=[0m0.0
+[2m2026-12-14T16:48:30.400664Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m a stand-in for reflections withou
+t the scene's depth (LARP_AMBIENT_SPECULAR_BOUND=1) [3msize[0m[2m=[0m[424, 240] [3mshare[0m[2m=[0m0.75 [3msky[0m[2m=[0m0.0
+[2m2026-12-14T16:48:30.401671Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m a stand-in for the indirect light
+ [3mrole[0m[2m=[0mAlpha [3msize[0m[2m=[0m[32, 16] [3mlevel[0m[2m=[0m0.7200000286102295 [3mconstant[0m[2m=[0m0.0
+[2m2026-12-14T16:48:30.401721Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m a stand-in for the indirect light
+ [3mrole[0m[2m=[0mAir [3msize[0m[2m=[0m[54, 30] [3mlevel[0m[2m=[0m0.7200000286102295 [3mconstant[0m[2m=[0m0.0
+[2m2026-12-14T16:48:30.401802Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m a stand-in for the indirect light
+ [3mrole[0m[2m=[0mRadiance [3msize[0m[2m=[0m[424, 240] [3mlevel[0m[2m=[0m0.7200000286102295 [3mconstant[0m[2m=[0m0.0
+[2m2026-12-14T16:48:30.409818Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m70.5 [3mpresent_ms[0m[2m=[0m0.0 [3mdlssfg_ms[0m[2m=[0m2.9 [3mprep_ms[0m[2m=[0m6.
+3 [3mpre_prep_ms[0m[2m=[0m0.3 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m56.2 [3mreflex_ms[0m[
+2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.1 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopies
+_ms[0m[2m=[0m0.0 [3mcopies_mb[0m[2m=[0m0.26 [3mcopyback_ms[0m[2m=[0m0.1 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m6606 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:48:30.410819Z[0m [32m INFO[0m [2mlarp_gpu::ambient[0m[2m:[0m a stand-in for the indirect light
+ [3mrole[0m[2m=[0mAir [3msize[0m[2m=[0m[54, 30] [3mlevel[0m[2m=[0m0.7200000286102295 [3mconstant[0m[2m=[0m0.0
+[2m2026-12-14T16:48:30.926279Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m keyboard controls: active 
+pad sources [3mseat[0m[2m=[0mNone [3msprint_or_handbrake[0m[2m=[0m6 [3mjump[0m[2m=[0m7 [3mcrouch_or_horn[0m[2m=[0m10 [3mreload[0m[2m=[0m5
+[2m2026-12-14T16:48:31.776407Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=121 calls=372 split_calls=42 small_calls=330 groups_per_frame=0.69 sent_early_per_fra
+me=0.35 ms_gained_per_frame=0.20 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission
+=0.285 submissions=84 plan_check_ms_per_frame=0.012 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twic
+e=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violat
+ions=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:32.517586Z[0m [33m WARN[0m [2mlarp_gpu::rt[0m[2m:[0m host ray tracing: a dispatch over stru
+ctures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it) [3mhash[0m[2m=[0m"559d9f0184e15fe3" [3mtitle
+[0m[2m=[0m0x0 [3mwhy[0m[2m=[0m"its walks of the console's structures, which nothing builds"
+[2m2026-12-14T16:48:33.076789Z[0m [33m WARN[0m [2mlarp_gpu::descriptor::host[0m[2m:[0m buffer view: not on an e
+lement of its host copy, left null [3moffset[0m[2m=[0m109040 [3melement[0m[2m=[0m12
+[2m2026-12-14T16:48:33.367796Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 125 fram
+es: shortest 15.5 ms, median 33.3, 95th percentile 38.8, 99th 70.5, longest 922.8; change from one to the next: median 
+0.4 ms, 95th percentile 12.9, largest 907.2; total interval 5122120 us
+[2m2026-12-14T16:48:33.367828Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (3.7 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2121 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:48:36.801033Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=151 calls=979 split_calls=111 small_calls=868 groups_per_frame=1.47 sent_early_per_fr
+ame=0.74 ms_gained_per_frame=0.63 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.491 submissions=222 plan_check_ms_per_frame=0.018 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:38.402064Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 150 fram
+es: shortest 29.1 ms, median 33.3, 95th percentile 33.5, 99th 53.1, longest 53.6; change from one to the next: median 0
+.1 ms, 95th percentile 0.6, largest 22.1; total interval 5034191 us
+[2m2026-12-14T16:48:38.402094Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 29.6 fps, 33.8 ms/frame (6.1 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.3 ms on the GPU; 0.0 ms copying back 0.0 MB), 1751 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:48:39.711041Z[0m [32m INFO[0m [2mlarp_gpu::hudless[0m[2m:[0m frame generation: this pipeline d
+raws into the texture the title presents (the scene's composite does; an interface drawn here before the interface comp
+osite would be in the colour without the interface) [3mpipeline[0m[2m=[0m[vertex 89f4093036398691, pixel b30b0ce52e
+51bc0c] [3mstate[0m[2m=[0mdepth false write 0 func 2; stencil false read 0xff write 0x0 front [fail 1 depth-fail 1 
+pass 1 func 8] back [fail 1 depth-fail 1 pass 1 func 8]; cull 1 front-ccw true; blend false src 2 dst 1 op 1 mask 0xf 
+[3mtriangle[0m[2m=[0mtrue [3mhashes[0m[2m=[0m["89f4093036398691", "b30b0ce52e51bc0c"] [3mafter_the_copy_in_its_list[0m[2m=[0mfalse
+[2m2026-12-14T16:48:41.800479Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=139 calls=875 split_calls=105 small_calls=770 groups_per_frame=1.51 sent_early_per_fr
+ame=0.76 ms_gained_per_frame=0.57 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.500 submissions=210 plan_check_ms_per_frame=0.025 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:42.096837Z[0m [33m WARN[0m [2mlarp_gpu::list[0m[2m:[0m indirect execution: dropped (said on
+ce per signature) [3mstride[0m[2m=[0m12 [3margs[0m[2m=[0m[[10, 0, 1357080239, 32763]] [3mmax[0m[2m=[0m1 [3
+maddress[0m[2m=[0mSome("0x95d4d0760") [3mcounted[0m[2m=[0mfalse [3mrecording[0m[2m=[0mSome((159695, (2183183
+755392, 0, [0, 0]))) [3moffset[0m[2m=[0m1888 [3mcount_offset[0m[2m=[0m0 [3mcount_address_valid[0m[2m=[0mtrue
+[2m2026-12-14T16:48:43.507078Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 136 fram
+es: shortest 30.2 ms, median 38.4, 95th percentile 43.1, 99th 45.6, longest 56.5; change from one to the next: median 0
+.4 ms, 95th percentile 4.5, largest 11.7; total interval 5104951 us
+[2m2026-12-14T16:48:43.507107Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 25.4 fps, 39.3 ms/frame (4.1 ms prep
+aring: copies 0.0 ms 0.2 MB; 18.3 ms on the GPU; 0.0 ms copying back 0.0 MB), 5250 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:48:46.804220Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=125 calls=874 split_calls=0 small_calls=874 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:48.601086Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 135 fram
+es: shortest 25.7 ms, median 38.4, 95th percentile 45.9, 99th 48.0, longest 58.4; change from one to the next: median 0
+.4 ms, 95th percentile 3.4, largest 32.7; total interval 5093915 us
+[2m2026-12-14T16:48:48.601118Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (3.8 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2442 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:48:49.434186Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory summary [3mpools[0m
+[2m=[0mStreamed 1554, Textures 1278, Copies 1043, Geometry 844, FedHeap 174, Bind 153, FrameGen 59 [3mfree_in_layer_
+heaps_mb[0m[2m=[0m716 [3mslab_live_mb[0m[2m=[0m436 [3mslab_kept_mb[0m[2m=[0m576 [3mpacked_copies[0m[2m=[
+0m0 [3mpacked_heaps[0m[2m=[0m0 [3mpacked_refused[0m[2m=[0m0 [3mcard_mb[0m[2m=[0m6911 [3mbudget_mb[0m[2m=
+[0m14848 [3mtarget_mb[0m[2m=[0m14384 [3mstream_target_mb[0m[2m=[0m14105 [3mcard_limit[0m[2m=[0m0 [3mheaps
+_mb[0m[2m=[0m2240 [3mtaken_mb[0m[2m=[0m1538 [3mkept_mb[0m[2m=[0m511 [3mmoved[0m[2m=[0m0 [3mmoved_mb[0m
+[2m=[0m0 [3mdropped[0m[2m=[0m0 [3mno_room[0m[2m=[0m0 [3mpool_mb[0m[2m=[0m2967 [3mpool_budget_mb[0m[2m=
+[0m3977 [3mrefused[0m[2m=[0m0 [3mlevel[0m[2m=[0m0 [3mpipelines[0m[2m=[0m4811 [3mmade[0m[2m=[0m7 [3mlo
+aded[0m[2m=[0m4804 [3mcompiling[0m[2m=[0m0 [3mwaiting[0m[2m=[0m0 [3mheap_count[0m[2m=[0m40 [3mpooled_sl
+ack_mb[0m[2m=[0m701 [3mover_budget_mb[0m[2m=[0m0 [3mpaged[0m[2m=[0m178 [3mpaging_refused[0m[2m=[0m0 [3mviews_waited[0m[2m=[0m21 [3mqueue_waits[0m[2m=[0m44
+[2m2026-12-14T16:48:51.804184Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=1050 split_calls=0 small_calls=1050 groups_per_frame=0.00 sent_early_per_fr
+ame=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twic
+e=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violat
+ions=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:53.701075Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.7 ms, median 33.3, 95th percentile 33.4, 99th 33.5, longest 34.1; change from one to the next: median 0
+.1 ms, 95th percentile 0.3, largest 1.4; total interval 5099944 us
+[2m2026-12-14T16:48:53.701104Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (3.4 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 1418 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 3 indirect executions
+[2m2026-12-14T16:48:56.804174Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=1041 split_calls=0 small_calls=1041 groups_per_frame=0.00 sent_early_per_fr
+ame=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twic
+e=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violat
+ions=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:48:58.767635Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 152 fram
+es: shortest 32.9 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 33.8; change from one to the next: median 0
+.1 ms, 95th percentile 0.5, largest 0.9; total interval 5066482 us
+[2m2026-12-14T16:48:58.767663Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (2.7 ms prep
+aring: copies 0.0 ms 0.2 MB; 5.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 3060 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 3 indirect executions
+[2m2026-12-14T16:49:01.807065Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=140 calls=931 split_calls=0 small_calls=931 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:03.834736Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 139 fram
+es: shortest 31.4 ms, median 37.1, 95th percentile 38.1, 99th 44.6, longest 50.2; change from one to the next: median 0
+.4 ms, 95th percentile 2.5, largest 18.8; total interval 5066937 us
+[2m2026-12-14T16:49:03.834779Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (3.5 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 1004 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 3 indirect executions
+[2m2026-12-14T16:49:06.806959Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=144 calls=928 split_calls=1 small_calls=927 groups_per_frame=0.01 sent_early_per_fram
+e=0.01 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.619 submissions=2 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:08.960970Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 151 fram
+es: shortest 26.1 ms, median 33.4, 95th percentile 37.7, 99th 41.4, longest 41.8; change from one to the next: median 0
+.5 ms, 95th percentile 6.7, largest 12.1; total interval 5126232 us
+[2m2026-12-14T16:49:08.961001Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 29.2 fps, 34.2 ms/frame (3.1 ms prep
+aring: copies 0.0 ms 0.2 MB; 7.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 3211 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 5 indirect executions
+[2m2026-12-14T16:49:10.564367Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m66.7 [3mpresent_ms[0m[2m=[0m0.0 [3mdlssfg_ms[0m[2m=[0m0.9 [3mprep_ms[0m[2m=[0m12
+.4 [3mpre_prep_ms[0m[2m=[0m1.6 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m30.6 [3mreflex_ms[0m
+[2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.4 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopie
+s_ms[0m[2m=[0m0.2 [3mcopies_mb[0m[2m=[0m0.25 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m6307 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:49:11.813259Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=142 calls=944 split_calls=0 small_calls=944 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:14.033202Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 29.6 ms, median 36.0, 95th percentile 37.7, 99th 54.0, longest 66.7; change from one to the next: median 0
+.9 ms, 95th percentile 4.0, largest 37.2; total interval 5072179 us
+[2m2026-12-14T16:49:14.033230Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 28.6 fps, 35.0 ms/frame (3.2 ms prep
+aring: copies 0.0 ms 0.2 MB; 12.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 3675 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 3 indirect executions
+[2m2026-12-14T16:49:16.833890Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=148 calls=1006 split_calls=0 small_calls=1006 groups_per_frame=0.00 sent_early_per_fr
+ame=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twic
+e=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violat
+ions=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:17.865067Z[0m [32m INFO[0m [2mlarp_gpu::drivercache[0m[2m:[0m driver shader cache (LARP_DRI
+VER_CACHE_TRIM), look 2 of 5: 2 views of 3072 MB mapped; new views 1 trimmed from working set; pieces skipped as the ra
+nge was no longer that view 0 (must be 0); 90 ms
+[2m2026-12-14T16:49:18.101678Z[0m [32m INFO[0m [2mlarp_gpu::sessionwatch[0m[2m:[0m session watch (LARP_SESSION_
+WATCH=0 for none): minute 2: in the world 28.1 fps with 6.8 ms a frame waiting for the GPU; MB and counts now, with the
+ change since the last line: the card's own in use 7201 (+6113), its budget 15376, the PC's shared with the card in use
+ 1526 (+940), on the card in no pool 1102 (+983), the layer's pools on the card 6099 (+5131), streamed textures 1946 (+
+1787), texture objects 1294 (+1014), title memory copies 1107 (+1090), geometry pieces 876 (+872), fed graphics heap 17
+4, bind scratch, tables 158 (+142), frame generation 59, kept mip textures (of the streamed) 509 (+509), free in the la
+yer's heaps on the card 482 (+166), free in the streamed textures' heaps 373 (+181), the layer's in the PC's memory 122
+3 (+825), heaps of placed buffers held 16 (+12), alias members held 644, pipeline cache entries 83592 (+22973), cache-o
+nly pipelines 18 (+18), shader cache entries 19097 (+10471), shader cache containers 188 (+101), shader cache translati
+ons 3 (+2), the process's commit 19477 (+10986), the system's commit 46104 (+10960), system commit headroom 51670 (-109
+60)
+[2m2026-12-14T16:49:19.100879Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 30.2 ms, median 33.3, 95th percentile 33.7, 99th 34.0, longest 36.0; change from one to the next: median 0
+.3 ms, 95th percentile 1.5, largest 3.3; total interval 5067622 us
+[2m2026-12-14T16:49:19.100907Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (3.4 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 1498 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 3 indirect executions
+[2m2026-12-14T16:49:20.333907Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory summary [3mpools[0m
+[2m=[0mStreamed 1946, Textures 1284, Copies 1107, Geometry 876, FedHeap 174, Bind 158, FrameGen 59 [3mfree_in_layer_
+heaps_mb[0m[2m=[0m482 [3mslab_live_mb[0m[2m=[0m452 [3mslab_kept_mb[0m[2m=[0m640 [3mpacked_copies[0m[2m=[
+0m0 [3mpacked_heaps[0m[2m=[0m0 [3mpacked_refused[0m[2m=[0m0 [3mcard_mb[0m[2m=[0m7191 [3mbudget_mb[0m[2m=
+[0m14848 [3mtarget_mb[0m[2m=[0m14384 [3mstream_target_mb[0m[2m=[0m14105 [3mcard_limit[0m[2m=[0m0 [3mheaps
+_mb[0m[2m=[0m2304 [3mtaken_mb[0m[2m=[0m1930 [3mkept_mb[0m[2m=[0m511 [3mmoved[0m[2m=[0m0 [3mmoved_mb[0m
+[2m=[0m0 [3mdropped[0m[2m=[0m0 [3mno_room[0m[2m=[0m0 [3mpool_mb[0m[2m=[0m3463 [3mpool_budget_mb[0m[2m=
+[0m3977 [3mrefused[0m[2m=[0m0 [3mlevel[0m[2m=[0m0 [3mpipelines[0m[2m=[0m4814 [3mmade[0m[2m=[0m10 [3ml
+oaded[0m[2m=[0m4804 [3mcompiling[0m[2m=[0m0 [3mwaiting[0m[2m=[0m0 [3mheap_count[0m[2m=[0m41 [3mpooled_s
+lack_mb[0m[2m=[0m373 [3mover_budget_mb[0m[2m=[0m0 [3mpaged[0m[2m=[0m285 [3mpaging_refused[0m[2m=[0m0 [3mviews_waited[0m[2m=[0m41 [3mqueue_waits[0m[2m=[0m98
+[2m2026-12-14T16:49:21.837987Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=149 calls=930 split_calls=0 small_calls=930 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:23.305878Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m1657 [3mspin_hits[0m[2m=[0m2 [3mwake_hits[0m[2m=[0m2048 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m3 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:49:24.171997Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 149 fram
+es: shortest 32.5 ms, median 33.8, 95th percentile 36.0, 99th 38.4, longest 40.3; change from one to the next: median 0
+.4 ms, 95th percentile 2.9, largest 7.1; total interval 5071072 us
+[2m2026-12-14T16:49:24.172023Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 28.8 fps, 34.7 ms/frame (3.5 ms prep
+aring: copies 0.0 ms 0.2 MB; 10.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 3491 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:49:26.837491Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=147 calls=1028 split_calls=0 small_calls=1028 groups_per_frame=0.00 sent_early_per_fr
+ame=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twic
+e=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violat
+ions=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:29.267263Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 152 fram
+es: shortest 15.2 ms, median 33.4, 95th percentile 34.7, 99th 36.1, longest 53.5; change from one to the next: median 0
+.4 ms, 95th percentile 2.4, largest 38.3; total interval 5095214 us
+[2m2026-12-14T16:49:29.267289Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (3.6 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 1582 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 3 indirect executions
+[2m2026-12-14T16:49:31.837294Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=150 calls=918 split_calls=0 small_calls=918 groups_per_frame=0.00 sent_early_per_fram
+e=0.00 ms_gained_per_frame=0.00 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission=
+0.000 submissions=0 plan_check_ms_per_frame=0.000 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twice=
+0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violatio
+ns=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:34.367212Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 153 fram
+es: shortest 32.6 ms, median 33.3, 95th percentile 33.5, 99th 33.6, longest 33.9; change from one to the next: median 0
+.1 ms, 95th percentile 0.3, largest 1.3; total interval 5099901 us
+[2m2026-12-14T16:49:34.367240Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 30.0 fps, 33.3 ms/frame (3.2 ms prep
+aring: copies 0.0 ms 0.2 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 1105 draws/frame; dropped per frame: 0 wit
+hout a host pipeline (0 being made), 3 indirect executions
+[2m2026-12-14T16:49:35.716392Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m182.6 [3mpresent_ms[0m[2m=[0m0.0 [3mdlssfg_ms[0m[2m=[0m150.1 [3mprep_ms[0m[2m=[0
+m1.9 [3mpre_prep_ms[0m[2m=[0m0.6 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m0.0 [3mreflex_ms[0m
+[2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m29.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcop
+ies_ms[0m[2m=[0m0.1 [3mcopies_mb[0m[2m=[0m0.21 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m0 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:49:35.810054Z[0m [33m WARN[0m [2mlarp_gpu::host[0m[2m:[0m hitch: frame interval exceeded thres
+hold [3mdt_ms[0m[2m=[0m93.7 [3mpresent_ms[0m[2m=[0m0.0 [3mdlssfg_ms[0m[2m=[0m0.8 [3mprep_ms[0m[2m=[0m8.
+0 [3mpre_prep_ms[0m[2m=[0m0.8 [3mgpu_wait_ms[0m[2m=[0m0.0 [3mthin_wait_ms[0m[2m=[0m35.9 [3mreflex_ms[0m[
+2m=[0m0.0 [3mframe_wait_ms[0m[2m=[0m0.0 [3mheapfeed_ms[0m[2m=[0m0.0 [3mpso_wait_ms[0m[2m=[0m0.0 [3mcopies
+_ms[0m[2m=[0m0.1 [3mcopies_mb[0m[2m=[0m0.29 [3mcopyback_ms[0m[2m=[0m0.0 [3mcopyback_mb[0m[2m=[0m0.00 [3mdraws[0m[2m=[0m13223 [3mmaking[0m[2m=[0m0
+[2m2026-12-14T16:49:36.504242Z[0m [32m INFO[0m [2mlarp_hle::native_actions[0m[2m:[0m keyboard controls: active 
+pad sources [3mseat[0m[2m=[0mNone [3msprint_or_handbrake[0m[2m=[0m6 [3mjump[0m[2m=[0m7 [3mcrouch_or_horn[0m[2m=[0m10 [3mreload[0m[2m=[0m7
+[2m2026-12-14T16:49:36.842192Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=137 calls=845 split_calls=27 small_calls=818 groups_per_frame=0.39 sent_early_per_fra
+me=0.20 ms_gained_per_frame=0.27 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submission
+=0.384 submissions=54 plan_check_ms_per_frame=0.006 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_twic
+e=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_violat
+ions=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:39.446248Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 124 fram
+es: shortest 24.1 ms, median 41.0, 95th percentile 45.0, 99th 93.7, longest 182.6; change from one to the next: median 
+0.5 ms, 95th percentile 8.5, largest 149.1; total interval 5078954 us
+[2m2026-12-14T16:49:39.446277Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 24.5 fps, 40.8 ms/frame (4.2 ms prep
+aring: copies 0.0 ms 0.3 MB; 20.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 5172 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:49:41.843793Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=124 calls=869 split_calls=124 small_calls=745 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.193 submissions=248 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:44.523170Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 131 fram
+es: shortest 37.6 ms, median 38.6, 95th percentile 40.0, 99th 40.6, longest 40.9; change from one to the next: median 0
+.5 ms, 95th percentile 1.3, largest 1.9; total interval 5076860 us
+[2m2026-12-14T16:49:44.523193Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 26.0 fps, 38.5 ms/frame (3.9 ms prep
+aring: copies 0.0 ms 0.3 MB; 19.4 ms on the GPU; 0.0 ms copying back 0.0 MB), 4826 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:49:46.428338Z[0m [32m INFO[0m [2mlarp_hle::mouselook[0m[2m:[0m mouse aiming: LookInputBlock ca
+mera-look lock state changed [3mlocked[0m[2m=[0mfalse
+[2m2026-12-14T16:49:46.843789Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=131 calls=918 split_calls=132 small_calls=786 groups_per_frame=2.02 sent_early_per_fr
+ame=1.01 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.212 submissions=264 plan_check_ms_per_frame=0.033 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:49.610417Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 136 fram
+es: shortest 36.1 ms, median 37.3, 95th percentile 38.4, 99th 38.8, longest 39.2; change from one to the next: median 0
+.5 ms, 95th percentile 1.1, largest 1.6; total interval 5087201 us
+[2m2026-12-14T16:49:49.610442Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.0 fps, 37.0 ms/frame (4.0 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.7 ms on the GPU; 0.0 ms copying back 0.0 MB), 4634 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:49:51.843906Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=135 calls=946 split_calls=135 small_calls=811 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.40 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.220 submissions=270 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:53.011535Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory summary [3mpools[0m
+[2m=[0mStreamed 1334, Textures 1328, Copies 1179, Geometry 808, FedHeap 174, Bind 158, FrameGen 59 [3mfree_in_layer_
+heaps_mb[0m[2m=[0m1162 [3mslab_live_mb[0m[2m=[0m473 [3mslab_kept_mb[0m[2m=[0m704 [3mpacked_copies[0m[2m=
+[0m0 [3mpacked_heaps[0m[2m=[0m0 [3mpacked_refused[0m[2m=[0m0 [3mcard_mb[0m[2m=[0m7330 [3mbudget_mb[0m[2m
+=[0m14848 [3mtarget_mb[0m[2m=[0m14384 [3mstream_target_mb[0m[2m=[0m14105 [3mcard_limit[0m[2m=[0m0 [3mheap
+s_mb[0m[2m=[0m2304 [3mtaken_mb[0m[2m=[0m1318 [3mkept_mb[0m[2m=[0m500 [3mmoved[0m[2m=[0m0 [3mmoved_mb[0
+m[2m=[0m0 [3mdropped[0m[2m=[0m0 [3mno_room[0m[2m=[0m0 [3mpool_mb[0m[2m=[0m2336 [3mpool_budget_mb[0m[2m
+=[0m3977 [3mrefused[0m[2m=[0m0 [3mlevel[0m[2m=[0m0 [3mpipelines[0m[2m=[0m4823 [3mmade[0m[2m=[0m10 [3m
+loaded[0m[2m=[0m4813 [3mcompiling[0m[2m=[0m0 [3mwaiting[0m[2m=[0m0 [3mheap_count[0m[2m=[0m41 [3mpooled_
+slack_mb[0m[2m=[0m985 [3mover_budget_mb[0m[2m=[0m0 [3mpaged[0m[2m=[0m326 [3mpaging_refused[0m[2m=[0m0 [3mviews_waited[0m[2m=[0m43 [3mqueue_waits[0m[2m=[0m112
+[2m2026-12-14T16:49:54.750118Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 139 fram
+es: shortest 35.8 ms, median 36.9, 95th percentile 37.8, 99th 38.0, longest 38.1; change from one to the next: median 0
+.5 ms, 95th percentile 1.3, largest 2.0; total interval 5139631 us
+[2m2026-12-14T16:49:54.750141Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.0 fps, 37.1 ms/frame (3.6 ms prep
+aring: copies 0.1 ms 0.3 MB; 19.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 4601 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:49:56.846258Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=135 calls=946 split_calls=135 small_calls=811 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.211 submissions=270 plan_check_ms_per_frame=0.029 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:49:59.925252Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.8 ms, median 36.9, 95th percentile 37.7, 99th 37.9, longest 38.3; change from one to the next: median 0
+.5 ms, 95th percentile 1.2, largest 1.9; total interval 5175059 us
+[2m2026-12-14T16:49:59.925276Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.1 fps, 36.9 ms/frame (3.7 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.7 ms on the GPU; 0.0 ms copying back 0.0 MB), 4535 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:01.854316Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=136 calls=949 split_calls=135 small_calls=814 groups_per_frame=1.99 sent_early_per_fr
+ame=0.99 ms_gained_per_frame=0.40 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.205 submissions=270 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:05.056334Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 139 fram
+es: shortest 36.0 ms, median 36.9, 95th percentile 37.6, 99th 37.9, longest 38.0; change from one to the next: median 0
+.6 ms, 95th percentile 1.3, largest 1.7; total interval 5131009 us
+[2m2026-12-14T16:50:05.056359Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.1 fps, 36.9 ms/frame (3.7 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.8 ms on the GPU; 0.0 ms copying back 0.0 MB), 4540 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:06.857680Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=135 calls=950 split_calls=136 small_calls=814 groups_per_frame=2.01 sent_early_per_fr
+ame=1.01 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.213 submissions=272 plan_check_ms_per_frame=0.030 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:10.151023Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 138 fram
+es: shortest 35.5 ms, median 36.9, 95th percentile 37.6, 99th 38.0, longest 38.1; change from one to the next: median 0
+.4 ms, 95th percentile 1.2, largest 2.1; total interval 5094625 us
+[2m2026-12-14T16:50:10.151047Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.1 fps, 36.9 ms/frame (3.7 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.9 ms on the GPU; 0.0 ms copying back 0.0 MB), 4497 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:11.862311Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=136 calls=951 split_calls=136 small_calls=815 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.40 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.206 submissions=272 plan_check_ms_per_frame=0.032 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:15.265455Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.5 ms, median 36.6, 95th percentile 37.2, 99th 37.5, longest 37.8; change from one to the next: median 0
+.4 ms, 95th percentile 1.1, largest 1.5; total interval 5114438 us
+[2m2026-12-14T16:50:15.265480Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.3 fps, 36.6 ms/frame (3.6 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.7 ms on the GPU; 0.0 ms copying back 0.0 MB), 4440 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:16.863279Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=137 calls=960 split_calls=137 small_calls=823 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.40 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.202 submissions=274 plan_check_ms_per_frame=0.030 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:17.914941Z[0m [32m INFO[0m [2mlarp_gpu::drivercache[0m[2m:[0m driver shader cache (LARP_DRI
+VER_CACHE_TRIM), look 3 of 5: 2 views of 3072 MB mapped; new views 0 already trimmed; pieces skipped as the range was n
+o longer that view 0 (must be 0); 49 ms
+[2m2026-12-14T16:50:18.316671Z[0m [32m INFO[0m [2mlarp_gpu::sessionwatch[0m[2m:[0m session watch (LARP_SESSION_
+WATCH=0 for none): minute 3: in the world 27.5 fps with 14.4 ms a frame waiting for the GPU (the run's best minute: 28.
+1 fps with 6.8 ms); MB and counts now, with the change since the last line: the card's own in use 7338 (+137), its budg
+et 15376, the PC's shared with the card in use 1508 (-18), on the card in no pool 1126 (+24), the layer's pools on the 
+card 6212 (+113), texture objects 1335 (+41), streamed textures 1330 (-616), title memory copies 1179 (+72), geometry p
+ieces 808 (-68), fed graphics heap 174, bind scratch, tables 158, frame generation 59, kept mip textures (of the stream
+ed) 501 (-8), free in the layer's heaps on the card 1166 (+684), free in the streamed textures' heaps 989 (+616), the l
+ayer's in the PC's memory 1199 (-24), heaps of placed buffers held 16, alias members held 644, pipeline cache entries 8
+3597 (+5), cache-only pipelines 15 (-3), shader cache entries 19098 (+1), shader cache containers 188, shader cache tra
+nslations 3, retirement queue objects 2860 (+2860), the process's commit 19100 (-377), the system's commit 45798 (-306)
+, system commit headroom 51976 (+306)
+[2m2026-12-14T16:50:20.351076Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.4 ms, median 36.3, 95th percentile 37.0, 99th 37.2, longest 37.3; change from one to the next: median 0
+.4 ms, 95th percentile 1.1, largest 1.5; total interval 5085513 us
+[2m2026-12-14T16:50:20.351102Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.6 fps, 36.3 ms/frame (3.7 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.3 ms on the GPU; 0.0 ms copying back 0.0 MB), 4422 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:21.867769Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=138 calls=964 split_calls=138 small_calls=826 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.228 submissions=276 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:25.447497Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.4 ms, median 36.4, 95th percentile 37.1, 99th 37.6, longest 38.3; change from one to the next: median 0
+.5 ms, 95th percentile 1.2, largest 2.9; total interval 5096341 us
+[2m2026-12-14T16:50:25.447521Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.5 fps, 36.4 ms/frame (3.4 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 4416 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:26.033367Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory summary [3mpools[0m
+[2m=[0mStreamed 1331, Textures 1329, Copies 1179, Geometry 808, FedHeap 174, Bind 158, FrameGen 59 [3mfree_in_layer_
+heaps_mb[0m[2m=[0m1165 [3mslab_live_mb[0m[2m=[0m473 [3mslab_kept_mb[0m[2m=[0m704 [3mpacked_copies[0m[2m=
+[0m0 [3mpacked_heaps[0m[2m=[0m0 [3mpacked_refused[0m[2m=[0m0 [3mcard_mb[0m[2m=[0m7332 [3mbudget_mb[0m[2m
+=[0m14848 [3mtarget_mb[0m[2m=[0m14384 [3mstream_target_mb[0m[2m=[0m14105 [3mcard_limit[0m[2m=[0m0 [3mheap
+s_mb[0m[2m=[0m2304 [3mtaken_mb[0m[2m=[0m1315 [3mkept_mb[0m[2m=[0m503 [3mmoved[0m[2m=[0m0 [3mmoved_mb[0
+m[2m=[0m0 [3mdropped[0m[2m=[0m0 [3mno_room[0m[2m=[0m0 [3mpool_mb[0m[2m=[0m2327 [3mpool_budget_mb[0m[2m
+=[0m3977 [3mrefused[0m[2m=[0m0 [3mlevel[0m[2m=[0m0 [3mpipelines[0m[2m=[0m4823 [3mmade[0m[2m=[0m10 [3m
+loaded[0m[2m=[0m4813 [3mcompiling[0m[2m=[0m0 [3mwaiting[0m[2m=[0m0 [3mheap_count[0m[2m=[0m41 [3mpooled_
+slack_mb[0m[2m=[0m988 [3mover_budget_mb[0m[2m=[0m0 [3mpaged[0m[2m=[0m333 [3mpaging_refused[0m[2m=[0m0 [3mviews_waited[0m[2m=[0m44 [3mqueue_waits[0m[2m=[0m116
+[2m2026-12-14T16:50:26.870003Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=138 calls=962 split_calls=137 small_calls=825 groups_per_frame=1.99 sent_early_per_fr
+ame=0.99 ms_gained_per_frame=0.39 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.198 submissions=274 plan_check_ms_per_frame=0.030 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:30.542342Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.3 ms, median 36.4, 95th percentile 37.1, 99th 37.4, longest 37.5; change from one to the next: median 0
+.5 ms, 95th percentile 1.1, largest 1.3; total interval 5094779 us
+[2m2026-12-14T16:50:30.542367Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.4 fps, 36.5 ms/frame (3.5 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 4399 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:31.873949Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=137 calls=963 split_calls=138 small_calls=825 groups_per_frame=2.01 sent_early_per_fr
+ame=1.01 ms_gained_per_frame=0.40 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.197 submissions=276 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:35.624904Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.4 ms, median 36.3, 95th percentile 36.9, 99th 37.3, longest 37.4; change from one to the next: median 0
+.5 ms, 95th percentile 1.2, largest 1.8; total interval 5082519 us
+[2m2026-12-14T16:50:35.624930Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.5 fps, 36.3 ms/frame (3.6 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.3 ms on the GPU; 0.0 ms copying back 0.0 MB), 4427 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:36.873866Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=138 calls=964 split_calls=138 small_calls=826 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.38 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.203 submissions=276 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:40.719278Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.3 ms, median 36.4, 95th percentile 37.0, 99th 37.3, longest 37.4; change from one to the next: median 0
+.4 ms, 95th percentile 1.0, largest 2.0; total interval 5094306 us
+[2m2026-12-14T16:50:40.719303Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.4 fps, 36.5 ms/frame (3.5 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 4424 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:41.876501Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=137 calls=962 split_calls=137 small_calls=825 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.210 submissions=274 plan_check_ms_per_frame=0.032 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:45.814813Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.4 ms, median 36.4, 95th percentile 37.2, 99th 37.5, longest 37.6; change from one to the next: median 0
+.5 ms, 95th percentile 1.2, largest 2.0; total interval 5095468 us
+[2m2026-12-14T16:50:45.814838Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.3 fps, 36.7 ms/frame (3.5 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 4463 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:46.877572Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=138 calls=961 split_calls=137 small_calls=824 groups_per_frame=1.99 sent_early_per_fr
+ame=0.99 ms_gained_per_frame=0.40 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.211 submissions=274 plan_check_ms_per_frame=0.029 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:46.950142Z[0m [32m INFO[0m [2mvodka::hooks[0m[2m:[0m hook: title fence wait counters [3mfa
+st_hits[0m[2m=[0m1897 [3mspin_hits[0m[2m=[0m2 [3mwake_hits[0m[2m=[0m4096 [3mtimeout_hits[0m[2m=[0m0 [3mtimeouts[0m[2m=[0m4 [3mfallbacks[0m[2m=[0m0
+[2m2026-12-14T16:50:50.926069Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.4 ms, median 36.5, 95th percentile 37.2, 99th 37.5, longest 37.5; change from one to the next: median 0
+.4 ms, 95th percentile 1.3, largest 1.9; total interval 5111175 us
+[2m2026-12-14T16:50:50.926094Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.4 fps, 36.5 ms/frame (3.6 ms prep
+aring: copies 0.1 ms 0.3 MB; 18.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 4467 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:51.877889Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=137 calls=959 split_calls=137 small_calls=822 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.213 submissions=274 plan_check_ms_per_frame=0.029 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:56.037261Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.7 ms, median 36.5, 95th percentile 37.2, 99th 37.3, longest 37.3; change from one to the next: median 0
+.5 ms, 95th percentile 1.1, largest 1.3; total interval 5111093 us
+[2m2026-12-14T16:50:56.037284Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.4 fps, 36.5 ms/frame (3.6 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 4446 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:50:56.879619Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=136 calls=958 split_calls=137 small_calls=821 groups_per_frame=2.01 sent_early_per_fr
+ame=1.01 ms_gained_per_frame=0.41 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.208 submissions=274 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:50:58.821936Z[0m [32m INFO[0m [2mlarp_gpu::cardmem[0m[2m:[0m card memory summary [3mpools[0m
+[2m=[0mTextures 1329, Streamed 1328, Copies 1179, Geometry 808, FedHeap 174, Bind 158, FrameGen 59 [3mfree_in_layer_
+heaps_mb[0m[2m=[0m1167 [3mslab_live_mb[0m[2m=[0m473 [3mslab_kept_mb[0m[2m=[0m704 [3mpacked_copies[0m[2m=
+[0m0 [3mpacked_heaps[0m[2m=[0m0 [3mpacked_refused[0m[2m=[0m0 [3mcard_mb[0m[2m=[0m7332 [3mbudget_mb[0m[2m
+=[0m14848 [3mtarget_mb[0m[2m=[0m14384 [3mstream_target_mb[0m[2m=[0m14105 [3mcard_limit[0m[2m=[0m0 [3mheap
+s_mb[0m[2m=[0m2304 [3mtaken_mb[0m[2m=[0m1312 [3mkept_mb[0m[2m=[0m498 [3mmoved[0m[2m=[0m0 [3mmoved_mb[0
+m[2m=[0m0 [3mdropped[0m[2m=[0m0 [3mno_room[0m[2m=[0m0 [3mpool_mb[0m[2m=[0m2324 [3mpool_budget_mb[0m[2m
+=[0m3977 [3mrefused[0m[2m=[0m0 [3mlevel[0m[2m=[0m0 [3mpipelines[0m[2m=[0m4823 [3mmade[0m[2m=[0m10 [3m
+loaded[0m[2m=[0m4813 [3mcompiling[0m[2m=[0m0 [3mwaiting[0m[2m=[0m0 [3mheap_count[0m[2m=[0m41 [3mpooled_
+slack_mb[0m[2m=[0m991 [3mover_budget_mb[0m[2m=[0m0 [3mpaged[0m[2m=[0m333 [3mpaging_refused[0m[2m=[0m0 [3mviews_waited[0m[2m=[0m44 [3mqueue_waits[0m[2m=[0m116
+[2m2026-12-14T16:51:01.155920Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.7 ms, median 36.6, 95th percentile 37.3, 99th 37.5, longest 38.1; change from one to the next: median 0
+.4 ms, 95th percentile 1.2, largest 2.1; total interval 5118643 us
+[2m2026-12-14T16:51:01.155944Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.4 fps, 36.5 ms/frame (3.6 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 4443 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:51:01.884550Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=137 calls=959 split_calls=137 small_calls=822 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.39 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.205 submissions=274 plan_check_ms_per_frame=0.030 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:51:06.245491Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.1 ms, median 36.3, 95th percentile 37.2, 99th 37.5, longest 37.8; change from one to the next: median 0
+.5 ms, 95th percentile 1.3, largest 2.3; total interval 5089515 us
+[2m2026-12-14T16:51:06.245515Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.5 fps, 36.3 ms/frame (3.6 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 4469 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:51:06.889062Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=138 calls=964 split_calls=138 small_calls=826 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.39 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.208 submissions=276 plan_check_ms_per_frame=0.031 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:51:11.320388Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.3 ms, median 36.2, 95th percentile 37.0, 99th 37.1, longest 37.3; change from one to the next: median 0
+.4 ms, 95th percentile 1.0, largest 1.4; total interval 5074825 us
+[2m2026-12-14T16:51:11.320412Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.7 fps, 36.1 ms/frame (3.5 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.4 ms on the GPU; 0.0 ms copying back 0.0 MB), 4408 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:51:11.890218Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=138 calls=967 split_calls=138 small_calls=829 groups_per_frame=2.00 sent_early_per_fr
+ame=1.00 ms_gained_per_frame=0.39 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.193 submissions=276 plan_check_ms_per_frame=0.029 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:51:16.381706Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.2 ms, median 36.1, 95th percentile 36.8, 99th 37.2, longest 37.3; change from one to the next: median 0
+.4 ms, 95th percentile 1.3, largest 2.2; total interval 5061257 us
+[2m2026-12-14T16:51:16.381734Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.7 fps, 36.1 ms/frame (3.6 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 4390 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:51:16.890269Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=139 calls=968 split_calls=138 small_calls=830 groups_per_frame=1.99 sent_early_per_fr
+ame=0.99 ms_gained_per_frame=0.39 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.199 submissions=276 plan_check_ms_per_frame=0.034 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0
+[2m2026-12-14T16:51:17.963559Z[0m [32m INFO[0m [2mlarp_gpu::drivercache[0m[2m:[0m driver shader cache (LARP_DRI
+VER_CACHE_TRIM), look 4 of 5: 2 views of 3072 MB mapped; new views 0 already trimmed; pieces skipped as the range was n
+o longer that view 0 (must be 0); 48 ms
+[2m2026-12-14T16:51:18.404357Z[0m [32m INFO[0m [2mlarp_gpu::sessionwatch[0m[2m:[0m session watch (LARP_SESSION_
+WATCH=0 for none): minute 4: in the world 27.5 fps with 18.5 ms a frame waiting for the GPU (the run's best minute: 28.
+1 fps with 6.8 ms); MB and counts now, with the change since the last line: the card's own in use 7332 (-6), its budget
+ 15376, the PC's shared with the card in use 1508, on the card in no pool 1126, the layer's pools on the card 6206 (-6)
+, streamed textures 1329 (-1), texture objects 1329 (-6), title memory copies 1179, geometry pieces 808, fed graphics h
+eap 174, bind scratch, tables 158, frame generation 59, kept mip textures (of the streamed) 505 (+4), free in the layer
+'s heaps on the card 1166, free in the streamed textures' heaps 990 (+1), the layer's in the PC's memory 1199, heaps of
+ placed buffers held 16, alias members held 644, pipeline cache entries 83597, cache-only pipelines 15, shader cache en
+tries 19098, shader cache containers 188, shader cache translations 3, retirement queue objects 2718 (-142), the proces
+s's commit 19085 (-15), the system's commit 45778 (-20), system commit headroom 51996 (+20)
+[2m2026-12-14T16:51:21.432754Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m times between presents over 140 fram
+es: shortest 35.2 ms, median 36.1, 95th percentile 36.7, 99th 37.0, longest 37.1; change from one to the next: median 0
+.4 ms, 95th percentile 1.1, largest 1.6; total interval 5050990 us
+[2m2026-12-14T16:51:21.432780Z[0m [32m INFO[0m [2mlarp_gpu::host[0m[2m:[0m 27.7 fps, 36.0 ms/frame (3.7 ms prep
+aring: copies 0.0 ms 0.3 MB; 18.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 4401 draws/frame; dropped per frame: 0 wi
+thout a host pipeline (0 being made), 7 indirect executions
+[2m2026-12-14T16:51:21.891195Z[0m [32m INFO[0m [2mlarp_gpu::host::sendprep[0m[2m:[0m send as prepared (LARP_SEN
+D_AS_PREPARED=1) last 5 s: frames=138 calls=970 split_calls=139 small_calls=831 groups_per_frame=2.01 sent_early_per_fr
+ame=1.01 ms_gained_per_frame=0.40 (early groups on the queue ahead of their call's last) outside_steps_ms_per_submissio
+n=0.202 submissions=278 plan_check_ms_per_frame=0.035 later_groups_waited_for_flights=0 unmatched=0; cut-offs: named_tw
+ice=0 run=0 title_write=0 read_refresh=0 read_fill=0 read_host=0 read_copy=0 targets_missed=0; must be zero: order_viol
+ations=0 sent_with_unsent_dependency=0

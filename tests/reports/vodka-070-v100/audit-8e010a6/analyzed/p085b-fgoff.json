@@ -1,0 +1,54 @@
+﻿[
+  {
+    "file": "D:\\GTA6.CYBERLEEK\\build\\v070test\\bench\\p085b-fgoff.csv",
+    "window": "2623852",
+    "start_s": 126.005952,
+    "end_s": 245.9736,
+    "duration_s": 119.967648,
+    "title_frames": 3408,
+    "title_fps": 28.4080193471282,
+    "native_present_fps": 28.40765870478681,
+    "generated_present_fps": 0.0,
+    "application_present_fps": 28.40765870478681,
+    "present_nonzero": 0,
+    "p50_ms": 35.0175,
+    "p95_ms": 37.45,
+    "p99_ms": 40.944,
+    "true_1pct_low_fps": 20.016493590718753,
+    "slowest_1pct_count": 35,
+    "last_vs_first_quarter_frame_time_pct": -2.2374769806928763,
+    "local_used_bytes": {
+      "min_mib": 7372.91015625,
+      "max_mib": 7604.12109375,
+      "end_minus_start_mib": 221.4921875,
+      "samples": 118
+    },
+    "local_budget_bytes": {
+      "min_mib": 15376.12109375,
+      "max_mib": 15376.12109375,
+      "end_minus_start_mib": 0.0,
+      "samples": 118
+    },
+    "shared_used_bytes": {
+      "min_mib": 1333.328125,
+      "max_mib": 1400.4453125,
+      "end_minus_start_mib": -16.48046875,
+      "samples": 118
+    },
+    "fast_draws_total_delta": 0,
+    "fast_draws_total_per_s": 0.0,
+    "dropped_draws_total_delta": 22840,
+    "dropped_draws_total_per_s": 190.38466103794917,
+    "mesh_scoped_barriers_total_delta": 0,
+    "mesh_scoped_barriers_total_per_s": 0.0,
+    "mesh_pruned_draws_total_delta": 0,
+    "mesh_pruned_draws_total_per_s": 0.0,
+    "mesh_indexed_draws_total_delta": 0,
+    "mesh_indexed_draws_total_per_s": 0.0,
+    "mesh_fused_draws_total_delta": 0,
+    "mesh_fused_draws_total_per_s": 0.0,
+    "profile_frame_counters": {},
+    "cpu_phases": {},
+    "gpu_phase_windows": {}
+  }
+]

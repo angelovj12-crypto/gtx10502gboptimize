@@ -1,0 +1,14 @@
+﻿== p085-fgoff.csv  windows=3375  span=3375
+avg  28.12 fps ( 35.56 ms)  p50  35.28 ms  p95  37.59  p99  41.17  1%low  24.29 fps
+vram    7087..   7331 MB  (budget  15376 MB)
+presents: native=3374 gen=0 ok/s native=28.12 gen=0.00 displayed=28.12  nonzero=0
+draws: fast=0 dropped=23001  mesh indexed=0 fused=0 pruned=0 scoped_barriers=0
+drift first-quarter  36.49 ms -> last-quarter  35.05 ms (-3.9%)
+-- CPU phases (us/frame) --
+  mesh_batch_record     11679.2 us/frame  calls=579694
+  descriptor_sweep        128.0 us/frame  calls=36563
+  plan_card_order          38.9 us/frame  calls=36563
+  late_blocked              6.9 us/frame  calls=36563
+  submission                0.0 us/frame  calls=0
+  heap_upload_send          0.0 us/frame  calls=0
+  copyback_record           0.0 us/frame  calls=0

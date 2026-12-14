@@ -1,0 +1,1159 @@
+﻿== dev8-prof.csv  windows=3130  span=3130
+avg  20.86 fps ( 47.93 ms)  p50  47.93 ms  p95  49.59  p99  50.40  1%low  19.84 fps
+vram    7713..   7753 MB  (budget  15376 MB)
+presents: native=3129 gen=0 ok/s native=20.86 gen=0.00 displayed=20.86  nonzero=0
+draws: fast=0 dropped=21903  mesh indexed=0 fused=0 pruned=0 scoped_barriers=0
+drift first-quarter  48.06 ms -> last-quarter  47.97 ms (-0.2%)
+-- CPU phases (us/frame) --
+  mesh_batch_record     17576.4 us/frame  calls=511122
+  submission             4719.6 us/frame  calls=33265
+  list_recycle           1381.8 us/frame  calls=33271
+  heap_upload_send       1075.5 us/frame  calls=20272
+  heap_pick_pass          864.7 us/frame  calls=3129
+  descriptor_sweep        127.4 us/frame  calls=33265
+  copyback_record          83.9 us/frame  calls=30136
+  plan_card_order          33.2 us/frame  calls=33265
+  sendprep_plan            14.4 us/frame  calls=1975
+  late_blocked              6.4 us/frame  calls=33265
+  mip_maintenance           1.8 us/frame  calls=3129
+  tile_order_submit         0.0 us/frame  calls=2
+-- GPU phases (ms/frame) --
+  mesh emulation compute          5.55 ms/frame  longest    0.20
+  mesh emulation raster           3.61 ms/frame  longest    0.33
+  between lists                   1.58 ms/frame  longest    5.20
+  mesh emulation prepare          1.33 ms/frame  longest    0.06
+  draws: pixel 43fba4644854c38e    1.28 ms/frame  longest    0.09
+  compute f8425d3c03df62a0        1.19 ms/frame  longest    0.22
+  compute 919bafe017d59512        1.13 ms/frame  longest    1.29
+  between lists: a submission sent and not begun    0.75 ms/frame  longest    2.84
+  compute bba90b2f0ff2eada        0.69 ms/frame  longest    0.86
+  between lists: lists of one submission    0.65 ms/frame  longest    0.11
+  between lists: the lists' read-backs of their timestamps, by one in 8 measured    0.61 ms/frame  longest    0.11
+  between lists: a list the queue had and not begun, after layer: title's barriers    0.57 ms/frame  longest    0.11
+  compute e4576c6eca0f8ce3        0.56 ms/frame  longest    0.10
+  compute 0709e8356abd9082        0.53 ms/frame  longest    0.10
+  draws: vertex e732a8b4bea4c0dd + pixel 456f02b52910aabc    0.51 ms/frame  longest    0.62
+  draws: pixel 8ba01719b71d1d35    0.48 ms/frame  longest    0.06
+  layer: uploads into texture objects    0.44 ms/frame  longest    0.72
+  between lists: a submission sent and not begun, behind a wait for the copy queue    0.44 ms/frame  longest    2.84
+  draws: vertex 7affbd5bbaa830f3 + pixel 6318f669e4f17d65    0.43 ms/frame  longest    0.45
+  compute 9146291b38ea9ce1        0.34 ms/frame  longest    0.04
+  between lists: a submission sent and not begun, no wait put on the queue    0.31 ms/frame  longest    0.22
+  compute 87bf9e3f2bf2f052        0.30 ms/frame  longest    0.10
+  compute 7a071f906f98311b        0.30 ms/frame  longest    0.35
+  layer: ambient diffuse          0.29 ms/frame  longest    0.29
+  between lists: a list the queue had and not begun, after layer: title's waits for earlier work, recorded again    0.29 ms/frame  longest    1.74
+  layer: depth textures and their twins    0.28 ms/frame  longest    0.07
+  between lists: a list the queue had and not begun, after layer: copies back behind the lists    0.27 ms/frame  longest    0.22
+  draws: vertex 25ebc92075b62822 + pixel 1cd9bc634417a981    0.25 ms/frame  longest    0.29
+  compute b22a16a178976e1b        0.25 ms/frame  longest    0.04
+  compute 2561af9577c47289        0.24 ms/frame  longest    0.13
+  compute f133e35efed2a48a        0.24 ms/frame  longest    0.27
+  compute 20b78ee12ecdb57d        0.23 ms/frame  longest    0.28
+  compute 6a04b371a8e26853        0.21 ms/frame  longest    0.04
+  compute 5cf00dc39042edaf        0.21 ms/frame  longest    0.22
+  draws: vertex 5d627391703fcb4c + pixel 4a399c417a239bc8    0.20 ms/frame  longest    0.12
+  compute 3cf39f4495b908d0        0.20 ms/frame  longest    0.03
+  compute a25ed0e3d4d521ba        0.19 ms/frame  longest    0.26
+  draws: pixel d4f7cbbbf181e452    0.19 ms/frame  longest    0.06
+  compute 512416d975ace48b        0.19 ms/frame  longest    0.21
+  compute 0a5ecfee6b79e13b        0.19 ms/frame  longest    0.28
+  between lists: a submission not yet sent    0.18 ms/frame  longest    4.30
+  compute 2dc364df5d3278b8        0.18 ms/frame  longest    0.19
+  compute 922e1d0ee1e19a85        0.18 ms/frame  longest    0.22
+  draws: pixel 64d9a8c65c927eaf    0.18 ms/frame  longest    0.08
+  compute 7de0f9db96ddd295        0.17 ms/frame  longest    0.06
+  compute 940c2635dc1312f4        0.17 ms/frame  longest    0.18
+  compute a06ef09446bd6e70        0.17 ms/frame  longest    0.03
+  list start, before a draw or dispatch    0.16 ms/frame  longest    0.16
+  compute 3b471c122be79b3e        0.16 ms/frame  longest    0.03
+  compute 9f017d9011377efa        0.16 ms/frame  longest    0.08
+  compute f5f5e06abea6e83a        0.16 ms/frame  longest    0.16
+  compute 764ca63daec9c616        0.16 ms/frame  longest    0.03
+  compute be6ce5d849d51127        0.16 ms/frame  longest    0.22
+  compute 627936a28dc0045d        0.15 ms/frame  longest    0.25
+  compute 21d27f785da6d2b1        0.15 ms/frame  longest    0.16
+  compute 9c15f00bc28065f6        0.15 ms/frame  longest    0.19
+  compute f1eff11f31566a6e        0.15 ms/frame  longest    0.15
+  compute 4a05640ec16718ad        0.15 ms/frame  longest    0.21
+  compute 5b6eed17c131f881        0.14 ms/frame  longest    0.16
+  compute cf7a9d328289d2a8        0.14 ms/frame  longest    0.16
+  draws: pixel 3f1c61d954b46f31    0.13 ms/frame  longest    0.06
+  compute d7db57731ada919b        0.13 ms/frame  longest    0.17
+  compute ef05293f6107fc99        0.13 ms/frame  longest    0.14
+  compute 444715459ad11d5c        0.13 ms/frame  longest    0.14
+  compute ebe4e53f031f5249        0.13 ms/frame  longest    0.10
+  draws: pixel 7fe75645c406cac6    0.13 ms/frame  longest    0.02
+  draws: pixel d16aa6328e7f5025    0.13 ms/frame  longest    0.07
+  compute 006d583a371f22ec        0.12 ms/frame  longest    0.13
+  compute c381deaed1adb29e        0.11 ms/frame  longest    0.19
+  compute d3e5b737ea7cc150        0.11 ms/frame  longest    0.12
+  draws: vertex 25ebc92075b62822 + pixel 48e74d16cbfa45e3    0.11 ms/frame  longest    0.19
+  draws: vertex 25ebc92075b62822 + pixel 1702071f810bed34    0.11 ms/frame  longest    0.19
+  compute 9938c251a313fe28        0.11 ms/frame  longest    0.18
+  compute f0c91b4d2578f5bf        0.11 ms/frame  longest    0.12
+  draws: vertex 25ebc92075b62822 + pixel e5a6ec7657990b89    0.11 ms/frame  longest    0.27
+  compute 5e5d98e4ff3a7cf9        0.11 ms/frame  longest    0.03
+  compute 34fb51b8a0312e82        0.11 ms/frame  longest    0.11
+  compute 098fc28e44347a00        0.11 ms/frame  longest    0.11
+  draws: vertex 1df91ec81a678fd0 + pixel 2d0cace65bc05bb2    0.11 ms/frame  longest    0.16
+  compute ec982aaadc623a49        0.10 ms/frame  longest    0.13
+  compute a68c4b8fc7bc4b5c        0.10 ms/frame  longest    0.11
+  compute d4bc666022520dfd        0.10 ms/frame  longest    0.03
+  compute 2a3522dae6b66c17        0.10 ms/frame  longest    0.11
+  compute 6b176df5514d9a3f        0.10 ms/frame  longest    0.03
+  compute ab5455fc6abb804f        0.10 ms/frame  longest    0.11
+  compute f7c4f227a2a4c4b2        0.10 ms/frame  longest    0.11
+  compute a64f464c720ebaed        0.10 ms/frame  longest    0.11
+  compute 8dd8d739047fe557        0.10 ms/frame  longest    0.05
+  draws: vertex 643101624bd14159 + pixel f758c2f8e6b9b517    0.09 ms/frame  longest    0.02
+  compute 55679a0547649d0b        0.09 ms/frame  longest    0.08
+  compute 1547305c505a7559        0.09 ms/frame  longest    0.10
+  compute e06a21f3cea46973        0.09 ms/frame  longest    0.02
+  compute 8080af82aaac33df        0.09 ms/frame  longest    0.10
+  compute 7dfd9a07e164f011        0.09 ms/frame  longest    0.03
+  compute b3e7781d53ff8326        0.09 ms/frame  longest    0.10
+  compute 93cbd0fbe56c13e3        0.09 ms/frame  longest    0.09
+  compute 82a2ad6d07417d36        0.09 ms/frame  longest    0.15
+  compute c9da71da40af2e28        0.09 ms/frame  longest    0.05
+  compute 577248728544d74b        0.09 ms/frame  longest    0.11
+  compute 9aa3629668b8e7ab        0.09 ms/frame  longest    0.09
+  compute 2f03a2df10503cef        0.09 ms/frame  longest    0.10
+  compute a3d1a26ad0c8c2cd        0.09 ms/frame  longest    0.11
+  compute 19e215b47ff9112a        0.09 ms/frame  longest    0.17
+  compute 0c028454b58543f0        0.09 ms/frame  longest    0.09
+  compute 5ed77e9e8f084dea        0.09 ms/frame  longest    0.09
+  compute 44bb2d65d51ba5d1        0.09 ms/frame  longest    0.10
+  compute 17e736204a05a105        0.09 ms/frame  longest    0.09
+  compute 8cb27ccf2d50c606        0.08 ms/frame  longest    0.09
+  compute 1ea7e2dbf731c8dc        0.08 ms/frame  longest    0.10
+  compute 24f989b98dcb03f0        0.08 ms/frame  longest    0.08
+  compute ee26678cdf63cf32        0.08 ms/frame  longest    0.09
+  compute 2fe078146e7045ff        0.08 ms/frame  longest    0.08
+  compute 804b342cb4b9d1e9        0.08 ms/frame  longest    0.09
+  compute b48d48f8304e5bd3        0.08 ms/frame  longest    0.09
+  compute 1c8165626a581de4        0.08 ms/frame  longest    0.10
+  compute 84cab312955c0693        0.08 ms/frame  longest    0.11
+  compute 117143a278e9a631        0.08 ms/frame  longest    0.08
+  compute ba8d7e9186d13c60        0.08 ms/frame  longest    0.08
+  compute fd46520032208bed        0.08 ms/frame  longest    0.12
+  compute 5964b734c70b91eb        0.08 ms/frame  longest    0.08
+  compute 2fa2f94f560faf39        0.08 ms/frame  longest    0.14
+  compute 660814153af43185        0.08 ms/frame  longest    0.09
+  compute 34992f2b65a789a5        0.08 ms/frame  longest    0.11
+  compute 0908c3a85098c08c        0.08 ms/frame  longest    0.08
+  compute 25c5ee5063e1a41f        0.08 ms/frame  longest    0.08
+  compute 89d08e561897d4e5        0.07 ms/frame  longest    0.07
+  compute 6bb493a39685ddcc        0.07 ms/frame  longest    0.08
+  draws: pixel 9a326171ff144fc9    0.07 ms/frame  longest    0.06
+  compute 010a50ce68d02c16        0.07 ms/frame  longest    0.08
+  compute 78c04f8d197a2904        0.07 ms/frame  longest    0.08
+  compute 17af15c4015cb4b6        0.07 ms/frame  longest    0.08
+  compute 136986812880cead        0.07 ms/frame  longest    0.09
+  draws: vertex 25ebc92075b62822 + pixel 78a7a69c077ecfdc    0.07 ms/frame  longest    0.17
+  compute 71883e40620a567a        0.07 ms/frame  longest    0.08
+  compute c06aa62112ffba4c        0.07 ms/frame  longest    0.09
+  compute 3a79195f06d3ed85        0.07 ms/frame  longest    0.06
+  compute 7a38ed7f5205f384        0.07 ms/frame  longest    0.03
+  compute 2666062bd7f4c95d        0.07 ms/frame  longest    0.06
+  compute 0452fc2d2e2fc4c3        0.07 ms/frame  longest    0.10
+  compute 5a51983c7d66607b        0.07 ms/frame  longest    0.07
+  compute b80cd30e37e3fa05        0.07 ms/frame  longest    0.07
+  compute aaf7da7a94dc72a9        0.07 ms/frame  longest    0.05
+  compute bad01f53f53248e5        0.07 ms/frame  longest    0.07
+  compute b5a672a450b321e2        0.07 ms/frame  longest    0.03
+  compute 9209777e8face9dd        0.06 ms/frame  longest    0.09
+  compute d9978c76c746d809        0.06 ms/frame  longest    0.08
+  compute c89f7bd38af4f529        0.06 ms/frame  longest    0.10
+  compute 76ebccca0fd3851e        0.06 ms/frame  longest    0.07
+  compute 488b12f581b37bfc        0.06 ms/frame  longest    0.09
+  compute 00167d58cc5a78d7        0.06 ms/frame  longest    0.15
+  compute 904e7a51e3fab26c        0.06 ms/frame  longest    0.04
+  compute 39f0e9aeb156a61c        0.06 ms/frame  longest    0.07
+  compute 4fb416369fc50b6e        0.06 ms/frame  longest    0.09
+  compute 731a39171b568298        0.06 ms/frame  longest    0.10
+  compute e24dff38794241ab        0.06 ms/frame  longest    0.06
+  compute ab619d0b7b7684d2        0.06 ms/frame  longest    0.05
+  compute 982f3cccd5c04294        0.06 ms/frame  longest    0.08
+  compute 68029c67dca01425        0.06 ms/frame  longest    0.08
+  compute 4e425adf8edeb96f        0.06 ms/frame  longest    0.06
+  compute 348e1e8c414c7eca        0.06 ms/frame  longest    0.10
+  draws: vertex a67d0bcde30cead3 + pixel 5ad3a82b1c3cc63a    0.05 ms/frame  longest    0.06
+  compute 10efcf59eb60cca7        0.05 ms/frame  longest    0.06
+  draws: vertex 25ebc92075b62822 + pixel 21e71a8255a23fba    0.05 ms/frame  longest    0.12
+  compute 970c4fbb3b017c0e        0.05 ms/frame  longest    0.16
+  draws: vertex 4e35b816f2f91d68 + pixel 659fe9cae59dbd88    0.05 ms/frame  longest    0.06
+  compute 07f451a14b13fecb        0.05 ms/frame  longest    0.06
+  compute 0ea6fac38d096770        0.05 ms/frame  longest    0.09
+  compute 052a2316a03b9ba1        0.05 ms/frame  longest    0.08
+  compute 2cfa4a6ad9ef005a        0.05 ms/frame  longest    0.07
+  compute 26b8bbb2e7ae4dc6        0.05 ms/frame  longest    0.06
+  compute cb6adcc6da2613ff        0.05 ms/frame  longest    0.06
+  compute 9d1d228b02e56a96        0.05 ms/frame  longest    0.05
+  compute 570f1473f4641b30        0.05 ms/frame  longest    0.03
+  compute 3d002bca51069e01        0.05 ms/frame  longest    0.07
+  compute 53bf43a0abccda0e        0.05 ms/frame  longest    0.08
+  compute 130d3d04172e5456        0.05 ms/frame  longest    0.05
+  compute 2809db6c31de483d        0.05 ms/frame  longest    0.05
+  compute cc6c9f45e334afb7        0.05 ms/frame  longest    0.03
+  compute 9aa4a785e0800cda        0.05 ms/frame  longest    0.05
+  compute cabb87599722e59a        0.05 ms/frame  longest    0.08
+  compute f753697c1c03772b        0.05 ms/frame  longest    0.08
+  compute 545138fdb1d94e1b        0.05 ms/frame  longest    0.05
+  compute 1c4b3c0547e3e6fa        0.05 ms/frame  longest    0.08
+  compute 4a1a6cda9de2974b        0.05 ms/frame  longest    0.06
+  compute a1d865bdfb3559eb        0.05 ms/frame  longest    0.05
+  compute 04be1ad677ff1627        0.05 ms/frame  longest    0.08
+  compute 2da4beb386509b77        0.05 ms/frame  longest    0.07
+  compute f8f50ab85e7b10bb        0.05 ms/frame  longest    0.05
+  compute 191ecaed66eea3b1        0.05 ms/frame  longest    0.07
+  compute d3e44e754b3eb6aa        0.05 ms/frame  longest    0.06
+  compute 24da8a76ee9d2bda        0.05 ms/frame  longest    0.05
+  compute b7de1a805fbbac3c        0.05 ms/frame  longest    0.07
+  layer: copies back behind the lists    0.05 ms/frame  longest    0.05
+  compute 27eda70a9b51b1b7        0.05 ms/frame  longest    0.05
+  compute 4518151afe8c6c09        0.05 ms/frame  longest    0.03
+  compute 0e90505eff274aa4        0.04 ms/frame  longest    0.05
+  compute 14264103296aa43a        0.04 ms/frame  longest    0.05
+  compute 11bbed94ee7a3243        0.04 ms/frame  longest    0.07
+  compute 51e19585b4753814        0.04 ms/frame  longest    0.08
+  compute 7168dd781ca7efb9        0.04 ms/frame  longest    0.05
+  compute 2bf91065944bcff4        0.04 ms/frame  longest    0.05
+  compute d474a0f15cd0f545        0.04 ms/frame  longest    0.05
+  compute cd5aaf9ca7c2d8ee        0.04 ms/frame  longest    0.05
+  compute 4edee813f2d43b22        0.04 ms/frame  longest    0.07
+  layer: the present's copy       0.04 ms/frame  longest    0.10
+  compute 369cbe906ea72764        0.04 ms/frame  longest    0.05
+  compute 7d165f4398252728        0.04 ms/frame  longest    0.10
+  draws: vertex 4d4a2a8c824cceae + pixel 15c34c906ac8b908    0.04 ms/frame  longest    0.06
+  compute 36e010b53acffd77        0.04 ms/frame  longest    0.05
+  compute 03e3e26783a5799b        0.04 ms/frame  longest    0.04
+  draws: vertex 2fa687db9a9f04fd + pixel 98bd9f9ae5f9c7e3    0.04 ms/frame  longest    0.05
+  compute 9991e29feaa26e3e        0.04 ms/frame  longest    0.04
+  compute 13c8daa0bad76f2a        0.04 ms/frame  longest    0.03
+  compute 5c6224a6bc3a4066        0.04 ms/frame  longest    0.06
+  compute b6df66af105d8b2d        0.04 ms/frame  longest    0.07
+  compute 7933a53d52c6862f        0.04 ms/frame  longest    0.08
+  compute e622b718b6d9b057        0.04 ms/frame  longest    0.06
+  compute 754e38ca2378a43e        0.04 ms/frame  longest    0.05
+  compute c4183d3cbee28e8e        0.04 ms/frame  longest    0.11
+  draws: vertex e38865315b050ed9 + pixel 62306a1922b106e8    0.04 ms/frame  longest    0.02
+  compute a5dcdb5ab74beaeb        0.04 ms/frame  longest    0.04
+  compute e10bafd88a7467ad        0.04 ms/frame  longest    0.06
+  compute 7b2c3c1db2298f44        0.04 ms/frame  longest    0.04
+  compute 3811b0734e389cd6        0.04 ms/frame  longest    0.04
+  draws: pixel 783771bb40fcc6c9    0.04 ms/frame  longest    0.07
+  compute 0aa7934094794dbf        0.04 ms/frame  longest    0.06
+  compute cfd83392ec9ae408        0.04 ms/frame  longest    0.04
+  compute e07a678d3f79d4cd        0.04 ms/frame  longest    0.04
+  compute 291822a279c07067        0.04 ms/frame  longest    0.05
+  compute 0e45e59e93b736e4        0.04 ms/frame  longest    0.05
+  compute 6336cb3769fc53d7        0.04 ms/frame  longest    0.04
+  compute 77095215a4b360e5        0.04 ms/frame  longest    0.03
+  compute da1656ad2910e4c7        0.04 ms/frame  longest    0.05
+  draws: pixel 629743ca412296d4    0.04 ms/frame  longest    0.06
+  compute b1317a69b11072be        0.04 ms/frame  longest    0.01
+  compute f1bebc473f4923fc        0.04 ms/frame  longest    0.06
+  compute 0a5d4f9047b3dce4        0.04 ms/frame  longest    0.11
+  compute b7953a05b189dfc1        0.04 ms/frame  longest    0.07
+  layer: ambient reflection miss fill    0.04 ms/frame  longest    0.04
+  compute fc5e66f8f873d3bb        0.04 ms/frame  longest    0.06
+  compute 565cc0b38920b229        0.04 ms/frame  longest    0.04
+  compute 559fb027c6d5b1db        0.04 ms/frame  longest    0.07
+  compute 0fc1b11eb36efdb2        0.04 ms/frame  longest    0.05
+  draws: vertex c5310733d58458c8 + pixel 5460ce5f3b925eee    0.04 ms/frame  longest    0.05
+  layer: ambient volume           0.04 ms/frame  longest    0.05
+  compute 9be0368502fe75a0        0.04 ms/frame  longest    0.04
+  compute bfad8c6743ac5977        0.04 ms/frame  longest    0.04
+  compute 914e86141fa3b37f        0.04 ms/frame  longest    0.06
+  compute 63381c3250b287fa        0.04 ms/frame  longest    0.08
+  compute 6a62009bc6a4146e        0.04 ms/frame  longest    0.04
+  compute e4a9f58e3acfcf7b        0.04 ms/frame  longest    0.09
+  compute 8bb272e763f76148        0.03 ms/frame  longest    0.04
+  compute 5d113aa6830760b6        0.03 ms/frame  longest    0.04
+  compute e8820cb254b5c681        0.03 ms/frame  longest    0.03
+  compute 0560ac646b358460        0.03 ms/frame  longest    0.08
+  compute fdd56d97a806bcca        0.03 ms/frame  longest    0.05
+  compute 969c1cef8b783b39        0.03 ms/frame  longest    0.04
+  compute 7ec32976ba4a1227        0.03 ms/frame  longest    0.04
+  compute b538852f58c99307        0.03 ms/frame  longest    0.03
+  compute 12eae112b559091c        0.03 ms/frame  longest    0.05
+  compute 5ee34f7a7bdae85b        0.03 ms/frame  longest    0.09
+  compute 5bb23d336331db1d        0.03 ms/frame  longest    0.07
+  compute f41afb810c1e29c6        0.03 ms/frame  longest    0.03
+  compute ec4528c014a996ca        0.03 ms/frame  longest    0.08
+  compute 0873f80dd84a3c5c        0.03 ms/frame  longest    0.04
+  draws: vertex 7f99b1cc7ccb0f1b + pixel 3c0e984537499224    0.03 ms/frame  longest    0.05
+  compute ce2378e5e8711aad        0.03 ms/frame  longest    0.05
+  compute 647443e8b7b68415        0.03 ms/frame  longest    0.05
+  compute 51b2cf55e244b3f5        0.03 ms/frame  longest    0.03
+  draws: vertex 022926508d7aa8ba + pixel c3f65a5eb6b8cbb3    0.03 ms/frame  longest    0.03
+  compute da2fdff4709c3189        0.03 ms/frame  longest    0.04
+  compute 495c6013589afd60        0.03 ms/frame  longest    0.03
+  compute e6d8226a6870f577        0.03 ms/frame  longest    0.05
+  compute b0095eb50222e808        0.03 ms/frame  longest    0.06
+  compute b957ea3d24638c72        0.03 ms/frame  longest    0.03
+  compute a53a7977fe762268        0.03 ms/frame  longest    0.08
+  compute d2f4f8e0e2610d8c        0.03 ms/frame  longest    0.04
+  compute 058b0f6379a8e312        0.03 ms/frame  longest    0.04
+  compute 585ecfc8622dffca        0.03 ms/frame  longest    0.05
+  compute dd24ff46af3ae6ee        0.03 ms/frame  longest    0.04
+  compute 164a8fa92a2c699f        0.03 ms/frame  longest    0.03
+  compute 2cc4c197ee29e291        0.03 ms/frame  longest    0.03
+  compute dd411d22d78b3625        0.03 ms/frame  longest    0.04
+  compute a1f6cdf8874960a9        0.03 ms/frame  longest    0.04
+  compute ffdb43445541c981        0.03 ms/frame  longest    0.03
+  compute 42f717f1b4d18e94        0.03 ms/frame  longest    0.05
+  compute 7ddd1b511732d145        0.03 ms/frame  longest    0.03
+  compute 497f59fd986aaebb        0.03 ms/frame  longest    0.06
+  compute 7c4002c5baa28f33        0.03 ms/frame  longest    0.05
+  draws: vertex 78e920c1ec40a35d + pixel 6578e6455aa7bedc    0.03 ms/frame  longest    0.04
+  compute bf59ac28a62312e6        0.03 ms/frame  longest    0.03
+  compute 731d3da2c35a9194        0.03 ms/frame  longest    0.02
+  draws: vertex 167501e87c356551 + pixel 144249440a4b420e    0.03 ms/frame  longest    0.04
+  compute fd0abf1557673a1b        0.03 ms/frame  longest    0.03
+  compute ce684a9201818f3f        0.03 ms/frame  longest    0.10
+  compute eb47e845b2cb0eba        0.03 ms/frame  longest    0.04
+  compute 2c3592e9bbad543f        0.03 ms/frame  longest    0.06
+  draws: vertex 1d2c970773ce2183 + pixel e070816c3b889df0    0.03 ms/frame  longest    0.03
+  compute fa0c0819dc86ca60        0.03 ms/frame  longest    0.06
+  draws: vertex ec6e4c363cf9ef2b + pixel c7e1d6e5307bc44f    0.03 ms/frame  longest    0.03
+  compute 4e65e4280be47b4b        0.03 ms/frame  longest    0.05
+  compute 4115dd63f99a09d7        0.03 ms/frame  longest    0.03
+  compute 5741294cf872ffb9        0.03 ms/frame  longest    0.05
+  compute 78f54f95839e3adf        0.03 ms/frame  longest    0.06
+  compute 03c01507703d7449        0.03 ms/frame  longest    0.05
+  compute 5da83868971acee9        0.03 ms/frame  longest    0.03
+  compute a1bf269d5b19f025        0.03 ms/frame  longest    0.03
+  draws: vertex 25ebc92075b62822 + pixel a9a0b814cd938ec0    0.03 ms/frame  longest    0.12
+  compute 82849f7a614208eb        0.03 ms/frame  longest    0.03
+  compute b2b782b5d732607d        0.03 ms/frame  longest    0.04
+  compute 2bba29bbd7c019bc        0.03 ms/frame  longest    0.05
+  compute 4fcf26015f70eecf        0.03 ms/frame  longest    0.03
+  compute 269b802f878c24e1        0.03 ms/frame  longest    0.03
+  layer: ambient radiance         0.03 ms/frame  longest    0.05
+  compute 66d8f8f6a74feddb        0.03 ms/frame  longest    0.03
+  compute ec68a4e805ecba26        0.03 ms/frame  longest    0.05
+  compute 3e7e04c03727b40c        0.03 ms/frame  longest    0.02
+  draws: vertex 88dc833624e2c5ec + pixel a7cfe758751c20aa    0.03 ms/frame  longest    0.03
+  compute 7c90a988167650a1        0.03 ms/frame  longest    0.03
+  compute 251d57fa0adf0b53        0.03 ms/frame  longest    0.03
+  compute ec40c284fa47807f        0.03 ms/frame  longest    0.03
+  compute f22a76fcb967ee59        0.03 ms/frame  longest    0.03
+  compute e30970f1727063fd        0.03 ms/frame  longest    0.03
+  compute a7eeed0646be1ab7        0.02 ms/frame  longest    0.03
+  compute 34d88edf583f3778        0.02 ms/frame  longest    0.05
+  compute e81fd01512ba1002        0.02 ms/frame  longest    0.03
+  draws: vertex 25ebc92075b62822 + pixel a944b2f732760372    0.02 ms/frame  longest    0.11
+  compute 2bfdc19dc1f25b3a        0.02 ms/frame  longest    0.06
+  compute 08055d95e9ee79c0        0.02 ms/frame  longest    0.03
+  compute df1c34cb6d9dbcfa        0.02 ms/frame  longest    0.03
+  compute 5ff1c28eb25904c0        0.02 ms/frame  longest    0.03
+  compute a14c1da4be7b9837        0.02 ms/frame  longest    0.05
+  compute b2efa9e53e9aa087        0.02 ms/frame  longest    0.03
+  compute d2b169b82f67ec5b        0.02 ms/frame  longest    0.06
+  compute f7f9f22551967b84        0.02 ms/frame  longest    0.03
+  compute 5e436c09d90ed218        0.02 ms/frame  longest    0.05
+  draws: vertex b1c7b63699659817    0.02 ms/frame  longest    0.03
+  compute 48426bae580a080c        0.02 ms/frame  longest    0.05
+  compute 3592426e3e9142d8        0.02 ms/frame  longest    0.03
+  draws: vertex 89f4093036398691 + pixel b30b0ce52e51bc0c    0.02 ms/frame  longest    0.12
+  compute e3730d3d043e0d90        0.02 ms/frame  longest    0.05
+  compute 88f6e5d9344943be        0.02 ms/frame  longest    0.03
+  compute ba4e20a2fd348338        0.02 ms/frame  longest    0.03
+  compute 11eeb27c2d15980d        0.02 ms/frame  longest    0.02
+  compute 2b17036bf3a1d615        0.02 ms/frame  longest    0.04
+  compute 535f8a954d8ec638        0.02 ms/frame  longest    0.01
+  compute 5fae02b711504eee        0.02 ms/frame  longest    0.03
+  compute fb666fb12f337286        0.02 ms/frame  longest    0.01
+  compute d3a9cedce74d91ce        0.02 ms/frame  longest    0.01
+  compute a17ec51447e9b9f1        0.02 ms/frame  longest    0.01
+  compute fd3c748e840337a9        0.02 ms/frame  longest    0.03
+  draws: vertex 60422bd8ecd0ba6f + pixel 0ae87df57872cddb    0.02 ms/frame  longest    0.03
+  compute f8a6133bfedc5759        0.02 ms/frame  longest    0.05
+  draws: vertex e2d6ef45c2cec159 + pixel 00ae3e9b98a0ae26    0.02 ms/frame  longest    0.15
+  compute 3d65925d7cd4a39a        0.02 ms/frame  longest    0.04
+  compute b96880482a17f632        0.02 ms/frame  longest    0.04
+  compute a4b6503d37087340        0.02 ms/frame  longest    0.03
+  compute 715da27a0501263f        0.02 ms/frame  longest    0.02
+  compute aab1b3c7248ee5de        0.02 ms/frame  longest    0.03
+  compute 72f552f4553fb5f9        0.02 ms/frame  longest    0.02
+  compute 3932709b61f074d0        0.02 ms/frame  longest    0.03
+  compute f76d0645aef65f3a        0.02 ms/frame  longest    0.06
+  compute 92298455bb30ed0e        0.02 ms/frame  longest    0.06
+  compute 13dfdd3b1136e407        0.02 ms/frame  longest    0.03
+  draws: vertex a2f648245d70a85c + pixel 9c4c292ae0e257c9    0.02 ms/frame  longest    0.02
+  compute c0105b973dae7e43        0.02 ms/frame  longest    0.05
+  compute e8f6ae0597846841        0.02 ms/frame  longest    0.08
+  compute 1f1fbd86759b3da2        0.02 ms/frame  longest    0.03
+  draws: vertex 82461328423747a6 + pixel 983a4ff5b7f5e8b6    0.02 ms/frame  longest    0.03
+  compute 53af89c0e1dccd2a        0.02 ms/frame  longest    0.04
+  compute 44fdeb707f882b7d        0.02 ms/frame  longest    0.04
+  compute 214cae4f6e1ef745        0.02 ms/frame  longest    0.05
+  compute 1f69e52b2cb228b9        0.02 ms/frame  longest    0.02
+  compute c3ed1564a33b2649        0.02 ms/frame  longest    0.04
+  compute fb9c7f430da14c4c        0.02 ms/frame  longest    0.02
+  compute 91b10a73e48b2192        0.02 ms/frame  longest    0.04
+  compute b8f3f7979d6bbc50        0.02 ms/frame  longest    0.02
+  compute 5b2ce592c3a5dd09        0.02 ms/frame  longest    0.02
+  compute 9b885ee6fdda77f5        0.02 ms/frame  longest    0.03
+  compute 690e2883f9dd25d8        0.02 ms/frame  longest    0.04
+  compute 139e01b0f71621d9        0.02 ms/frame  longest    0.05
+  compute 4996d173208d83eb        0.02 ms/frame  longest    0.04
+  compute dce085c07b9414b6        0.02 ms/frame  longest    0.05
+  compute 23d507cbb6a22e86        0.02 ms/frame  longest    0.05
+  compute 4ceef06fab7b49dc        0.02 ms/frame  longest    0.02
+  compute 0b922bb75dab88ed        0.02 ms/frame  longest    0.02
+  compute c1488f485ad606fb        0.02 ms/frame  longest    0.05
+  draws: vertex dd217cde3d9b34e3 + pixel 1521f43c684b5adb    0.02 ms/frame  longest    0.05
+  compute f42a5dca3107b08e        0.02 ms/frame  longest    0.02
+  draws: vertex 1d7b30217b395cd8 + pixel a2f4056b21115d43    0.02 ms/frame  longest    0.08
+  compute d3d595d35a4ee7bb        0.02 ms/frame  longest    0.02
+  compute 6aa0d2e1c65940f3        0.02 ms/frame  longest    0.04
+  compute 92c12c7a7d607a9a        0.02 ms/frame  longest    0.04
+  compute 24317e785c8688e3        0.02 ms/frame  longest    0.04
+  compute 5aaa5696da08522b        0.02 ms/frame  longest    0.04
+  compute 09a73f5bcb3ee2e8        0.02 ms/frame  longest    0.04
+  compute 022eb4531da1421b        0.02 ms/frame  longest    0.04
+  draws: vertex b8fc3874094e2b6d + pixel 91ab4f26e3c6f348    0.02 ms/frame  longest    0.03
+  draws: vertex a52f36788c76bc03 + pixel bd66ea98036f101c    0.02 ms/frame  longest    0.05
+  compute eac3d51050d9cc0c        0.02 ms/frame  longest    0.02
+  compute 3e828912260f63e1        0.02 ms/frame  longest    0.06
+  compute f9ed53343e371f47        0.02 ms/frame  longest    0.03
+  compute 3a56bc8c4389a473        0.02 ms/frame  longest    0.02
+  compute c7d7a6283fad3cd6        0.02 ms/frame  longest    0.03
+  compute 919d6cf07d39b9f8        0.02 ms/frame  longest    0.04
+  draws: vertex 66bf7e360a59f097 + pixel c599b17a8137cf75    0.02 ms/frame  longest    0.02
+  compute 3fe821a8916a4564        0.02 ms/frame  longest    0.04
+  compute 5b7af3b2c2cfe892        0.02 ms/frame  longest    0.05
+  compute 50e8544533433879        0.02 ms/frame  longest    0.03
+  compute 57618bcd8cc9101e        0.02 ms/frame  longest    0.04
+  draws: vertex 30ee260ef303ac7b + pixel f987c56098b9faff    0.02 ms/frame  longest    0.02
+  draws: vertex 5661fc67ffeefd94 + pixel b611cae927f41d36    0.02 ms/frame  longest    0.02
+  compute 4e5d5eee2aaffd68        0.02 ms/frame  longest    0.02
+  compute 1dac1718759424f2        0.02 ms/frame  longest    0.02
+  compute 9bdd33d77fb8ca0f        0.01 ms/frame  longest    0.03
+  compute dbdad6ff83aadb1c        0.01 ms/frame  longest    0.03
+  compute f607780aa8e502d0        0.01 ms/frame  longest    0.01
+  compute 53e3931a17a13ac5        0.01 ms/frame  longest    0.02
+  compute 36f04a4ed0ad1d9b        0.01 ms/frame  longest    0.02
+  compute 015832d72477fb26        0.01 ms/frame  longest    0.03
+  compute 0926a680fc26dcba        0.01 ms/frame  longest    0.03
+  compute 5002dc855d7c1bdd        0.01 ms/frame  longest    0.03
+  compute 88994c3496045f51        0.01 ms/frame  longest    0.02
+  compute e080e6a7cfb63a5b        0.01 ms/frame  longest    0.04
+  compute 2c3c2602cf51d780        0.01 ms/frame  longest    0.03
+  compute 0753e7f1ebeb1681        0.01 ms/frame  longest    0.03
+  compute 3a59b63b97ad1abd        0.01 ms/frame  longest    0.03
+  compute 137de2f8a7ef881c        0.01 ms/frame  longest    0.03
+  compute 89106710b9d623ca        0.01 ms/frame  longest    0.02
+  compute 71d5752d4d13974c        0.01 ms/frame  longest    0.03
+  compute 20ed134dfe212910        0.01 ms/frame  longest    0.03
+  compute 3a6594961b9247e7        0.01 ms/frame  longest    0.03
+  compute 077869cd9b1456ee        0.01 ms/frame  longest    0.03
+  compute 9453e092e33f7f9c        0.01 ms/frame  longest    0.03
+  compute 068c90badc86f1fd        0.01 ms/frame  longest    0.02
+  compute d84c0ca92452e526        0.01 ms/frame  longest    0.03
+  compute 9d4962b03185c07b        0.01 ms/frame  longest    0.03
+  compute 470abab5c440c9c8        0.01 ms/frame  longest    0.03
+  compute 3b9d6c2ddaae83d8        0.01 ms/frame  longest    0.03
+  compute 61d7c3333b73892d        0.01 ms/frame  longest    0.03
+  compute aa107f09071811ca        0.01 ms/frame  longest    0.03
+  compute 896cd6b48e0b735e        0.01 ms/frame  longest    0.03
+  compute f3c00fa863debb3b        0.01 ms/frame  longest    0.03
+  compute 631d7f5bc2692fd2        0.01 ms/frame  longest    0.03
+  compute a73284b60aa303ed        0.01 ms/frame  longest    0.03
+  compute a9c43aa1a29e7b32        0.01 ms/frame  longest    0.03
+  compute adc76ddaa3a13d20        0.01 ms/frame  longest    0.03
+  compute e09b484b7400df95        0.01 ms/frame  longest    0.03
+  compute 569d5818db7555f3        0.01 ms/frame  longest    0.03
+  compute 231d2daa66789312        0.01 ms/frame  longest    0.03
+  compute b7fc9aa161dbdff0        0.01 ms/frame  longest    0.03
+  compute d7792cca59ed128f        0.01 ms/frame  longest    0.03
+  draws: vertex 1ce8ba2fe12072c1 + pixel 4dd4a3d69c1bd8ca    0.01 ms/frame  longest    0.02
+  compute ecdc3a46f8db7a5d        0.01 ms/frame  longest    0.03
+  compute e81277c8be37103b        0.01 ms/frame  longest    0.03
+  compute 7cb338ecaeac0aa9        0.01 ms/frame  longest    0.04
+  compute aac91f96d7555409        0.01 ms/frame  longest    0.03
+  compute a4169662a3549d17        0.01 ms/frame  longest    0.03
+  compute 46539424133f9b74        0.01 ms/frame  longest    0.03
+  compute 9a6eb0b35e956927        0.01 ms/frame  longest    0.03
+  compute 9dc1b86497754e73        0.01 ms/frame  longest    0.03
+  compute d7ad7fcacbe52893        0.01 ms/frame  longest    0.03
+  compute a5399b214713f180        0.01 ms/frame  longest    0.03
+  compute 0bb64e3e583c4899        0.01 ms/frame  longest    0.03
+  compute f018c205b5199d39        0.01 ms/frame  longest    0.04
+  compute 9eeba5c4a5cc1bff        0.01 ms/frame  longest    0.04
+  compute 4e69dc8770bf27fc        0.01 ms/frame  longest    0.03
+  compute 3c5edc2725a39f30        0.01 ms/frame  longest    0.03
+  compute 9f1e01df5796c330        0.01 ms/frame  longest    0.03
+  compute eaeb10a22b9d6d7d        0.01 ms/frame  longest    0.02
+  compute 1512b6b81c4072ed        0.01 ms/frame  longest    0.04
+  compute 479975ca9ff7e370        0.01 ms/frame  longest    0.02
+  compute 4c780a471589d843        0.01 ms/frame  longest    0.03
+  compute a47d0bb7c7e1e8ca        0.01 ms/frame  longest    0.03
+  compute 3bc3bfd1cec35a7f        0.01 ms/frame  longest    0.03
+  compute a7aef9e157ccc7fb        0.01 ms/frame  longest    0.03
+  compute 2def80b5a6667abc        0.01 ms/frame  longest    0.03
+  compute ccb2ef0f61223a15        0.01 ms/frame  longest    0.03
+  compute 57a99301636eec5a        0.01 ms/frame  longest    0.03
+  compute 18406421ee8b6e8f        0.01 ms/frame  longest    0.04
+  compute 04f90cb19f940759        0.01 ms/frame  longest    0.03
+  compute ad8767d2da8435b8        0.01 ms/frame  longest    0.04
+  compute 230256e20bfd61ab        0.01 ms/frame  longest    0.03
+  compute ebd66fe3453f755d        0.01 ms/frame  longest    0.04
+  compute d0130073bb6f7a7d        0.01 ms/frame  longest    0.03
+  compute d46dfa0a902264ca        0.01 ms/frame  longest    0.02
+  compute 6c86597c4a6c9c5a        0.01 ms/frame  longest    0.03
+  compute 2e28ea6fb9dad3c2        0.01 ms/frame  longest    0.04
+  compute 6a20509b65f9a5f1        0.01 ms/frame  longest    0.03
+  compute f0641885a8311319        0.01 ms/frame  longest    0.02
+  compute 3d547602bdedb4eb        0.01 ms/frame  longest    0.04
+  compute e5929e833978d558        0.01 ms/frame  longest    0.03
+  compute 8c9910d177e922b6        0.01 ms/frame  longest    0.03
+  compute e82463dae16a79ee        0.01 ms/frame  longest    0.03
+  compute 0ae69044bfd15035        0.01 ms/frame  longest    0.04
+  compute 3b47ec04e064477f        0.01 ms/frame  longest    0.03
+  compute b084beb3ae6e27e3        0.01 ms/frame  longest    0.03
+  compute 464f5ba0daa4d1bb        0.01 ms/frame  longest    0.03
+  compute 4121071b5398393a        0.01 ms/frame  longest    0.03
+  compute a3f168d1790bbff9        0.01 ms/frame  longest    0.03
+  compute 44dfb4c9f4f58355        0.01 ms/frame  longest    0.03
+  compute 4e7bba07ffbe5625        0.01 ms/frame  longest    0.02
+  compute 06bb6e728c7c99bf        0.01 ms/frame  longest    0.06
+  compute e4a4da9c0f4d810e        0.01 ms/frame  longest    0.04
+  draws: vertex 8157a974717876a9 + pixel 3ded230430ee2590    0.01 ms/frame  longest    0.02
+  compute 321cc098721d9ca3        0.01 ms/frame  longest    0.02
+  compute 52a86f2c41d1882b        0.01 ms/frame  longest    0.02
+  compute 9ef9a9d818b27236        0.01 ms/frame  longest    0.02
+  compute 1e39de85388c6540        0.01 ms/frame  longest    0.04
+  draws: vertex 7f4b62129572a14d + pixel 5ad3a82b1c3cc63a    0.01 ms/frame  longest    0.02
+  draws: vertex bb17060a3ca7b24d + pixel b084b0f94910ed53    0.01 ms/frame  longest    0.01
+  compute 2781ba7ca7d68e34        0.01 ms/frame  longest    0.02
+  compute 2582aab1c7e668e5        0.01 ms/frame  longest    0.03
+  compute 27ce027e7188bed3        0.01 ms/frame  longest    0.03
+  compute 4c573a76d2eeba04        0.01 ms/frame  longest    0.03
+  compute 02384a60fda6f2d0        0.01 ms/frame  longest    0.04
+  compute 6a7fcb54bf246310        0.01 ms/frame  longest    0.03
+  compute ffa23aec3187f880        0.01 ms/frame  longest    0.03
+  compute 476446edcac7d521        0.01 ms/frame  longest    0.03
+  compute 2cc6decf9a73aedd        0.01 ms/frame  longest    0.03
+  compute 072f5fe96efd27e1        0.01 ms/frame  longest    0.03
+  compute 5f8cf29b763648eb        0.01 ms/frame  longest    0.03
+  compute dbdf9f9df42b2c69        0.01 ms/frame  longest    0.03
+  compute 8b789540787ce9b8        0.01 ms/frame  longest    0.03
+  compute e798cc38df9dabc0        0.01 ms/frame  longest    0.02
+  compute 98888f39b68dbfde        0.01 ms/frame  longest    0.02
+  compute c3cb00c582d26394        0.01 ms/frame  longest    0.03
+  compute e5742545a3591526        0.01 ms/frame  longest    0.03
+  compute 5ececdeb8cd235c2        0.01 ms/frame  longest    0.03
+  draws: vertex 37ab3687378a8761 + pixel f705157e661e716f    0.01 ms/frame  longest    0.02
+  compute e4a7e088c7780ce8        0.01 ms/frame  longest    0.02
+  compute 1e2975e51218868a        0.01 ms/frame  longest    0.02
+  compute e79dd4bd900b4200        0.01 ms/frame  longest    0.03
+  compute 08f914eec26d44e7        0.01 ms/frame  longest    0.03
+  compute ac0a990d1e4100f9        0.01 ms/frame  longest    0.02
+  compute 4848dd3d7139514c        0.01 ms/frame  longest    0.04
+  compute d6dba265fd10bc2b        0.01 ms/frame  longest    0.03
+  compute e18931c72af42e46        0.01 ms/frame  longest    0.02
+  compute 1c02f8131c508c75        0.01 ms/frame  longest    0.03
+  compute 3934246fb674f317        0.01 ms/frame  longest    0.03
+  compute 05b939a0705f27ed        0.01 ms/frame  longest    0.03
+  compute d2c52fcd936985b4        0.01 ms/frame  longest    0.03
+  compute 918081d4df02c5bc        0.01 ms/frame  longest    0.01
+  draws: vertex bb17060a3ca7b24d + pixel a5a79f925460d149    0.01 ms/frame  longest    0.01
+  compute 95233550c259a69e        0.01 ms/frame  longest    0.05
+  compute d5ef4f2bb16d9fa3        0.01 ms/frame  longest    0.03
+  compute c8a92fb86f31447f        0.01 ms/frame  longest    0.03
+  compute 119ee96f602f1668        0.01 ms/frame  longest    0.05
+  compute 5068b601735705a4        0.01 ms/frame  longest    0.03
+  compute 05ef21a2132db12d        0.01 ms/frame  longest    0.03
+  compute bff3758517ad9142        0.01 ms/frame  longest    0.03
+  compute a5b1c338a9607317        0.01 ms/frame  longest    0.02
+  compute 871583f211e7dae3        0.01 ms/frame  longest    0.01
+  compute 34121970d8a2e435        0.01 ms/frame  longest    0.01
+  compute d6c823b136947b10        0.01 ms/frame  longest    0.03
+  compute 50fe6dbe276e004f        0.01 ms/frame  longest    0.03
+  compute 44a9625f01769f33        0.01 ms/frame  longest    0.03
+  compute a97b0de6386eca68        0.01 ms/frame  longest    0.03
+  compute 7f05ddab771799a9        0.01 ms/frame  longest    0.03
+  compute fe0c502f0ee290a7        0.01 ms/frame  longest    0.01
+  compute 1b665832ef2a0ca6        0.01 ms/frame  longest    0.02
+  compute 738c1f4089f14c47        0.01 ms/frame  longest    0.01
+  compute 38b8a084895dbeae        0.01 ms/frame  longest    0.01
+  compute 0efa55e3d4952b26        0.01 ms/frame  longest    0.03
+  compute 0ee452e79fc5b98c        0.01 ms/frame  longest    0.01
+  compute ec8170ec97875620        0.01 ms/frame  longest    0.01
+  compute af4285d1da44a96e        0.01 ms/frame  longest    0.01
+  compute b01e713adfd1b66a        0.01 ms/frame  longest    0.01
+  compute d511f57ab09c0a90        0.01 ms/frame  longest    0.04
+  compute 58a085bb8210cccc        0.01 ms/frame  longest    0.03
+  compute 52b84c47ea411af2        0.01 ms/frame  longest    0.03
+  compute e90b8dcb8b4cfc6b        0.01 ms/frame  longest    0.01
+  compute 3d7af3f375b862bd        0.01 ms/frame  longest    0.03
+  compute 7b956e1f6d56609f        0.01 ms/frame  longest    0.01
+  compute dc20f390c4354fb4        0.01 ms/frame  longest    0.02
+  compute fce7d2cbef0f4a24        0.01 ms/frame  longest    0.01
+  compute e74c876bd581859b        0.01 ms/frame  longest    0.01
+  compute 7e36d2a6d7c6a341        0.01 ms/frame  longest    0.01
+  compute efc770e7f2c27b03        0.01 ms/frame  longest    0.01
+  compute 50477cd6f2bd62e8        0.01 ms/frame  longest    0.01
+  compute 74f02289c9df5432        0.01 ms/frame  longest    0.01
+  compute 5b47ab4f89743d00        0.01 ms/frame  longest    0.01
+  compute f6da51317fcef92e        0.01 ms/frame  longest    0.01
+  compute 31bc42e2ea163a1a        0.01 ms/frame  longest    0.01
+  compute e0ba27015903a5f3        0.01 ms/frame  longest    0.01
+  compute ba0853e333e60933        0.01 ms/frame  longest    0.01
+  compute 5e98acb32ee72e90        0.01 ms/frame  longest    0.01
+  compute cdfefd6c8bb5dddd        0.01 ms/frame  longest    0.01
+  compute 710a6eca5746445e        0.01 ms/frame  longest    0.01
+  compute 4f9e4161d703f789        0.01 ms/frame  longest    0.01
+  compute c60a8cc2683470c3        0.01 ms/frame  longest    0.01
+  compute 2a5cb98cf0749a82        0.01 ms/frame  longest    0.01
+  compute 8d7bf99583310094        0.01 ms/frame  longest    0.01
+  compute 29be03ccaa4e353a        0.01 ms/frame  longest    0.01
+  compute e62845424338161f        0.01 ms/frame  longest    0.01
+  compute 79d3f9f9b164ec42        0.01 ms/frame  longest    0.01
+  compute 63dcd49361dd8ec4        0.01 ms/frame  longest    0.01
+  compute d9075dd50b1cca09        0.01 ms/frame  longest    0.01
+  compute 008f3e09ac72b1e0        0.01 ms/frame  longest    0.01
+  compute b0b6a2622d6e72f0        0.01 ms/frame  longest    0.01
+  compute 482d518532477e6f        0.01 ms/frame  longest    0.01
+  compute 842de0c32bc8dcc5        0.01 ms/frame  longest    0.01
+  compute 2f12d0f639fb7ed0        0.01 ms/frame  longest    0.01
+  compute 63cb9879559651fa        0.01 ms/frame  longest    0.01
+  compute 422a5efe85d59e6a        0.01 ms/frame  longest    0.01
+  compute 2ec1dd27e95fdd16        0.01 ms/frame  longest    0.01
+  compute be87288ad49b521b        0.01 ms/frame  longest    0.01
+  compute 355f182eb23a2ccf        0.01 ms/frame  longest    0.01
+  compute 09a142d26deecbba        0.01 ms/frame  longest    0.03
+  compute 32738648a576fea0        0.01 ms/frame  longest    0.01
+  compute 0512c381f84c2ae9        0.01 ms/frame  longest    0.01
+  compute 0b07d50b76014236        0.01 ms/frame  longest    0.01
+  compute 16e698c250d4e48e        0.01 ms/frame  longest    0.01
+  compute d84645aebf8dca8f        0.01 ms/frame  longest    0.01
+  compute 02af016b81284952        0.01 ms/frame  longest    0.03
+  compute 741447eb077ae6d3        0.01 ms/frame  longest    0.01
+  compute 537522c620805a34        0.01 ms/frame  longest    0.03
+  compute eae3498e6553afa8        0.01 ms/frame  longest    0.02
+  compute 3ae51cc2b30eae9f        0.01 ms/frame  longest    0.03
+  compute 04d46e7934e1fe24        0.01 ms/frame  longest    0.03
+  compute 39613a32023e4def        0.01 ms/frame  longest    0.03
+  compute 649850fad69f9228        0.01 ms/frame  longest    0.03
+  compute a4df980a1c65fdbe        0.01 ms/frame  longest    0.03
+  compute 1d449fb6a212a044        0.01 ms/frame  longest    0.02
+  compute c47848abe71e05bb        0.01 ms/frame  longest    0.03
+  compute a1266cc7391ae0d6        0.01 ms/frame  longest    0.03
+  compute 203f78efece5bbdf        0.01 ms/frame  longest    0.03
+  compute 3b7b226a0af45f46        0.01 ms/frame  longest    0.03
+  compute e3d5f313df8f0bd0        0.01 ms/frame  longest    0.01
+  compute c4023b5da8f2ce0d        0.01 ms/frame  longest    0.03
+  compute 515371262d6da9f5        0.01 ms/frame  longest    0.03
+  compute c5eea4706e290002        0.01 ms/frame  longest    0.03
+  compute d43289c11944a7a1        0.01 ms/frame  longest    0.03
+  compute 592680ab38031b20        0.01 ms/frame  longest    0.03
+  compute f96d5cb8d72d9461        0.01 ms/frame  longest    0.03
+  compute e211ec7b25919742        0.01 ms/frame  longest    0.03
+  compute 5d4ad8bda6371f79        0.01 ms/frame  longest    0.03
+  compute f639f0fc07d7a39b        0.01 ms/frame  longest    0.03
+  compute e2bbb611de6511d4        0.01 ms/frame  longest    0.03
+  compute 307e048e4cdd99d4        0.01 ms/frame  longest    0.03
+  compute 3fa1fda35402c93f        0.01 ms/frame  longest    0.03
+  compute 0b3d156291158496        0.01 ms/frame  longest    0.03
+  compute ad1cf51b8a6c7096        0.01 ms/frame  longest    0.03
+  compute 5d061e6aed59c57d        0.01 ms/frame  longest    0.03
+  compute 1f8e2bb1d26f9a53        0.01 ms/frame  longest    0.03
+  compute 9aa61fc93f91d095        0.01 ms/frame  longest    0.03
+  compute dd18ab2b9c21b361        0.01 ms/frame  longest    0.03
+  compute e596f88f20c3ec8f        0.01 ms/frame  longest    0.03
+  compute 7514cdc54e3c9502        0.01 ms/frame  longest    0.03
+  compute 92646708c3651a59        0.01 ms/frame  longest    0.03
+  compute e14f4a9c5aab3a3e        0.01 ms/frame  longest    0.04
+  compute 196bf6114ff3a131        0.01 ms/frame  longest    0.02
+  compute dffafa6052629c85        0.01 ms/frame  longest    0.03
+  compute af702fa3ced4e6be        0.01 ms/frame  longest    0.01
+  compute d6e3a104264dd4c6        0.01 ms/frame  longest    0.03
+  compute 959a530059731c41        0.01 ms/frame  longest    0.01
+  compute 0b66319d2ec8ee68        0.01 ms/frame  longest    0.01
+  compute 05e074ad67e0d6d6        0.01 ms/frame  longest    0.04
+  compute 8a13d3da7f64b8d1        0.01 ms/frame  longest    0.03
+  draws: vertex 96c9731667f957ab + pixel 6800ca4531a415e8    0.01 ms/frame  longest    0.01
+  compute 4e296b1885c37b29        0.01 ms/frame  longest    0.60
+  compute 3173882c28a20b75        0.01 ms/frame  longest    0.02
+  compute 06989306fb3b54c2        0.01 ms/frame  longest    0.03
+  compute 291be4e50b1272f1        0.01 ms/frame  longest    0.03
+  compute 1f32b2302bce7ce4        0.01 ms/frame  longest    0.03
+  compute 3e7c51f5a390d0f0        0.01 ms/frame  longest    0.02
+  draws: vertex ed734c953c0eac78 + pixel e3594def92bc4514    0.01 ms/frame  longest    0.02
+  compute 655606bde02cfb00        0.01 ms/frame  longest    0.01
+  compute 19c48e8df2525284        0.01 ms/frame  longest    0.03
+  compute 3b741eb770b99f1f        0.01 ms/frame  longest    0.03
+  compute c519f7a7946e3702        0.01 ms/frame  longest    0.01
+  compute 81e79f687ae84943        0.01 ms/frame  longest    0.02
+  draws: vertex dd217cde3d9b34e3 + pixel 3e394e2c24cabfb5    0.01 ms/frame  longest    0.05
+  compute 6debf18bceee5f8d        0.01 ms/frame  longest    0.03
+  compute 52ab310c43b9f99c        0.01 ms/frame  longest    0.03
+  compute f60ea2c9d69cac35        0.01 ms/frame  longest    0.03
+  compute 4c0ac499ad613809        0.01 ms/frame  longest    0.02
+  compute ebf622dcaeae13db        0.01 ms/frame  longest    0.03
+  compute 6f3102255ddcda63        0.01 ms/frame  longest    0.03
+  compute 8317f8682f5b541c        0.01 ms/frame  longest    0.01
+  compute bb9c70158c1e22f8        0.01 ms/frame  longest    0.03
+  compute de1e54522d2b85a0        0.01 ms/frame  longest    0.03
+  draws: vertex 0260409b066ffdbe + pixel d2ea1a5e87561205    0.01 ms/frame  longest    0.02
+  compute 8b566eecfb71cacc        0.01 ms/frame  longest    0.01
+  compute 49c9aea86d416b02        0.01 ms/frame  longest    0.03
+  compute 9381f54ec01b7adb        0.01 ms/frame  longest    0.01
+  compute df28ea82c24dc056        0.01 ms/frame  longest    0.03
+  compute b58eb3ca6ee46427        0.01 ms/frame  longest    0.03
+  compute a133bf0a24aff410        0.01 ms/frame  longest    0.01
+  compute fb351395fc26d2d8        0.01 ms/frame  longest    0.01
+  draws: vertex 0260409b066ffdbe + pixel c5eee1b94c107f61    0.01 ms/frame  longest    0.08
+  compute 6200a2bc2cf0e9e8        0.01 ms/frame  longest    0.01
+  compute 3f2cbdc7d80ca3da        0.01 ms/frame  longest    0.01
+  draws: vertex 861bd1a467a31f9b + pixel e63bdd53a9b47da8    0.01 ms/frame  longest    0.02
+  compute e11233923e92d901        0.01 ms/frame  longest    0.02
+  compute dede4add85d1b300        0.01 ms/frame  longest    0.01
+  compute 7364921ed673344b        0.01 ms/frame  longest    0.03
+  compute 3a3c2b3f2364d207        0.01 ms/frame  longest    0.01
+  draws: vertex 2634f1e308bc9ae1 + pixel 3dc5a8831849e058    0.01 ms/frame  longest    0.02
+  compute fea2b7d3f17b504f        0.01 ms/frame  longest    0.01
+  compute d59ced807b1bfc3b        0.01 ms/frame  longest    0.02
+  compute 68c2568ad0d4f2eb        0.01 ms/frame  longest    0.01
+  compute 29cb081b31c4db70        0.01 ms/frame  longest    0.02
+  compute db40744873920422        0.01 ms/frame  longest    0.03
+  draws: vertex ed734c953c0eac78 + pixel c69cc7e93b396173    0.01 ms/frame  longest    0.03
+  compute 28153514665eb0ad        0.01 ms/frame  longest    0.02
+  draws: vertex 414c1700b5d7fb36 + pixel 00fae01469d3945d    0.01 ms/frame  longest    0.02
+  draws: vertex ed8559670386bfe1 + pixel 387423b7209fa45c    0.01 ms/frame  longest    0.01
+  compute 6fad2980c2774c90        0.01 ms/frame  longest    0.03
+  draws: vertex 5503f628fa7c8ac4 + pixel f79e8a2e8c379374    0.01 ms/frame  longest    0.02
+  draws: vertex 4adcfeaa24ae6450 + pixel 9ab96b7a002d6ac8    0.01 ms/frame  longest    0.01
+  draws: vertex ed734c953c0eac78 + pixel ef8d349e75ba18d5    0.01 ms/frame  longest    0.03
+  compute f0aa2b1e79275592        0.01 ms/frame  longest    0.05
+  draws: vertex 0260409b066ffdbe + pixel 85ed05c1914e0874    0.01 ms/frame  longest    0.02
+  compute 9854c48c240515f7        0.01 ms/frame  longest    0.01
+  compute 6a00f3f2f3518924        0.01 ms/frame  longest    0.03
+  compute 305809281f57812f        0.01 ms/frame  longest    0.03
+  compute 21e30428bed8410d        0.01 ms/frame  longest    0.03
+  compute 2da18cc9fbbe9a91        0.01 ms/frame  longest    0.04
+  compute f4ec8e2b4d2439f8        0.01 ms/frame  longest    0.03
+  draws: vertex 0260409b066ffdbe + pixel 5745ea12effca47f    0.01 ms/frame  longest    0.04
+  compute 5b919f378a79b1a1        0.01 ms/frame  longest    0.03
+  compute 76c35de1c2444e67        0.01 ms/frame  longest    0.01
+  compute 362753554f3ad60b        0.01 ms/frame  longest    0.01
+  draws: vertex 0d007b998ee2d8b2 + pixel c19a0b6c544d5e78    0.01 ms/frame  longest    0.01
+  compute f79824724d8e2daf        0.01 ms/frame  longest    0.04
+  compute 3506a565e0d3a428        0.01 ms/frame  longest    0.01
+  compute b461734931c923ed        0.01 ms/frame  longest    0.03
+  compute 4c9cd93d98b9347f        0.01 ms/frame  longest    0.03
+  compute dafaedf3b3cf3c09        0.01 ms/frame  longest    0.03
+  compute 93fb87bdc7295d2b        0.01 ms/frame  longest    0.01
+  compute baa527de08d002bf        0.01 ms/frame  longest    0.05
+  compute 2dc1a06791036e46        0.01 ms/frame  longest    0.03
+  compute a9983f75e1e974a1        0.01 ms/frame  longest    0.03
+  compute 06796b9a23b4a7b1        0.01 ms/frame  longest    0.03
+  compute d1934235b4c1a802        0.01 ms/frame  longest    0.03
+  compute 7398df71d31fc190        0.01 ms/frame  longest    0.03
+  compute 4c97c2ac777ebc3c        0.01 ms/frame  longest    0.03
+  compute 0d6e8ac93ccea91b        0.01 ms/frame  longest    0.03
+  compute 413a52a2e694f25c        0.01 ms/frame  longest    0.01
+  draws: vertex 25ebc92075b62822 + pixel 60aa3af524b8e3d4    0.01 ms/frame  longest    0.04
+  draws: vertex e3c73deaeb0bd936 + pixel a1f08b8b7d514a39    0.01 ms/frame  longest    0.02
+  compute 20ab5ea44cad8dca        0.01 ms/frame  longest    0.03
+  compute 6697dff15287e544        0.01 ms/frame  longest    0.03
+  compute acf14a70f37fb012        0.01 ms/frame  longest    0.05
+  compute ab8bd5a9904baf76        0.01 ms/frame  longest    0.03
+  compute 782e8e19cfa21ce1        0.01 ms/frame  longest    0.03
+  compute 962a7cfc5520cf4f        0.01 ms/frame  longest    0.03
+  compute b83629b90cd2b7bc        0.01 ms/frame  longest    0.03
+  compute 2d1a812e23c2b70f        0.01 ms/frame  longest    0.03
+  compute eb109d093eb4ddbe        0.01 ms/frame  longest    0.01
+  compute 8d0899ce5fcf72a7        0.01 ms/frame  longest    0.03
+  compute 4a88a9732b2f30c4        0.01 ms/frame  longest    0.03
+  compute 3c196d81eca7ff15        0.01 ms/frame  longest    0.04
+  compute 4fed4bf6248dbea2        0.01 ms/frame  longest    0.03
+  compute f11c3ddeaeb7d602        0.01 ms/frame  longest    0.03
+  compute 49460c1d1b5fafa0        0.01 ms/frame  longest    0.03
+  compute d1644714f77a1cc1        0.01 ms/frame  longest    0.01
+  compute e4d850a7baf18270        0.01 ms/frame  longest    0.01
+  compute df93b9fe80e2b9c2        0.01 ms/frame  longest    0.01
+  compute 1ac5f63486c4698b        0.01 ms/frame  longest    0.03
+  compute cedbff472d562f54        0.01 ms/frame  longest    0.02
+  compute 14dab98c0164d04f        0.01 ms/frame  longest    0.03
+  compute d03e92d301ccb71e        0.01 ms/frame  longest    0.01
+  compute ad20c49d82b0501b        0.01 ms/frame  longest    0.01
+  compute 32ed072b9f845048        0.01 ms/frame  longest    0.01
+  compute 13f18b271bfdaca6        0.01 ms/frame  longest    0.03
+  compute b90ad53ea8b086b0        0.01 ms/frame  longest    0.03
+  draws: vertex e574df0a07bd1d2f + pixel 010f09d6bae81e1a    0.01 ms/frame  longest    0.01
+  compute c5c4a7e31b5aa399        0.01 ms/frame  longest    0.03
+  compute fb251bdc3c450bd3        0.01 ms/frame  longest    0.04
+  compute 5e197ce95da2d6ad        0.01 ms/frame  longest    0.03
+  compute 5af5bbc0c3267799        0.01 ms/frame  longest    0.01
+  compute e060e18427b8cf33        0.01 ms/frame  longest    0.01
+  compute e71c92f2a86c8760        0.01 ms/frame  longest    0.03
+  compute 130103b0f409c622        0.01 ms/frame  longest    0.01
+  compute e510f34f4e2abadb        0.01 ms/frame  longest    0.03
+  compute 542917a7b1af4dcd        0.01 ms/frame  longest    0.03
+  draws: vertex 3dfbe36ee169849b + pixel e2074561159aaa87    0.01 ms/frame  longest    0.02
+  draws: vertex 9ad046a0c386b75d + pixel a9f81cb27f8acf70    0.01 ms/frame  longest    0.01
+  draws: vertex 0260409b066ffdbe + pixel f5ae08ee9859334e    0.01 ms/frame  longest    0.07
+  compute df3aef23e6df0b24        0.01 ms/frame  longest    0.03
+  compute 0184869d6e47e5fa        0.01 ms/frame  longest    0.03
+  compute 90f66a7ce8cd6085        0.01 ms/frame  longest    0.03
+  compute 76fdb58dbf701cbe        0.01 ms/frame  longest    0.01
+  compute 0f0b95cf52ddeb26        0.01 ms/frame  longest    0.01
+  compute 2862e80ae0bfbd1f        0.01 ms/frame  longest    0.03
+  compute bc6ca78d5425c179        0.01 ms/frame  longest    0.03
+  compute 915ed81ea580a276        0.01 ms/frame  longest    0.03
+  compute 7c1419b5888b6d38        0.01 ms/frame  longest    0.03
+  compute 8bbcbda6008eaa37        0.01 ms/frame  longest    0.03
+  compute c7feccae4e01e454        0.01 ms/frame  longest    0.03
+  compute 3cfb50ada169b379        0.01 ms/frame  longest    0.01
+  compute b585907117661f1b        0.01 ms/frame  longest    0.01
+  compute 339d476c267c03c7        0.01 ms/frame  longest    0.04
+  compute 3ead96ab96fd6411        0.01 ms/frame  longest    0.01
+  draws: vertex d91fdb5004fdadf1 + pixel 3ae25b11290cadde    0.01 ms/frame  longest    0.02
+  compute 7f29f243f0128590        0.01 ms/frame  longest    0.01
+  compute 00e6aef268b1ef81        0.01 ms/frame  longest    0.01
+  draws: vertex 61035531f438567c + pixel b75f06eeffbba0d3    0.01 ms/frame  longest    0.01
+  compute e947e7be26d05c57        0.01 ms/frame  longest    0.01
+  compute e22a5d3d6857a2f5        0.01 ms/frame  longest    0.01
+  compute ca7946cd9fb13845        0.01 ms/frame  longest    0.01
+  draws: vertex 43d3afaf6e3c1fb3 + pixel f51f7e1be64e6e9e    0.01 ms/frame  longest    0.01
+  compute 1b6fe0fd2e81c2dc        0.01 ms/frame  longest    0.01
+  compute 52e4d3db5aca7758        0.01 ms/frame  longest    0.01
+  compute a119712dc08b0171        0.01 ms/frame  longest    0.01
+  compute 75b2d419d73bf6e6        0.01 ms/frame  longest    0.01
+  compute 8463df89f38deca1        0.01 ms/frame  longest    0.01
+  draws: vertex 06411d5a37ed0cfa + pixel 4273011b11446435    0.01 ms/frame  longest    0.02
+  draws: vertex ec04f2362b9755db + pixel 9b75e0fbdd13c3aa    0.01 ms/frame  longest    0.02
+  compute e127e3469993ae80        0.01 ms/frame  longest    0.01
+  draws: vertex 0260409b066ffdbe + pixel c69cc7e93b396173    0.01 ms/frame  longest    0.04
+  compute 54bcc8478432ba15        0.01 ms/frame  longest    0.01
+  compute efc24eb5fd16cf7a        0.01 ms/frame  longest    0.01
+  compute dd300c5b7ad5fad2        0.01 ms/frame  longest    0.01
+  compute ce30cb330ef34306        0.01 ms/frame  longest    0.03
+  compute 6b48bef1005f4f2f        0.01 ms/frame  longest    0.01
+  draws: vertex 30ff0068faa0329b + pixel c63d5562b559c111    0.01 ms/frame  longest    0.02
+  compute cdd3d1fbc03932e7        0.01 ms/frame  longest    0.01
+  draws: vertex 282d84fbf51e4675 + pixel e2945217ae6bb2de    0.01 ms/frame  longest    0.01
+  compute 5b659025dbf3781d        0.01 ms/frame  longest    0.01
+  draws: vertex 25ebc92075b62822 + pixel 1b14318ca02eeada    0.01 ms/frame  longest    0.07
+  draws: vertex 9ce400572d5af7fa + pixel a7a20f06a33260f9    0.01 ms/frame  longest    0.01
+  draws: vertex 5d3a25d932263bb7 + pixel c94c4c7b5775cc2b    0.01 ms/frame  longest    0.01
+  draws: vertex 497c5fc6019a502a + pixel 914a3a6c07cfc8e3    0.01 ms/frame  longest    0.01
+  draws: vertex ed734c953c0eac78 + pixel 4eb407bd8e8d0223    0.01 ms/frame  longest    0.03
+  compute 95988cc1e16f1d89        0.01 ms/frame  longest    0.57
+  compute deec5fb86d9cc5f3        0.01 ms/frame  longest    0.48
+  draws: vertex 6e750a37b1da6949 + pixel d7b97830ede61511    0.01 ms/frame  longest    0.01
+  compute eeed82b877b44b5f        0.00 ms/frame  longest    0.15
+  compute b4939788e50c1ed7        0.00 ms/frame  longest    0.02
+  compute 8dbbdc8470b9ab03        0.00 ms/frame  longest    0.02
+  compute 0a4eca09cad151c0        0.00 ms/frame  longest    0.03
+  draws: vertex 2d539d4d776445e4 + pixel 088013d3dd53cab2    0.00 ms/frame  longest    0.01
+  compute e5008781a83e9e6d        0.00 ms/frame  longest    0.03
+  draws: vertex dd217cde3d9b34e3 + pixel d231e2ab662b60a8    0.00 ms/frame  longest    0.02
+  compute db18772fff8e2c62        0.00 ms/frame  longest    0.02
+  compute 84eafa50504bc9ef        0.00 ms/frame  longest    0.02
+  compute ede59e0c382bd4d9        0.00 ms/frame  longest    0.02
+  compute 776d835da5ffa646        0.00 ms/frame  longest    0.03
+  draws: vertex 7b14ea1622ec2d1e + pixel eef827557c6de334    0.00 ms/frame  longest    0.01
+  compute 756fa3f4e4b4e935        0.00 ms/frame  longest    0.03
+  compute 5d31643ffcd84085        0.00 ms/frame  longest    0.03
+  compute c33149466b5352ed        0.00 ms/frame  longest    0.03
+  draws: vertex 58eff6a8780dd898 + pixel 99d41f03ee2841a5    0.00 ms/frame  longest    0.02
+  compute dd1a1a8167ae636e        0.00 ms/frame  longest    0.03
+  compute 9c6637ef8c1f1d96        0.00 ms/frame  longest    0.03
+  compute 87df99711607dd60        0.00 ms/frame  longest    0.02
+  compute 26cf79a814c4a7c8        0.00 ms/frame  longest    0.03
+  compute 8a7b68076089f7a8        0.00 ms/frame  longest    0.03
+  compute 85f8e9aba7fde2a6        0.00 ms/frame  longest    0.03
+  compute a76402b7158613cf        0.00 ms/frame  longest    0.03
+  compute 037ba4fa5aecbf89        0.00 ms/frame  longest    0.02
+  compute 481d8caa494c661c        0.00 ms/frame  longest    0.03
+  compute b3077d23eaff71b8        0.00 ms/frame  longest    0.02
+  compute ce79e9eba7ae0348        0.00 ms/frame  longest    0.14
+  draws: vertex d9906623eda9098a + pixel 8a19c1635d1d81d2    0.00 ms/frame  longest    0.01
+  draws: vertex 13951cc8ec15e217 + pixel b3fab6a7f39d1a6a    0.00 ms/frame  longest    0.02
+  layer: title's barriers         0.00 ms/frame  longest    0.02
+  draws: vertex 58c9487ae46facf1    0.00 ms/frame  longest    0.01
+  compute abd7a22106898c66        0.00 ms/frame  longest    0.01
+  compute 0c0380d9ec648626        0.00 ms/frame  longest    0.01
+  compute 0ccc14877cbec21e        0.00 ms/frame  longest    0.01
+  compute d240837d597ce9d1        0.00 ms/frame  longest    0.01
+  compute f7fecc64e2b98ed5        0.00 ms/frame  longest    0.01
+  compute 738350c1a01b713a        0.00 ms/frame  longest    0.01
+  compute a83a0864ccef9b67        0.00 ms/frame  longest    0.01
+  compute ff6fdf23ce0b9048        0.00 ms/frame  longest    0.01
+  compute 1d44a723bdebbf27        0.00 ms/frame  longest    0.01
+  compute 31d703207b51549a        0.00 ms/frame  longest    0.01
+  compute b4b0427232707598        0.00 ms/frame  longest    0.01
+  compute fa0bd10a35bfef3c        0.00 ms/frame  longest    0.01
+  compute 240cb516c1af0bc3        0.00 ms/frame  longest    0.01
+  compute 466ec41d3f9d24c0        0.00 ms/frame  longest    0.01
+  compute 56f3bf2d9388e5a7        0.00 ms/frame  longest    0.01
+  compute 65de113e23fa4fdd        0.00 ms/frame  longest    0.01
+  draws: vertex 643bfd75255b460a + pixel 5542f25561f5dc75    0.00 ms/frame  longest    0.01
+  draws: vertex 25ebc92075b62822 + pixel a36c8b6617d1f517    0.00 ms/frame  longest    0.03
+  draws: vertex a0bf9b1825ed73b8 + pixel 22e705c89ac81b2f    0.00 ms/frame  longest    0.01
+  draws: vertex 81749e9de9a48b7b + pixel a09dcf112c9345a7    0.00 ms/frame  longest    0.01
+  draws: vertex 25ebc92075b62822 + pixel 01999631eaafe981    0.00 ms/frame  longest    0.05
+  draws: vertex 503485199c42e6d1 + pixel 3fc3a49cf5294684    0.00 ms/frame  longest    0.01
+  draws: vertex 0260409b066ffdbe + pixel 9bd8ee867331df96    0.00 ms/frame  longest    0.03
+  draws: vertex 1f908c28f4c7db57 + pixel b774c4cd8f38d36a    0.00 ms/frame  longest    0.01
+  draws: vertex 9ec97fba31754284 + pixel b8ae4f188396efe2    0.00 ms/frame  longest    0.02
+  draws: vertex 1d7b30217b395cd8 + pixel ae6cafce2e785964    0.00 ms/frame  longest    0.05
+  draws: vertex 5d81780e36bf1a03 + pixel 3d47668f90fc7155    0.00 ms/frame  longest    0.00
+  draws: vertex b3ba0ef9ee352720 + pixel 7115e46a79c78f98    0.00 ms/frame  longest    0.00
+  compute 65e969746fffdb7d        0.00 ms/frame  longest    0.03
+  draws: vertex 2b9a4af6f62ae3f1 + pixel 0365b49870481324    0.00 ms/frame  longest    0.02
+  draws: vertex 1d7b30217b395cd8 + pixel d36c1d9b2c71eb0e    0.00 ms/frame  longest    0.05
+  draws: vertex b33a788ba3adc9bf + pixel 7b5e713a559fc728    0.00 ms/frame  longest    0.01
+  compute df3cf10a274e26ca        0.00 ms/frame  longest    0.04
+  compute 021587bdd5335e89        0.00 ms/frame  longest    0.08
+  draws: vertex 1d7b30217b395cd8 + pixel a9e081652a1aef19    0.00 ms/frame  longest    0.05
+  draws: vertex afad629131a4d329    0.00 ms/frame  longest    0.00
+  draws: vertex 67af147c69986fd1 + pixel 758649b5598455c8    0.00 ms/frame  longest    0.00
+  compute e6a32775a6bb91c8        0.00 ms/frame  longest    0.01
+  compute dbfb6f9d172b3a43        0.00 ms/frame  longest    0.02
+  draws: vertex 089d6271be6650ef + pixel fcee612943c008e0    0.00 ms/frame  longest    0.03
+  draws: vertex 9620766a11d3bc13 + pixel 6e3dd0a722db7fbd    0.00 ms/frame  longest    0.01
+  compute 37e19ccb4f889f63        0.00 ms/frame  longest    0.01
+  draws: vertex 1d7b30217b395cd8 + pixel 05a8a301c0003780    0.00 ms/frame  longest    0.08
+  compute 6c4160eab4a573bb        0.00 ms/frame  longest    0.03
+  draws: vertex ed734c953c0eac78 + pixel 08b139450415cc8f    0.00 ms/frame  longest    0.00
+  layer: mip handles' copies      0.00 ms/frame  longest    0.14
+  draws: vertex dfafaf385b2f94e8 + pixel 06295fb1d1aefb78    0.00 ms/frame  longest    0.02
+  draws: vertex ed734c953c0eac78 + pixel 6a17862db2c70793    0.00 ms/frame  longest    0.00
+  draws: vertex ed734c953c0eac78 + pixel 85ed05c1914e0874    0.00 ms/frame  longest    0.00
+  compute 746fd4d8b0d88c3c        0.00 ms/frame  longest    0.01
+  compute fe71a5c67edd3d84        0.00 ms/frame  longest    0.01
+  draws: vertex 5d092465c345aa9c + pixel 3ea76fbaffd46f55    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 49e779574d6106dd    0.00 ms/frame  longest    0.03
+  draws: vertex 1d7b30217b395cd8 + pixel d75041520a656dbf    0.00 ms/frame  longest    0.03
+  draws: vertex 25ebc92075b62822 + pixel 017e20bf5d2a2258    0.00 ms/frame  longest    0.03
+  draws: vertex b4c1e8646c9976ff + pixel bc4241ef52a0fcea    0.00 ms/frame  longest    0.01
+  draws: vertex 7046d635e0a3ea4b + pixel b986f4edd4ed5e53    0.00 ms/frame  longest    0.01
+  draws: vertex 0c8470754c5d4e44 + pixel 40deac5fc988f351    0.00 ms/frame  longest    0.01
+  draws: vertex 1d7b30217b395cd8 + pixel 2c062bc42807dc97    0.00 ms/frame  longest    0.03
+  draws: vertex 35ae5ac539b11bdb + pixel faf3572725cb7766    0.00 ms/frame  longest    0.01
+  draws: vertex 1d7b30217b395cd8 + pixel 3be5dacd1837226a    0.00 ms/frame  longest    0.04
+  draws: vertex c6a7e6643a363179 + pixel 467477a19ec4864e    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel c486b5b0998694d8    0.00 ms/frame  longest    0.00
+  draws: vertex ed734c953c0eac78 + pixel f1406e86aae17e7e    0.00 ms/frame  longest    0.00
+  draws: vertex dd217cde3d9b34e3 + pixel 14939a08316d43be    0.00 ms/frame  longest    0.00
+  compute 6d7fe7745ab9c6d8        0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 56f461b68c70d514    0.00 ms/frame  longest    0.00
+  draws: vertex f4c8f6469ba0327d + pixel c4c70b24fb9a9e6f    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 3e8ad5988701d3f6    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 612df2975f0911b8    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 2891d4c723a11554    0.00 ms/frame  longest    0.01
+  draws: vertex 75d6e4513dc76347 + pixel 7af9b426673ce896    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel c27a93c925d7e8ae    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 823fb4575dcee101    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 0aabf9978d6c1976    0.00 ms/frame  longest    0.00
+  draws: vertex 46d1d66992281493 + pixel 4a06c1fef1883693    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel c18de7d104e56b65    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel bc2a04b36a530fb6    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 20ff9e83842556e7    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 785ec243988600c6    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 6779f6d8f122374e    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 1cfc0a2558857e87    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 0e44bcc54eaebe5f    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 23833b143a9df9a1    0.00 ms/frame  longest    0.00
+  draws: vertex 410bf89a9d22f138 + pixel 5ed78af77dc3f3e2    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 7b53bfb908e600dc    0.00 ms/frame  longest    0.00
+  draws: vertex 158d6b25888affae + pixel 6663f768dce77155    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 995ba081f7e2b0cd    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel e6f7b6d9e22cd324    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel e976a8bdc0d7f6a6    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 68f05ab862676b0d    0.00 ms/frame  longest    0.00
+  compute 559d9f0184e15fe3        0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 911d7fc4b8c8a0f2    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 95088e9dd85295fd    0.00 ms/frame  longest    0.00
+  draws: vertex a200eee5c17e3d39 + pixel a9f4ccee1ac38439    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 652059bbff01b947    0.00 ms/frame  longest    0.00
+  draws: vertex e82f519cb6c7087e + pixel 766d52cd7d614053    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel f9ee29866711515f    0.00 ms/frame  longest    0.00
+  draws: vertex fb9d4f23bdffa23f + pixel 045ba3a4d039b066    0.00 ms/frame  longest    0.00
+  draws: vertex ce21e8e9e28ab665 + pixel a99c4c71e5990b90    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 9f4fb3cfc4b1ade5    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel ea9a83af99e236cf    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 5d6f22410f5949b7    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 300260edd2874f2d    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 15a5b58a3a22df2a    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 0d17116cce6cd5e3    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel eb85ee57dc64978f    0.00 ms/frame  longest    0.00
+  compute afeea48bbb9913ad        0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 2df9f97cd6586068    0.00 ms/frame  longest    0.00
+  draws: vertex 221ceb385ecf49e4 + pixel ab8b697b82617abf    0.00 ms/frame  longest    0.00
+  draws: vertex c6181160bd6502cd + pixel 2cbe6dcb808ceb68    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 960a7c706257ea0b    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 252d7d1918382b30    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel eb4f145a7e0568ee    0.00 ms/frame  longest    0.00
+  draws: vertex 1836ba8ea00c0b69 + pixel c7b9d33d04ce489f    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel edb2f543cc59a381    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel c268a62e75a6e6cd    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel a243de59b2d011e6    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 0add77586f25189d    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 2e51149d58cc6777    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 8efefcb585ea794b    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 1fa497691eb7c266    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel e3bcc5316b65b7b0    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 92ef2381790a1276    0.00 ms/frame  longest    0.00
+  compute e8c962358d862e3f        0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 80879448645a5770    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel a836ba3bd6a5b237    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel bb126ca8a9cffa15    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel cfa481f13ee33032    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel c78c88091754e7c2    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel be640574342f9145    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 4f09104daf5ba5ca    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 78f880b15bdf527c    0.00 ms/frame  longest    0.00
+  draws: vertex b85b3c5df8e6d99f + pixel 1870bb9633c30fc4    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 1dfc591be994933e    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel ecdb5b426197607e    0.00 ms/frame  longest    0.00
+  draws: vertex 11e89ff07bfb74f9 + pixel 94268e8eff4dc1a2    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 47072c7c53d05ebc    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 04fd420176be05c1    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel b2b24814c181f319    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 7fb750dd116507fe    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 5911a3b7090199fb    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel fd940a43c740ed46    0.00 ms/frame  longest    0.00
+  draws: vertex 531722868851e35a + pixel 55e52a40b5d79b20    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel b9bc79bfd0277e66    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 40bb538794d42890    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel af2eb4e9bca12fb6    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 60b227610d3c32bc    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 0d95a0ceb34fc6f1    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel f7856b17a664eb79    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 5681f3efec027bb3    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 0296ce709dc01870    0.00 ms/frame  longest    0.00
+  draws: vertex 0cb180e8e0a447f0 + pixel 0b444570eabb1e3a    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 05e66d0be49e027a    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 54d209e7e321ba05    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel d45b2b89640bf050    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel aad19532d7780c6c    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 3406fa59069f6845    0.00 ms/frame  longest    0.00
+  draws: vertex 6c0acd36608ada2a + pixel 7ae856a0595f0cbe    0.00 ms/frame  longest    0.00
+  draws: vertex 36682d857e338fed + pixel 9ada5cf01caffc72    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel e96f7139032f8f5d    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 2b4c23611363ca49    0.00 ms/frame  longest    0.00
+  draws: vertex e7aa1aa62089c50b + pixel 22512ff82aa3957c    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel dbbaadd28af3826d    0.00 ms/frame  longest    0.00
+  draws: vertex 39a45bb8ad09e8d8 + pixel 17b5286d402a7c0c    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel c01891759d6c4f2f    0.00 ms/frame  longest    0.00
+  draws: vertex 5e5c8ce813945092 + pixel f78320a03bfbd0cf    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 2c8d50980febb198    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel a054e7d60e882066    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 91c9a0113a71a427    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel ea322c5300aa2796    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 9ae1a9dbf3fb93b7    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel fd7e2d86959f135e    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel c0a91bf2b86b59ba    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 19fa793c58887164    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 801757b6b310456b    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 5af770c45604f8ce    0.00 ms/frame  longest    0.00
+  draws: vertex 43aea6111ec27d05 + pixel b77c96c8aa1687eb    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 98c5128c42d140fe    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 5257b845b0f23ebc    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 7359cd38fb6f4e5f    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 6992feba843e3b84    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel f51f10b884794568    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 112608299bba6140    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel e3c5c6e1a15f4cd2    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 92b0b849091e5555    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 70f21bca39f8ad66    0.00 ms/frame  longest    0.00
+  draws: vertex 228f9647f5fd577c + pixel 18fa17c244b1043b    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 0ee1af2a410b17d8    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel e719b4c6e4da60b5    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel ebc77e1cefd43d5f    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 926aa2a378c45939    0.00 ms/frame  longest    0.00
+  draws: vertex ff70d542d6ee59e1 + pixel 9e34f46bca161e5f    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 2374acfc10e2856d    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 611b6752059e35b4    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 84b8a5a6f75d51ab    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 6f6b8d4baad18e0c    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel c37f4bac82b9a6a2    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel a4d6fe2c1450281b    0.00 ms/frame  longest    0.00
+  draws: vertex 8c6ebfe018c060bc + pixel 0a6150636b6bb031    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 81e89c94c362212c    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 64952657564ac80b    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 9ea0bbe23e1d1aad    0.00 ms/frame  longest    0.00
+  draws: vertex 11ecd5ec8032a477 + pixel 4ef7f52b61ea7cb6    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 839a71b2ae1ed3cc    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 3e7b4f542f8df12c    0.00 ms/frame  longest    0.00
+  draws: vertex 065dde37ff897943 + pixel 6c7c832b06beebb5    0.00 ms/frame  longest    0.00
+  draws: vertex 8109516ad7f33d9a + pixel 1b0d5fc04600f31e    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel c9fd5909b862647c    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 657fde7e6b7c5022    0.00 ms/frame  longest    0.00
+  draws: vertex c8957d6f842a487b + pixel 6cab7f93bd2f57b1    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel ba7e8d0c6d4fe972    0.00 ms/frame  longest    0.00
+  draws: vertex b16218e640eac9a4 + pixel 9c100baa942081c7    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 9c51ec9ad7c1e018    0.00 ms/frame  longest    0.00
+  draws: vertex 9e35c87f4456a2ab + pixel 7343c65041679e8f    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel fd9018fe65219125    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 677ea27c05f1a634    0.00 ms/frame  longest    0.00
+  compute a1b20bc47e3c9597        0.00 ms/frame  longest    0.00
+  draws: vertex cfe7d71f3e71f78b + pixel 45d9a44b8aaa1a1e    0.00 ms/frame  longest    0.00
+  draws: vertex 806c036ec0b35243 + pixel 2f441e74fcaa1bcc    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 318677e7a4d285a0    0.00 ms/frame  longest    0.00
+  draws: vertex 2c5d19c27dc889fd + pixel a7b1cc29ec8ff217    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 4208aa08680e120d    0.00 ms/frame  longest    0.00
+  draws: vertex 12266b887dfbcfe1 + pixel 220fcfc4973cd801    0.00 ms/frame  longest    0.00
+  layer: title's waits for earlier work, recorded again    0.00 ms/frame  longest    0.00
+  draws: vertex afa451a901c0aa53 + pixel 94f4fdd63217f833    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel c3b4b08090e25acf    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 5c328c66aebf35c2    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 19a0f73f65b212da    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel dc17f8b88d0e48a4    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 56547b837d9925bd    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel ebe3cfbb7f589b5a    0.00 ms/frame  longest    0.00
+  draws: vertex 2abade932d4f9953 + pixel f42adc42cef34cf9    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel f58238fa543d5ce3    0.00 ms/frame  longest    0.00
+  compute 17829ac71aab4e8d        0.00 ms/frame  longest    0.00
+  draws: vertex f899698165512557 + pixel 33076f25f1436137    0.00 ms/frame  longest    0.00
+  draws: vertex b481338feee8954a + pixel 662d9b72979f58b5    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel de68993bba6ad983    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel a526d35fb055216b    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 5a53c4e2b9144bea    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 7f1732ffa6159eb1    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 6714207ed48b0464    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 5c0525c0cfb49a4c    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 28c70aed49666625    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 2b12548ea9a26733    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 8dc057ff021fc7f1    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 8be3f98f633e3561    0.00 ms/frame  longest    0.00
+  draws: vertex 9d77d927e3e62e70 + pixel fa3534fe1e406e51    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel fccd4ff79c0c664d    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel a85222eff5bb9244    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel bf18e2718c0d440e    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel bd8c9aae0855b150    0.00 ms/frame  longest    0.00
+  draws: vertex 2298b7d0500f8f34 + pixel afee430d360e8b8c    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 8e7bd6d0b2ecdc6f    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel ab5a4fcfd3397eff    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel 6118bc6caf96212f    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 509c6f5687ee4a8a    0.00 ms/frame  longest    0.00
+  draws: vertex eeb9f36a6926cc69 + pixel 3ff205fd9ea10c68    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel d1bab293b9855d7a    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel e9dc7a3acfe9caae    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel aad45a3abf2dd14e    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel a9dca1630af9a7e2    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel cf56badd6a32cc9d    0.00 ms/frame  longest    0.00
+  draws: vertex cf2f573a3220ea3d + pixel f1cef35216a17fda    0.00 ms/frame  longest    0.00
+  draws: vertex 81d37a4f438d0a0e + pixel cb8af919d9e2512c    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel c54460b5beb4c89e    0.00 ms/frame  longest    0.00
+  draws: vertex cadace78b8d98aa8 + pixel 32b625e06f106d8c    0.00 ms/frame  longest    0.00
+  draws: vertex a2907e24f58f7484 + pixel 91980dc12cb0969a    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel c8c9598f8c4da0f7    0.00 ms/frame  longest    0.00
+  draws: vertex 97f6602ef92f466d + pixel b1692124313319f4    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel 7e39ed4b99383eeb    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 76c4122122312996    0.00 ms/frame  longest    0.00
+  draws: vertex 9a7847a47dcd9851 + pixel 78ec1a6cca5c6b60    0.00 ms/frame  longest    0.00
+  draws: vertex 72c739b61097456d + pixel b3cee404a0434d80    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 71fd409891c40b7a    0.00 ms/frame  longest    0.00
+  draws: vertex 25ebc92075b62822 + pixel b83c0eb36755cd84    0.00 ms/frame  longest    0.00
+  draws: vertex 1d7b30217b395cd8 + pixel 9d611ede930e5962    0.00 ms/frame  longest    0.00
+  draws: vertex dd217cde3d9b34e3 + pixel f6836fb360c58f80    0.00 ms/frame  longest    0.00

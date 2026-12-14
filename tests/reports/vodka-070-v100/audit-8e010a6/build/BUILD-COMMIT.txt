@@ -1,0 +1,36 @@
+# Build provenance — V100 audit of 8e010a6 (perf-comprehensive-dev)
+
+commit            : 8e010a691b20398e376631e73382b2e2874aba7e perf: coalesce GPU upload hashes and texture copy barriers; reduce alias recording overhead
+branch            : perf-comprehensive-dev
+source tree       : tools/prepare-vodka070-full.py --vodka vodka-base(8c65543) --out vodka-8e01 --ledger full8e01.json
+expected tree     : afb59c538b73228211e2a958bb6a0d5c1f2d6a4b
+verify            : 1228 tracked source files OK (Verified 1228 tracked source files for tree afb59c53...)
+docs reviewed     : docs/comprehensive-performance.md, -round2.md, -round3.md
+
+runtime build     :
+  env LARP_FFX_DIR = D:\GTA6.CYBERLEEK\build\ffx-sdk-v240
+  env RUSTFLAGS    = -C target-cpu=x86-64-v3
+  env CARGO_PROFILE_RELEASE_LTO = fat
+  env CARGO_PROFILE_RELEASE_CODEGEN_UNITS = 1
+  env VODKA_BUILD_ID = 8e010a691b20-20261214
+  profile.release  : debug = line-tables-only, lto = fat (repository manifest, same as published release)
+  cmd cargo.exe build --locked --release -p larp
+  result           : Finished release profile in 5m 04s
+  out target/release/vodka.exe  29829632 bytes
+      sha256 69C1F3891FA07FF6AA66ACF55B2977028B8B39C15E1B01CF9B26970547E5F167
+
+launcher build    :
+  pnpm install --frozen-lockfile ; pnpm test (84 pass / 0 fail) ; pnpm run build
+  env VODKA_BUILD_ID = 8e010a691b20-20261214
+  env CARGO_TARGET_DIR = ..\target\launcher
+  cmd cargo.exe build --locked --release (launcher/src-tauri)
+  result           : Finished release profile in 1m 20s (63 warnings, 0 errors)
+  out larp-launcher.exe -> deploy as vodka-launcher.exe  15178752 bytes
+      sha256 4B44BF6B0211465F118394D86EC0708CD35F853479516C86D1330DD59DB3F1DC
+  heap selector    : config.rs nv_shader_heap_mib default "1024", choices 1024 / 2048, rejects other values
+
+shader package    : target/shader-replace -> deploy, 208 .dxil
+                    (95 base wide + 8 no-ray + nvidia-od + heap-2097152 variants)
+deploy            : D:\GTA6.CYBERLEEK\build\v070test\deployCmp (independent copy of published 0.8.6 layout as carrier)
+seed data         : data/7952987A (fsr quality, 1280x720 windowed, same save / fixed camera)
+GPU / driver      : Tesla V100-SXM2-16GB / 582.78 / 16384 MiB
