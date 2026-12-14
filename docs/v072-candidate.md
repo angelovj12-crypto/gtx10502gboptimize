@@ -8,10 +8,10 @@ This is a development-only source candidate pinned to upstream Vodka 0.7.2 (`eeb
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git eeb86aeed707beb080e1be68b2aec411ac8d9cbd:refs/heads/vodka072
 python tools/prepare-vodka072.py --vodka vodka-base --out vodka-candidate --ledger candidate072.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree 7a92ef713ef1a1cd76cfab22a9f2e56e48b29374
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree 65070d9cf7ba9f37d5cd71a2b8f752b469ff3ee2
 ```
 
-The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, pins the final Git tree, and writes hashes of all 1361 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
+The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, pins the final Git tree, and writes hashes of all 1362 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
 
 ## Integration decisions
 
@@ -26,7 +26,8 @@ The generator checks the upstream tree and compressed patch digest, regenerates 
 ## Verification
 
 - Upstream 0.7.2 pinned tree: `acc102448c6d19978b8bbe59bc1d5e19260d6329`.
-- Independently replayed source tree: `7a92ef713ef1a1cd76cfab22a9f2e56e48b29374`; 1361 per-file hashes verified.
+- Original independently replayed integration tree: `7a92ef713ef1a1cd76cfab22a9f2e56e48b29374`; 1361 per-file hashes verified.
+- Optimized candidate source tree: `65070d9cf7ba9f37d5cd71a2b8f752b469ff3ee2`; see [mesh recording optimization](v072-mesh-recording-opt.md).
 - Shader library on Linux: 347 passed, 0 failed, 7 ignored.
 - Launcher TypeScript/Vite build succeeded; all 157 frontend tests passed.
 - Windows-target `larp-gpu` diagnostics and test-code type check succeeded in an isolated copy with SDK/native build stubs and pure-Rust BLAKE3. It is not a linked Windows build, DXIL validation, or D3D12 execution.
