@@ -1,0 +1,7 @@
+﻿branch=vodka-latest-audit-dev
+commit=bb816978
+source_tree=1e703d4619ac962e802d45c8a23d4eac4b4548f3
+ledger=full071-audit.json
+vodka_sha256=7D0C9695869EEAC9D15621E470D49D4EECADD174954BC5AEFC021C7AC69F8151
+size=29716992
+built=2026-12-14 13:33:04

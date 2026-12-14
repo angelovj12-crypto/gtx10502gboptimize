@@ -1,0 +1,11 @@
+{
+  "vodka_commit": "0585b4086b34ce767e0e2e16274ddab240ceba9a",
+  "vodka_release_commit": "0585b4086b34ce767e0e2e16274ddab240ceba9a",
+  "previous_backport_base": "18918459d5c196a6a7704b281de2ac7b06334567",
+  "replay_scaffold_commit": "8c65543e1b02bdb7c3c84e28a6f285f5685c7121",
+  "source_tree": "1e703d4619ac962e802d45c8a23d4eac4b4548f3",
+  "resolved_conflict_files": 71,
+  "upstream071_merge_conflicts": 45,
+  "source_integration_complete": true,
+  "production_ready": false
+}
