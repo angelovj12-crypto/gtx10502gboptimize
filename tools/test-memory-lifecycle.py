@@ -81,6 +81,18 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(result["metrics"]["alias_retired_mib"]["delta"], 1000)
         self.assertEqual(result["metrics"]["retire_objects"]["delta"], 0)
 
+    def test_allocation_failures_keep_old_and_new_records_separate(self):
+        log = (b"[stderr] 2026-12-15T01:00:00Z WARN host buffers: no shared buffer error=E_OUTOFMEMORY (0x8007000E) size=65536\n"
+               b"[stderr] 2026-12-15T01:00:01Z WARN unrelated size=8\n"
+               b"[stderr] 2026-12-15T01:00:02Z WARN host buffer allocation failed stage=\"Map(shared)\" pool=Copies size=65536 suppressed=2 hresult=0x8007000e "
+               b"completed=[99, 100] queued=Some((101, 0, 103)) started=101 finished=99 process_commit_bytes=4096 available_commit_bytes=Some(0) available_ram_bytes=None\n")
+        failures = mod.allocation_failures(log)
+        self.assertEqual(len(failures), 2)
+        self.assertEqual(failures[0], {"time": "2026-12-15T01:00:00Z", "stage": "legacy shared allocation/map", "hresult": "0x8007000E", "size": 65536})
+        self.assertEqual(failures[1], {"time": "2026-12-15T01:00:02Z", "stage": "Map(shared)", "pool": "Copies", "size": 65536, "suppressed": 2,
+                                      "hresult": "0x8007000E", "completed": [99, 100], "queued": [101, 0, 103], "started": 101, "finished": 99,
+                                      "process_commit_bytes": 4096, "available_commit_bytes": 0, "available_ram_bytes": None})
+
     def test_short_or_menu_only_not_comparable(self):
         self.assertEqual(mod.report([{"minute": 1}])["status"], "no_gameplay_samples")
         self.assertEqual(mod.report([{"minute": 1, "fps": 10}])["status"], "insufficient_post_warmup_samples")

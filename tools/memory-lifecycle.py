@@ -34,6 +34,49 @@ def decode(data):
     return data.decode("utf-8-sig", errors="replace")
 
 
+def allocation_failures(data):
+    text = re.sub(r"\x1b\[\s*[\d;\s]*m", "", decode(data))
+    record_start = r"(?=^(?:\[(?:stdout|stderr)\][ \t]+)?\d{4}-\d{2}-\d{2}T)"
+    failures = []
+    for block in re.split(record_start, text, flags=re.M):
+        block = re.sub(r"\s+", " ", block)
+        if "host buffer allocation failed" not in block and not re.search(r"host buffers: no (?:shared|unordered-access) buffer", block):
+            continue
+        point = {}
+        time = re.search(r"\d{4}-\d{2}-\d{2}T[^\s]+", block)
+        if time:
+            point["time"] = time[0]
+        stage = re.search(r'stage=(?:"([^"\n]+)"|([^\s]+))', block)
+        if stage:
+            point["stage"] = stage[1] or stage[2]
+        elif "no shared buffer" in block:
+            point["stage"] = "legacy shared allocation/map"
+        elif "no unordered-access buffer" in block:
+            point["stage"] = "legacy UAV allocation"
+        result = re.search(r"(?:hresult=|\()(?P<code>0x[0-9a-fA-F]{8})(?:\)|\b)", block)
+        if result:
+            point["hresult"] = result["code"].upper().replace("0X", "0x")
+        pool = re.search(r"\bpool=(\w+)", block)
+        if pool:
+            point["pool"] = pool[1]
+        for key in ("size", "suppressed", "started", "finished", "process_commit_bytes"):
+            result = re.search(rf"\b{key}=(\d+)", block)
+            if result:
+                point[key] = int(result[1])
+        for key in ("available_commit_bytes", "available_ram_bytes"):
+            result = re.search(rf"\b{key}=(?:Some\((\d+)\)|None)", block)
+            if result:
+                point[key] = int(result[1]) if result[1] else None
+        completed = re.search(r"\bcompleted=\[(\d+),\s*(\d+)\]", block)
+        if completed:
+            point["completed"] = [int(completed[1]), int(completed[2])]
+        queued = re.search(r"\bqueued=(?:Some\(\((\d+),\s*(\d+),\s*(\d+)\)\)|None)", block)
+        if queued:
+            point["queued"] = [int(queued[i]) for i in (1, 2, 3)] if queued[1] else None
+        failures.append(point)
+    return failures
+
+
 def sample_sessions(data):
     text = re.sub(r"\x1b\[\s*[\d;\s]*m", "", decode(data))
     sessions = []
@@ -100,10 +143,16 @@ def main():
     parser.add_argument("--window", type=int, default=10)
     parser.add_argument("--samples", action="store_true",
                         help="show all minute samples, even for short runs; a minute reset starts a new session")
+    parser.add_argument("--allocation-failures", action="store_true",
+                        help="extract buffer allocation failure records, including legacy logs")
     args = parser.parse_args()
     if args.warmup < 0 or args.window < 2:
         parser.error("warmup must be nonnegative and window must be at least two")
-    sessions = sample_sessions(args.log.read_bytes())
+    data = args.log.read_bytes()
+    if args.allocation_failures:
+        print(json.dumps({"allocation_failures": allocation_failures(data)}, indent=2))
+        return
+    sessions = sample_sessions(data)
     if args.samples:
         result = {"sessions": sessions}
     else:

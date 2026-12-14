@@ -49,7 +49,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree afb59c538b73228211e2a958bb6a0d5c1f2d6a4b
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 7c08b3e1eff948438d91ca4340aac9bf1daf66a1
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -149,6 +149,14 @@ jobs:
           cargo test --locked -p larp-gpu --lib overlap_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib cardmem::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib heaps::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pager::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib owned_copy_scratch_is_required_only_for_same_buffer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib buffer_allocation_failure_mark_is_thread_local
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib poolheap::reset_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -292,7 +300,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree afb59c538b73228211e2a958bb6a0d5c1f2d6a4b
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 7c08b3e1eff948438d91ca4340aac9bf1daf66a1
       - uses: pnpm/action-setup@v4
         with:
           version: 10

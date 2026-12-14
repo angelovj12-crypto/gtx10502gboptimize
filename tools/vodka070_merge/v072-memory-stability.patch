@@ -1,0 +1,1082 @@
+diff --git a/crates/larp-gpu/src/heaps.rs b/crates/larp-gpu/src/heaps.rs
+index 168541d..7890bc8 100644
+--- a/crates/larp-gpu/src/heaps.rs
++++ b/crates/larp-gpu/src/heaps.rs
+@@ -35,8 +35,9 @@
+ //! with every piece free is released, but for one spare of each kind kept
+ //! empty for the next buffers (uploads keep a bounded burst reserve): made and let go every frame, they would
+ //! otherwise make and release a heap at the boundary. When memory use
+-//! reaches the target on a tight-budget card, the sweep can release a card
+-//! spare that has stayed empty for several seconds. A heap's number stays
++//! reaches the target on a tight-budget card, the sweep can release each
++//! idle card spare. Past the budget, it shortens the wait on any card.
++//! A heap's number stays
+ //! its own while it lives (pieces name it); a released
+ //! one's number is taken by the next heap made. Releasing is safe once every
+ //! piece is free: a buffer's piece is given back when the host destroys the
+@@ -51,7 +52,7 @@
+ use std::collections::BTreeMap;
+ use std::ffi::c_void;
+ use std::sync::Mutex;
+-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
++use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+ 
+ use windows::Win32::Graphics::Direct3D12::*;
+ use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+@@ -65,6 +66,8 @@ const MOST: u64 = 32 << 20;
+ const STEP: u64 = 64 << 10;
+ /// Let buffers made every frame keep reusing the spare under pressure.
+ const SPARE_IDLE_MS: u64 = 5_000;
++/// VGLALALA's vodka-rdna 9cd83d07: one sweep interval past the budget.
++const OVER_BUDGET_IDLE_MS: u64 = 1_000;
+ 
+ /// A heap's size for [`Kind::CardTilesFixed`]. Port of the standalone
+ /// fixed-heap sizing of LarpCity PR #5692 (commit `15e0c686`), without the
+@@ -100,6 +103,7 @@ pub(crate) enum Kind {
+ 
+ /// How many [`Kind`]s there are.
+ const KINDS: usize = 5;
++const CARD_KINDS: [Kind; 2] = [Kind::Card, Kind::CardTilesFixed];
+ 
+ /// A heap's size on a card with under [`SMALL_CARD`] of its own memory. A
+ /// heap goes back only when every piece of it is free, and the buffers a
+@@ -252,10 +256,39 @@ static UPLOAD_GROWTH: crate::refill::Refill = crate::refill::Refill::new();
+ const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+ const UPLOAD_LIMIT: usize = 8;
+ const UPLOAD_IDLE_MS: u64 = 10_000;
+-static PRESSURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++// Publish the entire reserve policy at once to growth and return paths.
++static UPLOAD_SPARES: AtomicUsize = AtomicUsize::new(UPLOAD_LIMIT);
++static LOW_RAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++pub(crate) fn low_ram() -> bool {
++    LOW_RAM.load(Ordering::Relaxed)
++}
++
++// Adapted from JamesCicada's #1675. The arena and upload reserve share
++// one sample and stay lean until both commit and physical RAM recover.
++fn ram_pressure(previous: bool, headroom: Option<(u64, u64)>) -> bool {
++    let Some((commit, physical)) = headroom else { return previous };
++    commit.min(physical) < if previous { 3 << 30 } else { 2 << 30 }
++}
++
++fn upload_spares(ram: bool, headroom: Option<(u64, u64)>, video: Option<[u64; 4]>, previous: usize) -> usize {
++    if video.is_some_and(|[_, _, budget, used]| budget > 0 && used > budget / 4 * 3) {
++        return 0; // Preserve the shared video memory budget guard.
++    }
++    if !ram {
++        return UPLOAD_LIMIT;
++    }
++    // Match the pipeline workers' critical floor. A failed sample must
++    // not relax an existing critical limit.
++    headroom.map_or(previous.min(1), |(commit, physical)| usize::from(commit.min(physical) >= 1 << 30))
++}
++
++fn upload_growth_allowed() -> bool {
++    UPLOAD_SPARES.load(Ordering::Relaxed) == UPLOAD_LIMIT
++}
+ 
+ fn needs_room(pool: &Pool) -> bool {
+-    pool.growth == Growth::Ready && !PRESSURE.load(Ordering::Relaxed)
++    pool.growth == Growth::Ready && upload_growth_allowed()
+         && pool.heaps.iter().flatten().flat_map(|h| h.free.values()).map(|n| n / MOST).sum::<u64>() < 2
+ }
+ 
+@@ -281,20 +314,29 @@ fn request_growth(device: &ID3D12Device) {
+     }
+ }
+ 
+-fn trim_upload(empty: usize, since: Option<u64>, now: u64, pressure: bool) -> bool {
+-    pressure || (empty > 2 && since.is_some_and(|t| now.saturating_sub(t) >= UPLOAD_IDLE_MS))
++fn trim_upload(empty: usize, since: Option<u64>, now: u64, limit: usize, newest: bool) -> bool {
++    match limit {
++        0 => true,
++        1 => !newest || since.is_none_or(|t| now.saturating_sub(t) >= UPLOAD_IDLE_MS),
++        _ => empty > 2 && since.is_some_and(|t| now.saturating_sub(t) >= UPLOAD_IDLE_MS),
++    }
+ }
+ 
+-/// Trim one cold spare per tick, or all empty uploads under memory pressure.
++/// Trim one cold spare per tick. Under moderate RAM pressure only the
++/// newest warm spare survives, and under critical pressure none do.
+ /// Freeing a heap can enter the driver, so release after unlocking the table.
+ pub(crate) fn second() {
+-    if !crate::perf_flags::upload_heap_retain() && !crate::perf_flags::heap_grow_one() {
+-        return;
++    let headroom = crate::host::available_commit_headroom().zip(crate::host::available_physical_ram());
++    let ram = ram_pressure(low_ram(), headroom);
++    LOW_RAM.store(ram, Ordering::Relaxed);
++    if ram {
++        crate::pager::reclaim_kept();
+     }
+-    let pressure = crate::host::host().and_then(|h| h.video_memory())
+-        .is_some_and(|[_, _, budget, used]| budget > 0 && used > budget / 4 * 3);
+-    PRESSURE.store(pressure, Ordering::Relaxed);
+-    if !crate::perf_flags::upload_heap_retain() {
++    let video = crate::host::host().and_then(|h| h.video_memory());
++    let limit = upload_spares(ram, headroom, video, UPLOAD_SPARES.load(Ordering::Relaxed));
++    UPLOAD_SPARES.store(limit, Ordering::Relaxed);
++    let pressure = limit < UPLOAD_LIMIT;
++    if !pressure && !crate::perf_flags::upload_heap_retain() {
+         return;
+     }
+     let now = crate::host::now_ms();
+@@ -302,9 +344,13 @@ pub(crate) fn second() {
+     {
+         let mut pools = pools();
+         let pool = &mut pools[Kind::Upload as usize];
+-        let empty = pool.heaps.iter().flatten().filter(|h| h.empty()).count();
+-        for slot in &mut pool.heaps {
+-            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, pressure)) {
++        let empties = pool.heaps.iter().enumerate().filter_map(|(i, h)| {
++            h.as_ref().filter(|h| h.empty()).map(|h| (i, h.empty_since))
++        });
++        let empty = empties.clone().count();
++        let newest = empties.max_by_key(|&(_, since)| since).map(|(i, _)| i);
++        for (i, slot) in pool.heaps.iter_mut().enumerate() {
++            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, limit, newest == Some(i))) {
+                 retired.extend(slot.take());
+                 if !pressure {
+                     break;
+@@ -391,7 +437,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
+         Some((made, ahead))
+     };
+     let (piece, ahead) = take_or_grow(kind, one, available, make)?;
+-    if ahead {
++    if ahead && upload_growth_allowed() {
+         request_growth(device);
+     }
+     Some(piece)
+@@ -476,6 +522,12 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
+     let made = Heap { heap: heap.clone(), size, free, free_bytes, empty_since: (len == 0).then(crate::host::now_ms) };
+     let mut pools = pools();
+     let pool = &mut pools[kind as usize];
++    // A sweep may have run while a speculative CreateHeap was in the driver.
++    if len == 0 && kind == Kind::Upload && !upload_growth_allowed() {
++        drop(pools);
++        release(kind, Some(made));
++        return None;
++    }
+     if len != 0 && matches!(pool.growth, Growth::RetryAfter(_)) {
+         pool.growth = Growth::Ready;
+     }
+@@ -498,6 +550,16 @@ fn give(kind: Kind, heap: usize, at: u64, len: u64) {
+     COUNT[1].fetch_add(1, Ordering::Relaxed);
+ }
+ 
++// At moderate pressure keep the newly emptied heap in preference to a
++// colder spare. A burst ending just before the sweep still gets reused.
++fn retire_on_return(limit: usize, returned: usize, mut others: impl Iterator<Item = usize>) -> Option<usize> {
++    match limit {
++        0 => Some(returned),
++        1 => others.next(),
++        _ => others.nth(limit - 1).map(|_| returned),
++    }
++}
++
+ /// A piece free again: joined with the free pieces beside it. A heap it
+ /// leaves empty is released unless it is its kind's spare (module comment,
+ /// "Heaps go back").
+@@ -523,17 +585,19 @@ fn put_back(kind: Kind, heap: usize, mut at: u64, mut len: u64) {
+         if !h.empty() {
+             return;
+         }
+-        if kind == Kind::Card || retain {
++        if kind.on_card() || kind == Kind::Upload {
+             h.empty_since = Some(crate::host::now_ms());
+         }
+-        if retain && pool.heaps.iter().flatten().filter(|h| h.empty()).count() <= UPLOAD_LIMIT {
+-            return;
+-        }
+-        if pool.heaps.iter().enumerate().any(|(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty)) {
+-            pool.heaps[heap].take()
++        let mut others = pool.heaps.iter().enumerate().filter_map(|(i, h)| {
++            (i != heap && h.as_ref().is_some_and(Heap::empty)).then_some(i)
++        });
++        let limit = UPLOAD_SPARES.load(Ordering::Relaxed);
++        let retire = if kind == Kind::Upload && (retain || limit < UPLOAD_LIMIT) {
++            retire_on_return(limit, heap, others)
+         } else {
+-            None
+-        }
++            others.next().map(|_| heap)
++        };
++        retire.and_then(|i| pool.heaps[i].take())
+     };
+     // Dropped outside the lock: the host's release of the heap.
+     release(kind, released);
+@@ -547,25 +611,20 @@ fn release(kind: Kind, released: Option<Heap>) {
+     }
+ }
+ 
+-fn spare_idle(empty_since: Option<u64>, now: u64) -> bool {
+-    empty_since.is_some_and(|since| now.saturating_sub(since) >= SPARE_IDLE_MS)
++fn card_spare_idle_ms(f: crate::cardmem::Figures, tight: bool) -> Option<u64> {
++    if f.budget != 0 && f.used > f.budget {
++        Some(OVER_BUDGET_IDLE_MS)
++    } else if tight && f.budget != 0 && f.used >= f.target() {
++        Some(SPARE_IDLE_MS)
++    } else {
++        None
++    }
+ }
+ 
+-/// Releases a cold, fully empty DEFAULT heap under local memory pressure.
+-/// The pool lock covers the age check and removal, so a racing allocation
+-/// either gets the heap and clears its age or searches for another one.
+-pub(crate) fn trim_idle_card_spare() {
+-    if !crate::cardmem::tight_budget() || !crate::cardmem::figures().is_some_and(|f| f.used >= f.target()) {
+-        return;
+-    }
+-    let now = crate::host::now_ms();
+-    let released = {
+-        let mut pools = pools();
+-        pools[Kind::Card as usize].heaps.iter_mut()
+-            .find(|h| h.as_ref().is_some_and(|h| spare_idle(h.empty_since, now)))
+-            .and_then(Option::take)
+-    };
+-    release(Kind::Card, released);
++// Adapted from hodenbaer's VODKA #1541. A pool that cannot grow may
++// still be able to serve the next allocation from its spare.
++fn trim_card_spare(growth: Growth, empty: bool, empty_since: Option<u64>, now: u64, idle_ms: u64) -> bool {
++    empty && growth.allowed(now) && empty_since.is_some_and(|since| now.saturating_sub(since) >= idle_ms)
+ }
+ 
+ #[cfg(test)]
+@@ -619,19 +678,98 @@ mod tests {
+ 
+     #[test]
+     fn upload_bursts_hold_spares_only_while_useful() {
+-        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, false));
+-        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, false));
+-        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, false));
+-        assert!(trim_upload(1, Some(20), 20, true));
++        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, UPLOAD_LIMIT, false));
++        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, UPLOAD_LIMIT, false));
++        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, UPLOAD_LIMIT, false));
++        assert!(trim_upload(1, Some(20), 20, 0, true));
++        assert!(trim_upload(2, Some(20), 20, 1, false));
++        assert!(!trim_upload(2, Some(20), 20, 1, true));
++        assert!(trim_upload(1, Some(20), UPLOAD_IDLE_MS + 20, 1, true));
++        assert_eq!(retire_on_return(1, 4, [2].into_iter()), Some(2));
++        assert_eq!(retire_on_return(UPLOAD_LIMIT, 8, 0..8), Some(8));
++        assert_eq!(retire_on_return(UPLOAD_LIMIT, 7, 0..7), None);
++    }
++
++    #[test]
++    fn repeated_upload_bursts_reuse_one_spare_unless_ram_is_critical() {
++        let gib = 1 << 30;
++        let allocations = |sample| {
++            let ram = ram_pressure(false, Some(sample));
++            let limit = upload_spares(ram, Some(sample), None, UPLOAD_LIMIT);
++            let mut made = 0;
++            let mut spare = None;
++            for burst in 0..20 {
++                let now = burst * 1000;
++                let heap = take_or_grow(Kind::Upload, false, || spare.map(Some), || {
++                    made += 1;
++                    Some(made)
++                }).unwrap();
++                // Each burst returns its last piece, then crosses a sweep
++                // before the next allocation. No two bursts overlap.
++                spare = retire_on_return(limit, heap, std::iter::empty()).is_none().then_some(heap);
++                if spare.is_some() && trim_upload(1, Some(now), now + 999, limit, true) {
++                    spare = None;
++                }
++            }
++            made
++        };
++        for (free, expected) in [(gib, 1), (gib - 1, 20)] {
++            assert_eq!(allocations((free, 8 * gib)), expected);
++            assert_eq!(allocations((8 * gib, free)), expected);
++        }
+     }
+ 
+     #[test]
+-    fn trim_requires_a_continuously_empty_spare() {
+-        assert!(!spare_idle(None, 20_000));
+-        assert!(!spare_idle(Some(1_000), 999));
+-        assert!(!spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS - 1));
+-        assert!(spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS));
+-        assert!(!spare_idle(Some(6_001), 6_001));
++    fn ram_pressure_requires_both_headrooms_to_recover() {
++        let gib = 1 << 30;
++        for sample in [(gib, 8 * gib), (8 * gib, gib)] {
++            assert!(ram_pressure(false, Some(sample)));
++        }
++        assert!(!ram_pressure(false, Some((2 * gib, 2 * gib))));
++        assert!(ram_pressure(true, Some((3 * gib, 3 * gib - 1))));
++        assert!(!ram_pressure(true, Some((3 * gib, 3 * gib))));
++        for previous in [true, false] {
++            assert_eq!(ram_pressure(previous, None), previous);
++        }
++        assert_eq!(upload_spares(true, None, None, 0), 0);
++        assert_eq!(upload_spares(true, None, None, 1), 1);
++        assert_eq!(upload_spares(false, None, Some([0, 0, 100, 76]), 1), 0);
++        assert_eq!(upload_spares(false, None, Some([0, 0, 100, 75]), 1), UPLOAD_LIMIT);
++        assert_eq!(upload_spares(false, None, Some([0, 0, 0, 76]), 1), UPLOAD_LIMIT);
++    }
++
++    #[test]
++    fn only_over_budget_cards_use_the_short_spare_timeout() {
++        use crate::cardmem::Figures;
++        for (budget, tight) in [(7_u64 << 30, true), (16 << 30, false)] {
++            let f = Figures { budget, system: budget, used: 0 };
++            let normal = tight.then_some(SPARE_IDLE_MS);
++            assert_eq!(card_spare_idle_ms(Figures { used: f.target() - 1, ..f }, tight), None);
++            assert_eq!(card_spare_idle_ms(Figures { used: f.target(), ..f }, tight), normal);
++            assert_eq!(card_spare_idle_ms(Figures { used: budget, ..f }, tight), normal);
++            assert_eq!(card_spare_idle_ms(Figures { used: budget + 1, ..f }, tight), Some(OVER_BUDGET_IDLE_MS));
++        }
++        assert_eq!(card_spare_idle_ms(Figures { budget: 0, system: 0, used: 1 }, true), None);
++    }
++
++    #[test]
++    fn trim_requires_a_continuously_empty_spare_and_a_pool_that_can_grow() {
++        for kind in [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::CardTilesFixed] {
++            assert_eq!(CARD_KINDS.contains(&kind), kind.on_card());
++        }
++        for idle in [SPARE_IDLE_MS, OVER_BUDGET_IDLE_MS] {
++            let cold = 1_000 + idle;
++            let trim = |growth, empty, since, now| trim_card_spare(growth, empty, since, now, idle);
++            assert!(!trim(Growth::Ready, true, None, 20_000));
++            assert!(!trim(Growth::Ready, true, Some(1_000), 999));
++            assert!(!trim(Growth::Ready, true, Some(1_000), cold - 1));
++            assert!(trim(Growth::Ready, true, Some(1_000), cold));
++            assert!(!trim(Growth::Ready, false, Some(1_000), cold));
++            assert!(!trim(Growth::Ready, true, Some(cold), cold));
++            assert!(!trim(Growth::Unsupported, true, Some(1_000), cold));
++            assert!(!trim(Growth::RetryAfter(cold + 1), true, Some(1_000), cold));
++            assert!(trim(Growth::RetryAfter(cold), true, Some(1_000), cold));
++        }
+     }
+ 
+     #[test]
+@@ -952,19 +1090,31 @@ pub(crate) fn counts() -> [u64; 5] {
+     ]
+ }
+ 
+-pub(crate) fn trim_idle(card_pressure: bool, commit_pressure: bool, _now: u64) {
++pub(crate) fn trim_idle(card_pressure: bool, commit_pressure: bool, now: u64) {
++    let card_idle = card_pressure.then(|| {
++        crate::cardmem::figures().and_then(|f| card_spare_idle_ms(f, crate::cardmem::tight_budget())).unwrap_or(SPARE_IDLE_MS)
++    });
+     let mut retired = Vec::new();
+     {
+         let mut pools = pools();
+         for kind in [Kind::Card, Kind::CardTilesFixed, Kind::Upload, Kind::ReadBack, Kind::Shared] {
+-            if (kind.on_card() && card_pressure) || (!kind.on_card() && commit_pressure) {
+-                for slot in &mut pools[kind as usize].heaps {
+-                    if slot.as_ref().is_some_and(|h| h.empty()) {
+-                        retired.push((kind, slot.take()));
+-                    }
+-                }
++            let pool = &mut pools[kind as usize];
++            let growth = pool.growth;
++            let index = if kind.on_card() {
++                card_idle.and_then(|idle| pool.heaps.iter().position(|slot| {
++                    slot.as_ref().is_some_and(|h| trim_card_spare(growth, h.empty(), h.empty_since, now, idle))
++                }))
++            } else if commit_pressure && growth.allowed(now) {
++                pool.heaps.iter().position(|slot| slot.as_ref().is_some_and(Heap::empty))
++            } else {
++                None
++            };
++            if let Some(i) = index {
++                retired.push((kind, pool.heaps[i].take()));
+             }
+         }
+     }
+-    for (kind, heap) in retired { release(kind, heap); }
++    for (kind, heap) in retired {
++        release(kind, heap);
++    }
+ }
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 9a084ba..7c85f96 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -2000,6 +2000,32 @@ pub(crate) fn frame_thread() {
+     }
+ }
+ 
++thread_local! {
++    static BUFFER_ALLOCATION_FAILURE_MARK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++}
++
++pub(crate) fn buffer_allocation_failure_mark() -> u64 {
++    BUFFER_ALLOCATION_FAILURE_MARK.with(std::cell::Cell::get)
++}
++
++fn mark_buffer_allocation_failure() {
++    BUFFER_ALLOCATION_FAILURE_MARK.with(|mark| mark.set(mark.get().wrapping_add(1)));
++}
++
++#[test]
++fn buffer_allocation_failure_mark_is_thread_local() {
++    let previous = buffer_allocation_failure_mark();
++    let other = std::thread::spawn(|| {
++        let previous = buffer_allocation_failure_mark();
++        mark_buffer_allocation_failure();
++        assert_ne!(buffer_allocation_failure_mark(), previous);
++    });
++    other.join().unwrap();
++    assert_eq!(previous, buffer_allocation_failure_mark());
++    mark_buffer_allocation_failure();
++    assert_ne!(previous, buffer_allocation_failure_mark());
++}
++
+ /// Ends the run on a host GPU failure: what failed, the removal reason and
+ /// the debug layer's first error, if any (`LARP_D3D12_DEBUG=1` names
+ /// the command, on a D3D12 that has the layer).
+@@ -17547,6 +17573,47 @@ impl Host {
+         self.shared_buffer(pool, size)
+     }
+ 
++    #[track_caller]
++    fn log_buffer_allocation_failure(&self, stage: &'static str, pool: Pool, size: u64, error: &windows::core::Error) {
++        mark_buffer_allocation_failure();
++        static NEXT: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
++        static SKIPPED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
++        let kind = match stage {
++            "CreateCommittedResource(shared)" => 0,
++            "Map(shared)" => 1,
++            _ => 2,
++        };
++        let now = now_us();
++        if NEXT[kind].fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
++            (now >= next).then_some(now.saturating_add(1_000_000))
++        }).is_err() {
++            SKIPPED[kind].fetch_add(1, Ordering::Relaxed);
++            return;
++        }
++        let suppressed = SKIPPED[kind].swap(0, Ordering::Relaxed);
++        let caller = std::panic::Location::caller();
++        let removed = unsafe { self.device.GetDeviceRemovedReason() }.err();
++        let completed = self.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
++        let queued = LINE.try_lock().ok().and_then(|line| {
++            line.line.iter().find_map(|item| match item {
++                Late::Run(flight) => Some((flight.number, flight.queue, flight.fence)),
++                _ => None,
++            })
++        });
++        tracing::warn!(
++            stage, ?pool, size, suppressed, hresult = format_args!("{:#010x}", error.code().0 as u32),
++            error = %error, ?removed, %caller, ?completed, ?queued,
++            started = started(), finished = finished(),
++            process_commit_bytes = private_bytes(),
++            system_commit = ?system_commit(),
++            available_commit_bytes = ?available_commit_headroom(),
++            available_ram_bytes = ?available_physical_ram(),
++            video_memory = ?if removed.is_none() { self.video_memory_groups() } else { None },
++            submission = %submitting_now(),
++            "host buffer allocation failed"
++        );
++    }
++
+     /// A buffer in system memory the CPU maps and shaders read and write,
+     /// counted in `pool` (`crate::hostmem`); committed, so zeroed.
+     #[track_caller]
+@@ -17577,6 +17644,7 @@ impl Host {
+         let mut buffer: Option<ID3D12Resource> = None;
+         let mut data = std::ptr::null_mut();
+         // SAFETY: plain creation and mapping of a CPU-visible buffer.
++        let mut stage = "CreateCommittedResource(shared)";
+         let made = unsafe {
+             self.device
+                 .CreateCommittedResource(
+@@ -17588,6 +17656,7 @@ impl Host {
+                     &mut buffer,
+                 )
+                 .and_then(|()| {
++                    stage = "Map(shared)";
+                     let b = buffer.as_ref().ok_or_else(windows::core::Error::empty)?;
+                     b.Map(0, None, Some(&mut data))
+                 })
+@@ -17601,7 +17670,7 @@ impl Host {
+                 data.cast(),
+             )),
+             Err(e) => {
+-                tracing::warn!(error = %e, size, "host buffers: no shared buffer");
++                self.log_buffer_allocation_failure(stage, pool, size, &e);
+                 None
+             }
+         }
+@@ -17724,7 +17793,7 @@ impl Host {
+                 note_buffer("unordered access", b, size);
+             }),
+             Err(e) => {
+-                tracing::warn!(error = %e, size, "host buffers: no unordered-access buffer");
++                self.log_buffer_allocation_failure("CreateCommittedResource(UAV)", pool, size, &e);
+                 None
+             }
+         }
+diff --git a/crates/larp-gpu/src/list.rs b/crates/larp-gpu/src/list.rs
+index 81d0857..9590132 100644
+--- a/crates/larp-gpu/src/list.rs
++++ b/crates/larp-gpu/src/list.rs
+@@ -1240,6 +1240,21 @@ fn buffer_range(buffer: This, offset: u64, len: u64) -> Option<*mut u8> {
+     Some(unsafe { data.add(offset as usize) })
+ }
+ 
++fn copy_scratch<T>(same_buffer: bool, allocate: impl FnOnce() -> Option<T>) -> Result<Option<T>, ()> {
++    if same_buffer {
++        allocate().map(Some).ok_or(())
++    } else {
++        Ok(None)
++    }
++}
++
++#[test]
++fn owned_copy_scratch_is_required_only_for_same_buffer() {
++    assert_eq!(copy_scratch(false, || -> Option<u32> { panic!("unnecessary allocation") }), Ok(None));
++    assert_eq!(copy_scratch(true, || Some(42)), Ok(Some(42)));
++    assert_eq!(copy_scratch::<u32>(true, || None), Err(()));
++}
++
+ /// A GPU copy of the title's, `len` bytes from title address `src` to
+ /// `dst`, of which a side is memory the GPU owns
+ /// (`crate::regions::owned`), or whose source lies in a buffer object of
+@@ -1279,8 +1294,25 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
+     // A failed initial upload cannot become a deferred title-memory
+     // copy. The caller can recycle the source as soon as recording ends.
+     // No command was recorded, and the next lookup may try again.
+-    let Ok(from) = crate::shadow::try_find(src, len) else { return true };
+-    let Ok(to) = crate::shadow::try_find(dst, len) else { return true };
++    let lookup = |address, side| {
++        let mark = owned_side.then(crate::host::buffer_allocation_failure_mark);
++        match crate::shadow::try_find(address, len) {
++            Ok(found) => {
++                if found.is_none() && mark.is_some_and(|before| before != crate::host::buffer_allocation_failure_mark()) {
++                    crate::host::fail(format_args!("required GPU-owned copy: {side} buffer allocation failed ({src:#x} -> {dst:#x}, {len} bytes)"));
++                }
++                Ok(found)
++            }
++            Err(error) => {
++                if owned_side {
++                    crate::host::fail(format_args!("required GPU-owned copy: {side} allocation/upload failed ({src:#x} -> {dst:#x}, {len} bytes)"));
++                }
++                Err(error)
++            }
++        }
++    };
++    let Ok(from) = lookup(src, "source") else { return true };
++    let Ok(to) = lookup(dst, "destination") else { return true };
+     let (Some(from), Some(to), Some(host)) = (from, to, crate::host::host()) else {
+         // Only a buffer object's source: done in title memory, which holds
+         // its bytes.
+@@ -1297,6 +1329,18 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
+         crate::regions::refused(crate::regions::Refused::Copy, dst as usize, n);
+         return true;
+     }
++    let through = match copy_scratch(std::sync::Arc::ptr_eq(&from, &to), || {
++        host.uav_buffer(crate::hostmem::Pool::Bind, len)
++    }) {
++        Ok(buffer) => buffer,
++        Err(()) => {
++            if owned_side {
++                crate::host::fail(format_args!("required GPU-owned copy: scratch allocation failed ({src:#x} -> {dst:#x}, {len} bytes)"));
++            }
++            crate::regions::refused(crate::regions::Refused::Copy, dst as usize, n);
++            return true;
++        }
++    };
+     from.refresh(list, src, len, crate::askwhy::Ask::sized(crate::askwhy::Who::CopySource, len));
+     to.refresh(list, dst, len, crate::askwhy::Ask::sized(crate::askwhy::Who::CopyDest, len));
+     to.gpu_writes(list, dst, len);
+@@ -1314,13 +1358,9 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
+     // SAFETY: an open list; the ranges lie in the live buffers (checked
+     // above), which the list keeps.
+     unsafe {
+-        if std::sync::Arc::ptr_eq(&from, &to) {
++        if let Some(through) = through {
+             // One buffer: through one of the list's own.
+             use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+-            let Some(through) = host.uav_buffer(crate::hostmem::Pool::Bind, len) else {
+-                crate::regions::refused(crate::regions::Refused::Copy, dst as usize, n);
+-                return true;
+-            };
+             list.legacy_buffer_use(&from.buffer, crate::askwhy::Who::CopySource);
+             list.list.CopyBufferRegion(&through, 0, &from.buffer, at, len);
+             list.list.ResourceBarrier(&[crate::host::transition(
+diff --git a/crates/larp-gpu/src/pager.rs b/crates/larp-gpu/src/pager.rs
+index d0c6d98..20a35d1 100644
+--- a/crates/larp-gpu/src/pager.rs
++++ b/crates/larp-gpu/src/pager.rs
+@@ -495,6 +495,15 @@ impl Locked<'_> {
+         // SAFETY: as above.
+         unsafe { (self.0.used as *mut u64).write_volatile(v) }
+     }
++    // Adapted from borxR's #1689. A bad counter must never turn a
++    // release into a near-u64::MAX charge.
++    fn release_used(&self, bytes: u64) {
++        let used = self.used();
++        if bytes > used {
++            breach(format_args!("release of {bytes} bytes exceeds the {used} bytes charged"));
++        }
++        self.set_used(used.saturating_sub(bytes));
++    }
+     fn budget(&self) -> u64 {
+         // SAFETY: as above.
+         unsafe { (self.0.budget as *const u64).read_volatile() }
+@@ -890,10 +899,6 @@ fn order_for(bytes: u64) -> usize {
+     pages.next_power_of_two().trailing_zeros() as usize
+ }
+ 
+-fn round64k(bytes: u64) -> u64 {
+-    bytes.wrapping_add(0xFFFF) & !0xFFFF
+-}
+-
+ struct State {
+     base: usize,
+     pages: u32,
+@@ -911,22 +916,33 @@ struct State {
+     /// What is handed out, by the allocator's own count: blocks of chunks
+     /// (their chunks' bytes rounded to 64 KiB), small pages (64 KiB each).
+     counted: u64,
+-    /// Pages kept committed after being given back (`LARP_ARENA_KEEP`, default 256 MB):
++    /// Pages kept committed after being given back (`LARP_ARENA_KEEP`):
+     /// one bit per arena page, plus the total kept page count.
+     kept_bits: Vec<u64>,
+     kept: u32,
++    reclaim_word: usize,
++}
++
++// JamesCicada's #1675: leave more room for streaming on smaller hosts.
++fn keep_mb(explicit: Option<u64>, total: Option<u64>) -> u64 {
++    explicit.unwrap_or(if total.is_some_and(|n| n <= 16 << 30) { 64 } else { 256 })
++}
++
++fn physical_bytes() -> Option<u64> {
++    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
++    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
++    // SAFETY: the length describes the writable structure.
++    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.ullTotalPhys)
+ }
+ 
+ /// Up to this many arena pages given back stay committed instead of being
+ /// decommitted (`VirtualFree`) and re-committed on the next allocation.
+-/// Default 256 MB; set `LARP_ARENA_KEEP=0` to disable.
++/// Set `LARP_ARENA_KEEP=0` to disable. Pressure can lower this ceiling.
+ fn keep_pages() -> u32 {
+     static PAGES: OnceLock<u32> = OnceLock::new();
+     *PAGES.get_or_init(|| {
+-        let mb: u64 = std::env::var("LARP_ARENA_KEEP")
+-            .ok()
+-            .and_then(|v| v.trim().parse().ok())
+-            .unwrap_or(256);
++        let explicit = std::env::var("LARP_ARENA_KEEP").ok().and_then(|v| v.trim().parse().ok());
++        let mb = keep_mb(explicit, physical_bytes());
+         let pages = (mb.min(1 << 20) << 20) / PAGE as u64;
+         if pages > 0 {
+             tracing::info!(
+@@ -962,6 +978,15 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
+     STATE.lock().unwrap_or_else(|e| e.into_inner())
+ }
+ 
++/// Called by the host memory sweep. Never wait behind a streaming hand-out.
++pub(crate) fn reclaim_kept() {
++    if let Ok(mut guard) = STATE.try_lock()
++        && let Some(st) = guard.as_mut()
++    {
++        st.reclaim_kept();
++    }
++}
++
+ impl State {
+     fn new(base: usize, pages: u32) -> State {
+         State {
+@@ -975,6 +1000,7 @@ impl State {
+             counted: 0,
+             kept_bits: vec![0; (pages as usize).div_ceil(64)],
+             kept: 0,
++            reclaim_word: 0,
+         }
+     }
+ 
+@@ -985,7 +1011,7 @@ impl State {
+         page: u32,
+         pages: u32,
+     ) {
+-        let limit = keep_pages();
++        let limit = if crate::heaps::low_ram() { 0 } else { keep_pages() };
+         if limit > 0 && *kept + pages <= limit {
+             for p in page..page + pages {
+                 let (w, b) = ((p / 64) as usize, p % 64);
+@@ -1001,6 +1027,34 @@ impl State {
+         Self::decommit_at(base, page, pages);
+     }
+ 
++    // A word spans 4 MiB. Bound both the scan and the system calls
++    // per tick, even for a huge arena or a fragmented retained set.
++    // Only returned pages have bits. Allocation clears them under STATE.
++    fn reclaim_kept(&mut self) {
++        let mut calls = 16;
++        for _ in 0..self.kept_bits.len().min(256) {
++            if self.kept == 0 {
++                break;
++            }
++            let i = self.reclaim_word;
++            let mut bits = self.kept_bits[i];
++            while bits != 0 {
++                let start = bits.trailing_zeros();
++                let pages = (bits >> start).trailing_ones();
++                let page = i as u32 * 64 + start;
++                if Self::decommit_at(self.base, page, pages) {
++                    self.unkeep(page, pages);
++                }
++                bits &= !(u64::MAX >> (64 - pages) << start);
++                calls -= 1;
++                if calls == 0 {
++                    return;
++                }
++            }
++            self.reclaim_word = (i + 1) % self.kept_bits.len();
++        }
++    }
++
+     fn all_kept(&self, page: u32, pages: u32) -> bool {
+         if self.kept < pages {
+             return false;
+@@ -1116,7 +1170,7 @@ impl State {
+         true
+     }
+ 
+-    fn decommit_at(base: usize, page: u32, pages: u32) {
++    fn decommit_at(base: usize, page: u32, pages: u32) -> bool {
+         use windows_sys::Win32::System::Memory::{MEM_DECOMMIT, VirtualFree};
+         let _zone = larp_tracy::zone_fine!("streamed: arena pages decommitted");
+         let started = std::time::Instant::now();
+@@ -1132,14 +1186,15 @@ impl State {
+                 error = std::io::Error::last_os_error().to_string(),
+                 "streamed memory: the host refused to decommit pages of the arena; they stay committed"
+             );
+-            return;
++            return false;
+         }
+         add(DECOMMITS, 1);
+         COMMITTED.fetch_sub(len as u64, Relaxed);
++        true
+     }
+ 
+-    /// A block that holds `bytes`, handed out as `kind`: it counts `bytes`
+-    /// (a multiple of 64 KiB).
++    /// The buddy reserves a power of two, but only whole pages covering
++    /// the chunk are committed and charged.
+     fn block(&mut self, bytes: u64, kind: Kind) -> Option<usize> {
+         let order = order_for(bytes);
+         self.settle();
+@@ -1148,7 +1203,8 @@ impl State {
+             refused_any();
+             return None;
+         };
+-        let committed = (round64k(bytes) / PAGE as u64) as u32;
++        // A successful buddy take bounds this by 2^MAX_ORDER.
++        let committed = bytes.div_ceil(PAGE as u64) as u32;
+         if !self.commit(page, committed) {
+             self.buddy.give(page, order);
+             add(REFUSED_ROOM, 1);
+@@ -1156,7 +1212,7 @@ impl State {
+             return None;
+         }
+         self.blocks.insert(page, Block { order: order as u8, kind, committed });
+-        self.counted += round64k(bytes);
++        self.counted += u64::from(committed) * PAGE as u64;
+         Some(self.address(page))
+     }
+ 
+@@ -1168,19 +1224,22 @@ impl State {
+             breach(format_args!("{what}: {address:#x}+{bytes:#x} is no block handed out; nothing is given back"));
+             return None;
+         };
+-        if b.kind != kind || (PAGE << b.order) < round64k(bytes) as usize {
++        // Compare page counts before removal. Rounding a malformed byte
++        // count up to a byte boundary could wrap.
++        let charged = u64::from(b.committed) * PAGE as u64;
++        if b.kind != kind || bytes.div_ceil(PAGE as u64) != u64::from(b.committed) {
+             breach(format_args!(
+                 "{what}: {address:#x}+{bytes:#x} does not match the block handed out there ({:?}, {:#x} bytes); \
+                  nothing is given back",
+                 b.kind,
+-                PAGE << b.order
++                charged
+             ));
+             return None;
+         }
+         crate::pieces::released(address, PAGE << b.order);
+         self.blocks.remove(&page);
+         self.give(page, b.order as usize, b.committed);
+-        self.counted = self.counted.saturating_sub(round64k(bytes));
++        self.counted = self.counted.saturating_sub(charged);
+         // The buffers whose memory lies in it have their pieces released, and the
+         // ray-tracing structures named in it end.
+         crate::rt::released(address, PAGE << b.order);
+@@ -1299,7 +1358,7 @@ impl State {
+         self.index(page, self.small[&page], false);
+         self.small.remove(&page);
+         self.give(page, 0, 1);
+-        t.set_used(t.used().wrapping_sub(PAGE as u64));
++        t.release_used(PAGE as u64);
+         self.counted = self.counted.saturating_sub(PAGE as u64);
+         add(SMALL_EMPTIED, 1);
+         // The title's pager unmaps it for both processors.
+@@ -1641,7 +1700,7 @@ unsafe fn alloc_map_locked_inner(t: &Locked, st: &mut State, map: *mut u8) -> Re
+         let at = if s < BIG {
+             st.slots(t, slots_for(s), gpu)
+         } else {
+-            st.block(round64k(s), if gpu { Kind::Gpu } else { Kind::Cpu })
++            st.block(s, if gpu { Kind::Gpu } else { Kind::Cpu })
+         };
+         let Some(at) = at else { break };
+         // SAFETY: the current chunk belongs to the caller's live map.
+@@ -1658,10 +1717,11 @@ unsafe fn alloc_map_locked_inner(t: &Locked, st: &mut State, map: *mut u8) -> Re
+                 let _ = st.unslot(t, at, slots_for(s), "a refused map's hand-out back");
+             } else {
+                 let kind = if i >= virtuals { Kind::Gpu } else { Kind::Cpu };
+-                let _ = st.unblock(at, round64k(s), kind, "a refused map's hand-out back");
++                let _ = st.unblock(at, s, kind, "a refused map's hand-out back");
+             }
+         }
+-        t.set_used(t.used() - blocks);
++        // The reservation includes blocks after the failed chunk too.
++        t.release_used(blocks);
+         add(REFUSED_MAPS, 1);
+         return Err(refusal_kind);
+     }
+@@ -1684,7 +1744,7 @@ unsafe fn alloc_map_locked_inner(t: &Locked, st: &mut State, map: *mut u8) -> Re
+ /// The slots of a small chunk of `size` bytes; a chunk of no bytes takes
+ /// one, so that its address is its own.
+ fn slots_for(size: u64) -> u32 {
+-    (size.wrapping_add(4095) >> 12).clamp(1, 16) as u32
++    size.div_ceil(SLOT as u64).clamp(1, 16) as u32
+ }
+ 
+ /// In place of `xmem_pager_free_resource_map(cmds, map)`: the map's chunks
+@@ -1732,14 +1792,15 @@ pub unsafe fn free_map(map: *mut u8) {
+             add(if gpu { FREED_SLOTS_GPU } else { FREED_SLOTS_CPU }, 1);
+             continue;
+         }
+-        let bytes = round64k(size);
+-        if st.unblock(at, bytes, if gpu { Kind::Gpu } else { Kind::Cpu }, "a map's chunk").is_none() {
++        let kind = if gpu { Kind::Gpu } else { Kind::Cpu };
++        let Some(block) = st.unblock(at, size, kind, "a map's chunk") else {
+             continue;
+-        }
+-        t.set_used(t.used().wrapping_sub(bytes));
++        };
++        let bytes = u64::from(block.committed) * PAGE as u64;
++        t.release_used(bytes);
+         add(if gpu { FREED_GPU } else { FREED_CPU }, 1);
+         if gpu {
+-            crate::texevents::unmapped(at, bytes as usize);
++            unmap_block(at, bytes as usize);
+         }
+     }
+     let freed_budget = t.used() < used_before;
+@@ -1748,6 +1809,12 @@ pub unsafe fn free_map(map: *mut u8) {
+     notify_freed(freed_budget, freed_slots);
+ }
+ 
++fn unmap_block(at: usize, len: usize) {
++    #[cfg(test)]
++    tests::LAST_BLOCK_UNMAP.set(Some((at, len)));
++    crate::texevents::unmapped(at, len);
++}
++
+ /// The trim of the chunk at `at`, `size` bytes, to its first `kept` slots
+ /// (the title's release of a map with a page count): the 64 KiB pages past
+ /// the kept slots' go back (and leave the title's count), and the kept
+@@ -1755,8 +1822,7 @@ pub unsafe fn free_map(map: *mut u8) {
+ /// Returns any resulting free slot run on the touched small-page class.
+ fn trim(st: &mut State, t: &Locked, at: usize, size: u64, kept: u16) -> FreedSlots {
+     add(TRIMS, 1);
+-    let keep = (u64::from(kept) << 12).wrapping_add(0xFFFF) & 0x1FFF_0000;
+-    let gone = (size.wrapping_add(4095) & !0xFFFF).wrapping_sub(keep);
++
+     if size >= BIG {
+         let Some(page) = st.page_of(at).filter(|&p| st.address(p) == at) else {
+             breach(format_args!("a trim of {at:#x}+{size:#x}, which is no block; nothing is given back"));
+@@ -1766,7 +1832,7 @@ fn trim(st: &mut State, t: &Locked, at: usize, size: u64, kept: u16) -> FreedSlo
+             breach(format_args!("a trim of {at:#x}+{size:#x}, which is no block; nothing is given back"));
+             return FreedSlots::default();
+         };
+-        if b.order != 0 || gone != 0 {
++        if b.kind != Kind::Cpu || b.order != 0 || size > PAGE as u64 || kept > 16 {
+             // The title's trim writer trims chunks of at most 64 KiB, which
+             // are one page.
+             breach(format_args!(
+@@ -1785,7 +1851,7 @@ fn trim(st: &mut State, t: &Locked, at: usize, size: u64, kept: u16) -> FreedSlo
+     // bytes the title's own arithmetic would also give back a range of
+     // pages that is not there (its 64 KiB rounding of the size is 0 and of
+     // the kept slots is not).
+-    if gone != 0 {
++    if size <= 15 * SLOT as u64 || kept > 16 {
+         breach(format_args!(
+             "a trim of the small chunk {at:#x}+{size:#x} to {kept} slots, which the title's release would mishandle; \
+              its slots past those go back"
+@@ -2055,6 +2121,7 @@ mod tests {
+     use super::*;
+ 
+     fn with_map_pool(mut budget: u64, pages: u32, test: impl FnOnce(&Locked, &mut State)) {
++        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+         use windows_sys::Win32::System::Memory::{
+             MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+         };
+@@ -2361,6 +2428,9 @@ mod tests {
+     }
+ 
+     static TEST_SERIAL: Mutex<()> = Mutex::new(());
++    thread_local! {
++        pub(super) static LAST_BLOCK_UNMAP: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
++    }
+     static TEST_TITLE_LOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+     static TEST_USED: AtomicU64 = AtomicU64::new(0);
+     static TEST_BUDGET: AtomicU64 = AtomicU64::new(0);
+@@ -2534,6 +2604,147 @@ mod tests {
+         u64::from_le_bytes(map[24..32].try_into().expect("destination slice is 8 bytes")) as usize
+     }
+ 
++    #[test]
++    fn kept_page_limit_honours_explicit_budgets_and_small_hosts() {
++        assert_eq!(keep_mb(None, Some(16 << 30)), 64);
++        assert_eq!(keep_mb(None, Some((16 << 30) + 1)), 256);
++        assert_eq!(keep_mb(None, None), 256);
++        for mb in [0, 32, 512] {
++            assert_eq!(keep_mb(Some(mb), Some(8 << 30)), mb);
++        }
++    }
++
++    #[test]
++    fn reclaim_is_bounded_and_only_decommits_returned_pages() {
++        with_map_pool(0, 128, |_, st| {
++            // Explicit bitmap independent of the process's LARP_ARENA_KEEP.
++            assert!(st.commit(0, 128));
++            st.kept_bits[0] = 0x5555_5555_5555_5555;
++            st.kept_bits[1] = u64::MAX;
++            st.kept = 96;
++            let before = COMMITTED.load(Relaxed);
++            st.reclaim_kept();
++            assert_eq!(st.kept, 80);
++            st.reclaim_kept();
++            st.reclaim_kept();
++            assert_eq!(st.kept_bits, [0, 0]);
++            assert_eq!(st.kept, 0);
++            assert_eq!(COMMITTED.load(Relaxed), before - 96 * PAGE as u64);
++            for page in (1..64).step_by(2) {
++                // SAFETY: these pages were committed and never returned.
++                unsafe { (st.address(page) as *mut u8).write_volatile(1) };
++                assert!(State::decommit_at(st.base, page, 1));
++            }
++            assert!(st.commit(64, 64));
++            assert!(State::decommit_at(st.base, 64, 64));
++            assert_eq!(COMMITTED.load(Relaxed), before - 128 * PAGE as u64);
++        });
++    }
++
++    #[test]
++    fn release_cannot_wrap_the_streaming_budget_counter() {
++        with_map_pool(PAGE as u64, 1, |t, _| {
++            let before = BREACHES.load(Relaxed);
++            t.set_used(1);
++            t.release_used(PAGE as u64);
++            assert_eq!(t.used(), 0);
++            assert_eq!(BREACHES.load(Relaxed), before + 1);
++        });
++    }
++
++    #[test]
++    fn three_page_map_rejects_bad_frees_then_returns_its_whole_buddy() {
++        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
++        let page = PAGE as u64;
++        let arena = TestArena::open(4, 4 * page);
++        let before = BREACHES.load(Relaxed);
++        let epochs = || [BUDGET_FREE.epoch(0), CPU_SLOT_FREE.epoch(14), GPU_SLOT_FREE.epoch(14)];
++        let initial = epochs();
++        let mut map = single_physical_map(2 * page + 1);
++        assert!(unsafe { alloc_map(map.as_mut_ptr()) });
++        assert_eq!(TEST_PEAK.load(Relaxed), 3 * page);
++        LAST_BLOCK_UNMAP.set(None);
++        for bad in [4 * page, 2 * page, u64::MAX, 0] {
++            map[32..].copy_from_slice(&bad.to_le_bytes());
++            unsafe { free_map(map.as_mut_ptr()) };
++            assert_eq!(TEST_USED.load(Relaxed), 3 * page);
++            assert_eq!(state().as_ref().unwrap().counted, 3 * page);
++            assert_eq!(epochs(), initial);
++            assert_eq!(LAST_BLOCK_UNMAP.get(), None);
++        }
++        map[32..].copy_from_slice(&(2 * page + 1).to_le_bytes());
++        map[..2].copy_from_slice(&[1, 0]); // Wrong class.
++        unsafe { free_map(map.as_mut_ptr()) };
++        assert_eq!(epochs(), initial);
++        map[..2].copy_from_slice(&[0, 1]);
++        let waiter = spawn_parked_waiter(RefusalKind::Budget, WAIT_READY_TIMEOUT);
++        unsafe { free_map(map.as_mut_ptr()) };
++        assert!(waiter.join() < Duration::from_secs(1));
++        assert_eq!(LAST_BLOCK_UNMAP.take(), Some((arena.base, 3 * PAGE)));
++        assert_eq!(epochs(), initial.map(|n| n + 1));
++        unsafe { free_map(map.as_mut_ptr()) };
++        assert_eq!(LAST_BLOCK_UNMAP.get(), None);
++        assert_eq!(epochs(), initial.map(|n| n + 1));
++        assert_eq!(BREACHES.load(Relaxed), before + 6);
++        assert_eq!(TEST_USED.load(Relaxed), 0);
++        assert_eq!(state().as_ref().unwrap().counted, 0);
++        let mut full = single_virtual_map(4 * page);
++        assert!(unsafe { alloc_map(full.as_mut_ptr()) });
++        assert_eq!(map_dest(&full), arena.base);
++        unsafe { free_map(full.as_mut_ptr()) };
++        assert_eq!(TEST_USED.load(Relaxed), 0);
++    }
++
++    #[test]
++    fn mixed_rollback_returns_even_unattempted_blocks_and_preserves_prior_slots() {
++        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
++        let page = PAGE as u64;
++        let _arena = TestArena::open(8, 5 * page);
++        let mut pinned = single_virtual_map(1);
++        assert!(unsafe { alloc_map(pinned.as_mut_ptr()) });
++        // CPU slot reuses pinned. The GPU slot needs a sixth charged
++        // page once both blocks have been reserved.
++        let mut map = resource_map(2, &[1, page, 1, 3 * page]);
++        let epoch = BUDGET_FREE.epoch(0);
++        assert!(!unsafe { alloc_map(map.as_mut_ptr().cast()) });
++        assert_eq!(TEST_USED.load(Relaxed), page);
++        assert_eq!(BUDGET_FREE.epoch(0), epoch);
++        {
++            let guard = state();
++            let st = guard.as_ref().unwrap();
++            assert_eq!(st.counted, page);
++            assert!(st.blocks.is_empty());
++            assert_eq!(st.small[&0].used, 1);
++        }
++        unsafe { free_map(pinned.as_mut_ptr()) };
++        TEST_BUDGET.store(6 * page, Relaxed);
++        assert!(unsafe { alloc_map(map.as_mut_ptr().cast()) });
++        assert_eq!(TEST_USED.load(Relaxed), 6 * page);
++        unsafe { free_map(map.as_mut_ptr().cast()) };
++        assert_eq!(TEST_USED.load(Relaxed), 0);
++        assert_eq!(state().as_ref().unwrap().counted, 0);
++    }
++
++    #[test]
++    fn public_trim_wakes_only_fitting_cpu_slots_until_the_page_empties() {
++        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
++        let _arena = TestArena::open(1, PAGE as u64);
++        let mut map = single_virtual_map(PAGE as u64);
++        assert!(unsafe { alloc_map(map.as_mut_ptr()) });
++        let epochs = || [BUDGET_FREE.epoch(0), CPU_SLOT_FREE.epoch(11), CPU_SLOT_FREE.epoch(12), GPU_SLOT_FREE.epoch(0)];
++        let [budget, cpu12, cpu13, gpu] = epochs();
++        map[2] = 4;
++        unsafe { free_map(map.as_mut_ptr()) };
++        assert_eq!(epochs(), [budget, cpu12 + 1, cpu13, gpu]);
++        assert_eq!(TEST_USED.load(Relaxed), PAGE as u64);
++        assert_eq!(state().as_ref().unwrap().small[&0].used, 15);
++        map[2] = 0;
++        map[32..].copy_from_slice(&((4 * SLOT) as u64).to_le_bytes());
++        unsafe { free_map(map.as_mut_ptr()) };
++        assert_eq!(epochs(), [budget + 1, cpu12 + 2, cpu13 + 1, gpu + 1]);
++        assert_eq!(TEST_USED.load(Relaxed), 0);
++    }
++
+     #[test]
+     fn refusal_backoff_skips_short_bursts_and_times_out() {
+         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());

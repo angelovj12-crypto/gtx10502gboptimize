@@ -29,6 +29,9 @@ PERFORMANCE_FOLLOWUP_SOURCE_TREE = "99cdafbab43f93664d375afc47ec4962086c29c9"
 COMPREHENSIVE_PERFORMANCE_SOURCE_TREE = "581e5ec11b0a403d183a7777c8e4283224f40729"
 SECOND_ROUND_PERFORMANCE_SOURCE_TREE = "3e8c4a93a99c020b7d4357335373422b2044942e"
 THIRD_ROUND_PERFORMANCE_SOURCE_TREE = "afb59c538b73228211e2a958bb6a0d5c1f2d6a4b"
+MEMORY_STABILITY_SOURCE_TREE = "7c08b3e1eff948438d91ca4340aac9bf1daf66a1"
+UPSTREAM072_BACKPORT = "eeb86aeed707beb080e1be68b2aec411ac8d9cbd"
+UPSTREAM072_TREE = "acc102448c6d19978b8bbe59bc1d5e19260d6329"
 SCAFFOLD = "8c65543e1b02bdb7c3c84e28a6f285f5685c7121"
 BASE_TREE = "71c8984e9eb91b4a2623b7efcdac05ad23925c31"
 RULES = HERE / "vodka070_merge"
@@ -167,6 +170,7 @@ def main():
             ("comprehensive-performance.patch", COMPREHENSIVE_PERFORMANCE_SOURCE_TREE),
             ("second-round-performance.patch", SECOND_ROUND_PERFORMANCE_SOURCE_TREE),
             ("third-round-performance.patch", THIRD_ROUND_PERFORMANCE_SOURCE_TREE),
+            ("v072-memory-stability.patch", MEMORY_STABILITY_SOURCE_TREE),
         ]:
             git(merge, "apply", "--check", str(RULES / patch))
             git(merge, "apply", str(RULES / patch))
@@ -181,7 +185,7 @@ def main():
         }
         shutil.copytree(merge, out, ignore=shutil.ignore_patterns(".git"))
         ledger.parent.mkdir(parents=True, exist_ok=True)
-        ledger.write_text(json.dumps(dict(vodka_commit=LATEST, vodka_release_commit=LATEST, previous_backport_base=UPSTREAM_HEAD, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, baseline_source_tree=FULL_SOURCE_TREE, indirect_guard_base_tree=FOLLOWUP_SOURCE_TREE, release_version="0.8.6", release_base_source_tree=RELEASE086_SOURCE_TREE, development_patch="nvprofile-selector+performance-followup+comprehensive-performance+second-round-performance+third-round-performance", source_files_sha256=source_files, resolved_conflict_files=len(conflicts), upstream071_merge_conflicts=45, source_integration_complete=True, production_ready=False), indent=2)+"\n", encoding="utf-8")
+        ledger.write_text(json.dumps(dict(vodka_commit=LATEST, vodka_release_commit=LATEST, upstream_memory_backport_commit=UPSTREAM072_BACKPORT, upstream_memory_backport_tree=UPSTREAM072_TREE, previous_backport_base=UPSTREAM_HEAD, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, baseline_source_tree=FULL_SOURCE_TREE, indirect_guard_base_tree=FOLLOWUP_SOURCE_TREE, release_version="0.8.6", release_base_source_tree=RELEASE086_SOURCE_TREE, development_patch="nvprofile-selector+performance-followup+comprehensive-performance+second-round-performance+third-round-performance+v072-memory-stability", source_files_sha256=source_files, resolved_conflict_files=len(conflicts), upstream071_merge_conflicts=45, source_integration_complete=True, production_ready=False), indent=2)+"\n", encoding="utf-8")
         print(f"Vodka 0.7.1 full NoMesh development tree: {source_tree}")
 
 if __name__ == "__main__":
