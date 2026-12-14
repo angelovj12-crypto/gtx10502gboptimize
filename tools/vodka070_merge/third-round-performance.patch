@@ -1,0 +1,429 @@
+diff --git a/crates/larp-gpu/src/barriers.rs b/crates/larp-gpu/src/barriers.rs
+index 85ce741..b5251f9 100644
+--- a/crates/larp-gpu/src/barriers.rs
++++ b/crates/larp-gpu/src/barriers.rs
+@@ -373,7 +373,7 @@ pub(crate) fn resolve_subresource_layout(
+ pub(crate) fn bracket(texture: &crate::resource::HostTexture, access: u32) -> (Vec<Texture>, Vec<Texture>) {
+     let mut there = Vec::new();
+     let mut back = Vec::new();
+-    for (sub, layout) in texture.layouts() {
++    for (sub, layout) in texture.bracket_layouts() {
+         if holds(layout, access) && !(legacy::enabled() && matches!(layout, 0 | 18)) {
+             continue;
+         }
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index e9c3c14..9a084ba 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -3658,31 +3658,8 @@ fn record_twin_copy(
+     // and from the buffer into the other texture, whole subresources both
+     // times. In the depth texture the stencil plane's subresources follow
+     // the depth plane's; the twin has the one plane.
+-    let Some(host) = host() else { return false };
+-    // SAFETY: a live texture.
+-    let of = unsafe { depth.GetDesc() };
+-    let planes = u32::from(of.MipLevels) * u32::from(of.DepthOrArraySize);
+-    let mut stack_rows = [D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); 16];
+-    let mut heap_rows = Vec::new();
+-    let rows: &mut [D3D12_PLACED_SUBRESOURCE_FOOTPRINT] = if (planes as usize) <= stack_rows.len() {
+-        &mut stack_rows[..planes as usize]
+-    } else {
+-        heap_rows.resize(planes as usize, D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default());
+-        &mut heap_rows
+-    };
+-    // SAFETY: a plain query writing `planes` footprints.
+-    unsafe {
+-        host.device.GetCopyableFootprints(
+-            &of,
+-            planes,
+-            planes,
+-            0,
+-            Some(rows.as_mut_ptr()),
+-            None,
+-            None,
+-            None,
+-        );
+-    }
++    let rows = &twin.through_rows;
++    let planes = rows.len() as u32;
+     let (first_from, first_to) = if colour { (planes, 0) } else { (0, planes) };
+     let placed = |row: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT| D3D12_TEXTURE_COPY_LOCATION {
+         // SAFETY: as above.
+@@ -4827,6 +4804,7 @@ void main(uint3 group : SV_GroupID, uint t : SV_GroupIndex) {
+ /// card's memory: hash passes after ranges were sent up, the pieces they
+ /// hashed, and compare passes after the lists.
+ static CARD_PASSES: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
++static CARD_HASH_SAVED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+ 
+ /// One declared range of a copy in the card's memory, in a submission.
+ struct CardRange {
+@@ -4935,6 +4913,61 @@ impl CardCompares {
+     }
+ }
+ 
++fn card_upload_hash_runs(
++    spans: impl IntoIterator<Item = crate::shadow::CardSpan>,
++) -> smallvec::SmallVec<[crate::shadow::CardSpan; 4]> {
++    let mut runs = smallvec::SmallVec::<[crate::shadow::CardSpan; 4]>::new();
++    for span in spans {
++        if span.pieces == 0 {
++            continue;
++        }
++        if let Some(last) = runs.last_mut()
++            && last.skew == span.skew
++            && span.first >= last.first
++            && span.first <= last.first + last.pieces
++        {
++            last.pieces = last.pieces.max(span.first - last.first + span.pieces);
++            last.from = last.from.min(span.from);
++            last.to = last.to.max(span.to);
++        } else {
++            runs.push(span);
++        }
++    }
++    runs
++}
++
++#[cfg(test)]
++mod card_upload_hash_tests {
++    use super::card_upload_hash_runs;
++    use crate::shadow::CardSpan;
++
++    fn span(first: u32, pieces: u32, skew: u32) -> CardSpan {
++        CardSpan { first, pieces, skew, from: 0, to: 1 }
++    }
++
++    #[test]
++    fn card_upload_hash_runs_cover_exact_pieces_without_duplicate_dispatch() {
++        let input = [span(0, 1, 13), span(0, 2, 13), span(2, 1, 13), span(5, 2, 13), span(6, 1, 13)];
++        let runs = card_upload_hash_runs(input);
++        assert_eq!(runs.as_slice(), &[span(0, 3, 13), span(5, 2, 13)]);
++        let different = card_upload_hash_runs([span(0, 1, 3), span(0, 1, 4)]);
++        assert_eq!(different.len(), 2);
++
++        for seed in 0..128u32 {
++            let mut input: Vec<_> = (0..20).map(|i| {
++                let first = (i * 13 + seed * 7) % 41;
++                span(first, 1 + ((i + seed) % 5), seed % 17)
++            }).collect();
++            input.sort_by_key(|s| s.first);
++            let mut expected: Vec<_> = input.iter().flat_map(|s| s.first..s.first+s.pieces).collect();
++            expected.sort_unstable();
++            expected.dedup();
++            let actual: Vec<_> = card_upload_hash_runs(input).iter().flat_map(|s| s.first..s.first+s.pieces).collect();
++            assert_eq!(expected, actual);
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod card_compare_tests;
+ 
+@@ -10081,16 +10114,27 @@ impl Host {
+                             list.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
+                             list.Dispatch(run.pieces, 1, 1);
+                         } else {
+-                            let mut total_pieces = 0u64;
+-                            for &(a, b) in ranges {
++                            let mut raw_pieces = 0u64;
++                            let runs = card_upload_hash_runs(ranges.iter().map(|&(a, b)| {
+                                 let run = shadow.card_run(a, b);
++                                raw_pieces += u64::from(run.pieces);
++                                run
++                            }));
++                            let mut total_pieces = 0u64;
++                            for run in &runs {
+                                 total_pieces += u64::from(run.pieces);
+                                 let constants = [run.first, run.skew, size as u32, run.pieces, 0, 0];
+                                 list.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
+                                 list.Dispatch(run.pieces, 1, 1);
+                             }
+-                            CARD_PASSES[0].fetch_add(ranges.len() as u64, Ordering::Relaxed);
++                            CARD_PASSES[0].fetch_add(runs.len() as u64, Ordering::Relaxed);
+                             CARD_PASSES[1].fetch_add(total_pieces, Ordering::Relaxed);
++                            if ranges.len() > runs.len() {
++                                CARD_HASH_SAVED[0].fetch_add((ranges.len() - runs.len()) as u64, Ordering::Relaxed);
++                            }
++                            if raw_pieces > total_pieces {
++                                CARD_HASH_SAVED[1].fetch_add(raw_pieces - total_pieces, Ordering::Relaxed);
++                            }
+                         }
+                     }
+                     if merge_copies {
+@@ -16475,10 +16519,11 @@ impl Meter {
+         crate::shadow::back_line(frames);
+         {
+             let [passes, pieces, compares] = [0, 1, 2].map(|i| CARD_PASSES[i].swap(0, Ordering::Relaxed) as f64 / frames);
++            let [saved, duplicate_pieces] = CARD_HASH_SAVED.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames);
+             if passes + compares > 0.0 {
+                 tracing::debug!(
+                     "our passes over copies in the card's memory per frame: {passes:.0} hash passes over {pieces:.0} pieces after \
+-                     ranges were sent up, {compares:.0} compare passes"
++                     ranges were sent up, {compares:.0} compare passes, {saved:.0} upload hash dispatches coalesced, {duplicate_pieces:.0} duplicate pieces avoided"
+                 );
+             }
+         }
+diff --git a/crates/larp-gpu/src/resource.rs b/crates/larp-gpu/src/resource.rs
+index 5882ef1..ea4aa81 100644
+--- a/crates/larp-gpu/src/resource.rs
++++ b/crates/larp-gpu/src/resource.rs
+@@ -377,6 +377,7 @@ pub(crate) struct Twin {
+     /// through: no colour format shares a family with a depth-stencil
+     /// format, but the host copies between a buffer and one plane.
+     pub(crate) through: Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource>,
++    pub(crate) through_rows: Box<[windows::Win32::Graphics::Direct3D12::D3D12_PLACED_SUBRESOURCE_FOOTPRINT]>,
+     /// For a depth texture with a stencil plane: the twin of its depth
+     /// plane, 16 bits a texel for the console's 16-bit depth-stencil
+     /// formats and a 32-bit float otherwise. No host colour format holds
+@@ -517,11 +518,13 @@ fn twin_texture(
+     // The buffer a stencil plane and its twin are copied through: as big
+     // as the plane's mips and slices laid out for a copy (they follow the
+     // depth plane's in the texture's subresources).
++    let mut through_rows = Vec::new();
+     let through = if stencil {
+         // SAFETY: a live texture.
+         let of = unsafe { depth.GetDesc() };
+         let planes = u32::from(of.MipLevels) * u32::from(of.DepthOrArraySize);
+         let mut bytes = 0;
++        through_rows.resize(planes as usize, D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default());
+         // SAFETY: a plain query; the out pointer is ours.
+         unsafe {
+             host.device.GetCopyableFootprints(
+@@ -529,7 +532,7 @@ fn twin_texture(
+                 planes,
+                 planes,
+                 0,
+-                None,
++                Some(through_rows.as_mut_ptr()),
+                 None,
+                 None,
+                 Some(&mut bytes),
+@@ -581,6 +584,7 @@ fn twin_texture(
+     Some(std::sync::Arc::new(Twin {
+         colour: std::sync::Arc::new(HostTexture::own(texture, UNORDERED_ACCESS)),
+         through,
++        through_rows: through_rows.into_boxed_slice(),
+         plane,
+         #[cfg(feature = "diagnostics")]
+         asked: Default::default(),
+@@ -1191,6 +1195,45 @@ impl Layouts {
+         }
+     }
+ 
++    fn bracket_ranges(&self, shape: [u32; 3]) -> smallvec::SmallVec<[([u32; 6], u32); 4]> {
++        let [mips, slices, planes] = shape.map(|n| n as usize);
++        if self.each.is_empty() || mips == 0 || slices == 0 || planes == 0
++            || mips.checked_mul(slices).and_then(|n| n.checked_mul(planes)) != Some(self.each.len())
++        {
++            return self.ranges();
++        }
++        let mut ranges = smallvec::SmallVec::new();
++        let mut at = 0usize;
++        while at < self.each.len() {
++            let layout = self.each[at];
++            let mip = at % mips;
++            let slice = (at / mips) % slices;
++            let plane = at / (mips * slices);
++            let mut count = 1usize;
++            let mut rows = 1usize;
++            if layout != crate::barriers::LAYOUT_UNDEFINED {
++                while count < mips - mip && self.each[at + count] == layout {
++                    count += 1;
++                }
++                if mip == 0 && count == mips {
++                    while slice + rows < slices
++                        && self.each[at + rows * mips..at + (rows + 1) * mips].iter().all(|&l| l == layout)
++                    {
++                        rows += 1;
++                    }
++                }
++            }
++            let sub = if count == 1 && rows == 1 {
++                [at as u32, 0, 0, 0, 0, 0]
++            } else {
++                [mip as u32, count as u32, slice as u32, rows as u32, plane as u32, 1]
++            };
++            ranges.push((sub, layout));
++            at += count * rows;
++        }
++        ranges
++    }
++
+     fn stated(&mut self, shape: [u32; 3], sub: [u32; 6], layout: u32) {
+         if sub[1] == 0 && sub[0] == u32::MAX {
+             self.all = layout;
+@@ -2018,6 +2061,10 @@ impl HostTexture {
+         self.layouts.lock().unwrap_or_else(|e| e.into_inner()).ranges()
+     }
+ 
++    pub(crate) fn bracket_layouts(&self) -> smallvec::SmallVec<[([u32; 6], u32); 4]> {
++        self.layouts.lock().unwrap_or_else(|e| e.into_inner()).bracket_ranges(self.shape)
++    }
++
+     /// A barrier of the title's in a list now submitted leaves the
+     /// subresources `sub` (a barrier's range) in host layout `layout`.
+     pub(crate) fn stated(&self, sub: [u32; 6], layout: u32) {
+@@ -2707,7 +2754,11 @@ impl Drop for Resource {
+         if let Backing::Address(at) = self.backing {
+             crate::poolheap::gone(std::ptr::from_ref::<Resource>(self) as usize, at as usize);
+         }
+-        crate::texture::forget(std::ptr::from_ref::<Resource>(self) as usize);
++        let written_at = (self.host.host_written.load(std::sync::atomic::Ordering::Relaxed)
++            && self.desc.dimension != BUFFER
++            && !matches!(self.backing, Backing::Handle(_)))
++            .then(|| self.data() as u64);
++        crate::texture::forget(std::ptr::from_ref::<Resource>(self) as usize, written_at);
+         crate::descriptor::forget(std::ptr::from_ref::<Resource>(self) as usize);
+         crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
+         if self.desc.dimension == BUFFER {
+@@ -3630,6 +3681,45 @@ mod layout_tests {
+         assert_eq!(layouts.ranges().as_slice(), &[(crate::barriers::WHOLE, 9)]);
+     }
+ 
++    #[test]
++    fn bracket_ranges_preserve_every_subresource_and_reduce_barriers() {
++        let shape = [9, 6, 2];
++        let [mips, slices, planes] = shape;
++        for seed in 0..128u32 {
++            let count = (mips * slices * planes) as usize;
++            let mut layouts = Layouts::new(1);
++            for i in 0..count as u32 {
++                let layout = if (i + seed) % 19 == 0 { crate::barriers::LAYOUT_UNDEFINED }
++                    else { ((i / (1 + seed % 19)) + seed) % 3 };
++                layouts.stated(shape, [i, 0, 0, 0, 0, 0], layout);
++            }
++            let expected = if layouts.each.is_empty() { vec![layouts.all; count] } else { layouts.each.clone() };
++            let mut actual = Vec::new();
++            for (sub, layout) in layouts.bracket_ranges(shape) {
++                if sub == crate::barriers::WHOLE {
++                    actual.extend((0..count as u32).map(|i| (i, layout)));
++                } else if sub[1] == 0 {
++                    actual.push((sub[0], layout));
++                } else {
++                    assert_ne!(layout, crate::barriers::LAYOUT_UNDEFINED);
++                    for p in sub[4]..sub[4]+sub[5] {
++                        for s in sub[2]..sub[2]+sub[3] {
++                            for m in sub[0]..sub[0]+sub[1] {
++                                actual.push((m + s*mips + p*mips*slices, layout));
++                            }
++                        }
++                    }
++                }
++            }
++            assert_eq!(actual, expected.into_iter().enumerate().map(|(i,l)| (i as u32,l)).collect::<Vec<_>>());
++        }
++        let mut layouts = Layouts::new(1);
++        layouts.stated(shape, [0, 0, 0, 0, 0, 0], 8);
++        assert_eq!(layouts.ranges().len(), 108);
++        assert_eq!(layouts.bracket_ranges(shape).len(), 4);
++        assert_eq!(layouts.bracket_ranges([1, 1, 1]), layouts.ranges());
++    }
++
+     #[test]
+     fn stated_ignores_empty_out_of_range_and_overflowing_shapes() {
+         let shape = [4, 2, 1];
+diff --git a/crates/larp-gpu/src/texture.rs b/crates/larp-gpu/src/texture.rs
+index 9a44534..6cedfc0 100644
+--- a/crates/larp-gpu/src/texture.rs
++++ b/crates/larp-gpu/src/texture.rs
+@@ -167,8 +167,15 @@ unsafe impl Send for Through {}
+ // SAFETY: as above.
+ unsafe impl Sync for Through {}
+ 
++const ALIAS_SHARDS: usize = 32;
++type AliasCache = Mutex<Option<HashMap<usize, Arc<AliasPlan>>>>;
+ /// The copy plans of [`alias`], by the placed view's texture.
+-static THROUGH: Mutex<Option<HashMap<usize, Arc<AliasPlan>>>> = Mutex::new(None);
++static THROUGH: [AliasCache; ALIAS_SHARDS] = [const { Mutex::new(None) }; ALIAS_SHARDS];
++
++fn alias_shard(resource: usize) -> usize {
++    let mixed = (resource >> 4).wrapping_mul(0x9e37_79b9);
++    (mixed ^ (mixed >> 13) ^ (mixed >> 23)) & (ALIAS_SHARDS - 1)
++}
+ 
+ /// Brings `placed`, the texture of a view the title placed in the memory
+ /// of `source` in another format (`crate::resource::alias_of`), up to date
+@@ -190,10 +197,10 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
+         return false;
+     };
+     let Some(host) = host() else { return false };
++    let (of_from, of_to) = unsafe { (from.GetDesc(), to.GetDesc()) };
+     let (plan, rebuilt) = {
+-        let mut map = THROUGH.lock().unwrap_or_else(|e| e.into_inner());
++        let mut map = THROUGH[alias_shard(placed as usize)].lock().unwrap_or_else(|e| e.into_inner());
+         let map = map.get_or_insert_with(HashMap::new);
+-        let (of_from, of_to) = unsafe { (from.GetDesc(), to.GetDesc()) };
+         match map.get(&(placed as usize)).filter(|p| match p.as_ref() {
+             AliasPlan::Direct(a,b) => through_fits(a,b,&of_from,&of_to),
+             AliasPlan::Through(t) => through_fits(&t.written,&t.read,&of_from,&of_to),
+@@ -470,16 +477,26 @@ pub(crate) fn host_wrote(resource: usize) -> bool {
+     crate::resource::host_wrote(resource as This)
+ }
+ 
++fn forget_written_at(
++    map: &mut std::collections::BTreeMap<u64, (u64, u32, u32, u32, u32, usize)>,
++    address: u64,
++    resource: usize,
++) {
++    if map.get(&address).is_some_and(|d| d.5 == resource) {
++        map.remove(&address);
++    }
++}
++
+ /// The title released a resource.
+-pub(crate) fn forget(resource: usize) {
+-    // Its memory may be given to other textures now (one run: most of the
+-    // lines of `placed_in_host_written` were views in memory a released
+-    // texture had held).
+-    HOST_WRITTEN_AT.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, d| d.5 != resource);
+-    let mut through = THROUGH.lock().unwrap_or_else(|e| e.into_inner());
+-    if let Some(through) = through.as_mut() {
+-        through.remove(&resource);
++pub(crate) fn forget(resource: usize, written_at: Option<u64>) {
++    if let Some(address) = written_at {
++        forget_written_at(&mut HOST_WRITTEN_AT.lock().unwrap_or_else(|e| e.into_inner()), address, resource);
+     }
++    let removed = {
++        let mut through = THROUGH[alias_shard(resource)].lock().unwrap_or_else(|e| e.into_inner());
++        through.as_mut().and_then(|through| through.remove(&resource))
++    };
++    drop(removed);
+ }
+ 
+ /// Diagnostics, since the last line and since the start: uses of a texture
+@@ -735,3 +752,35 @@ mod alias_layout_tests {
+         assert!(!through_fits(&a, &b, &a, &c));
+     }
+ }
++
++#[cfg(test)]
++mod alias_shard_tests {
++    use super::{ALIAS_SHARDS, alias_shard, forget_written_at};
++
++    #[test]
++    fn forgotten_written_texture_does_not_remove_a_replacement_at_the_same_address() {
++        let mut map = std::collections::BTreeMap::from([
++            (100, (16, 1, 1, 1, 1, 2)),
++            (200, (16, 1, 1, 1, 1, 3)),
++        ]);
++        forget_written_at(&mut map, 100, 1);
++        assert_eq!(map.len(), 2);
++        forget_written_at(&mut map, 100, 2);
++        assert_eq!(map.len(), 1);
++        assert_eq!(map[&200].5, 3);
++    }
++
++    #[test]
++    fn alias_shards_spread_aligned_resource_keys() {
++        for alignment in [16usize, 64, 256, 4096] {
++            let mut seen = [false; ALIAS_SHARDS];
++            for i in 0..2048 {
++                let resource = 0x10000000 + i * alignment;
++                let shard = alias_shard(resource);
++                seen[shard] = true;
++                assert_eq!(shard, alias_shard(resource));
++            }
++            assert!(seen.into_iter().all(|s| s));
++        }
++    }
++}

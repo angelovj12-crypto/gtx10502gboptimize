@@ -49,7 +49,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 3e8c4a93a99c020b7d4357335373422b2044942e
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree afb59c538b73228211e2a958bb6a0d5c1f2d6a4b
       - name: Fetch SDK
         working-directory: vodka-integration
         run: ./tools/fetch-ffx.ps1
@@ -92,6 +92,18 @@ jobs:
         env:
           LARP_D3D12_DEBUG: 1
         run: |
+          cargo test --locked -p larp-gpu --lib card_upload_hash_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib card_compare_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib bracket_ranges_preserve_every_subresource_and_reduce_barriers
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib alias_shard_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib alias_layout_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib twin_copy_indices_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib compact_view_layout_keeps_distinct_null_and_dynamic_regions
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib compact_manifest_rejects_missing_and_modified_binding_metadata
@@ -280,7 +292,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test-verify-vodka071-source.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree 3e8c4a93a99c020b7d4357335373422b2044942e
+          python tools/verify-vodka071-source.py --source vodka-integration --ledger full071.json --expected-tree afb59c538b73228211e2a958bb6a0d5c1f2d6a4b
       - uses: pnpm/action-setup@v4
         with:
           version: 10
