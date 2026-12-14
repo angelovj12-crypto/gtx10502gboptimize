@@ -1,0 +1,1250 @@
+diff --git a/crates/larp-formats/src/bcpack.rs b/crates/larp-formats/src/bcpack.rs
+index a92b051..7c6e846 100644
+--- a/crates/larp-formats/src/bcpack.rs
++++ b/crates/larp-formats/src/bcpack.rs
+@@ -401,6 +401,15 @@ fn decode_impl(
+ 
+ // Lanes.
+ 
++// The encoder can omit one or two trailing zero bytes from the normalized
++// state. See @wish131400's single-block streams (larpcity/larp#1855) and
++// @SergeAx's fast-bcpack decoder (skuza-oss/vodka#470).
++fn legal_end(x: u32) -> bool {
++    x == LOW || x == LOW >> 8 || x == LOW >> 16
++}
++
++const BAD_END: Error = Error("invalid BCPack lane end state");
++
+ #[derive(Clone, Copy, Default)]
+ struct Lane {
+     /// Symbol bits - 1 at the full alphabet.
+@@ -421,7 +430,7 @@ struct Lane {
+ impl Lane {
+     /// One step: take the latched byte (header, length or payload) and
+     /// decode at most one symbol.
+-    fn step(&mut self, t: &Tables) -> Result<(), Error> {
++    fn step(&mut self, t: &Tables, draining: bool) -> Result<(), Error> {
+         if self.phase != 3 {
+             let Some(b) = self.latch.take() else {
+                 return Ok(());
+@@ -453,14 +462,22 @@ impl Lane {
+             return Ok(());
+         }
+         let mut x = self.x;
+-        if x < LOW
+-            && let Some(b) = self.latch.take()
+-        {
++        let consumed = if x < LOW && let Some(b) = self.latch.take() {
+             self.left = self.left.wrapping_sub(1);
+             x = x << 8 | u32::from(b);
+-        }
++            true
++        } else {
++            false
++        };
+         self.need = self.left != 0 && self.latch.is_none();
+-        if x > LOW {
++        if draining {
++            // The last symbol has been handed off. Finish the declared
++            // payload in feeder order, without starting another fragment.
++            if x > LOW {
++                return Err(BAD_END);
++            }
++            self.x = x;
++        } else if x > LOW {
+             let freq = &t.freq[usize::from(self.model)];
+             let start = &t.start[usize::from(self.model)];
+             let slot = x & 0xffff;
+@@ -479,16 +496,20 @@ impl Lane {
+             };
+             self.x = (x >> 16).wrapping_mul(f).wrapping_add(rem);
+             self.out = Some(sym as u8);
+-        } else if self.left != 0 {
+-            // At exactly 2^24 the lane neither reads nor decodes again; only a
+-            // lane that has delivered its symbols may end up there.
++        } else if self.left != 0 || (consumed && x < LOW) {
++            // A short final refill spends one more cycle draining before
++            // requesting a header. Otherwise it takes another lane's byte.
+             self.x = x;
+         } else {
+-            // The fragment ends; a byte read in this step does not reach the carried state.
+             self.phase = 0;
+             self.need = self.latch.is_none();
+             if self.reset {
++                if !legal_end(x) {
++                    return Err(BAD_END);
++                }
+                 self.x = 0;
++            } else {
++                self.x = x;
+             }
+         }
+         Ok(())
+@@ -535,22 +556,24 @@ fn lanes(
+     // Where symbol `pos` of lane 0 goes; lane j's is `per * j` further on.
+     let mut at = 0;
+     while pos < blocks * per {
++        let last = pos + 1 == blocks * per;
+         let (mut taken, mut moved) = (0, false);
+         for (j, lane) in lanes.iter_mut().enumerate() {
+             let bit = 1 << j;
+-            let before = taken;
+             if !lane.stalled {
+-                lane.step(t)?;
++                lane.step(t, last && done & bit != 0)?;
+             }
+             let waiting = lane.out.is_some() && done & bit != 0;
+-            if lane.need && !waiting && taken < ROUND_BYTES {
+-                // Past the end nothing arrives; in a valid stream only finished lanes ask there.
+-                if let Some(b) = fetch(j) {
+-                    lane.latch = Some(b);
+-                    taken += 1;
+-                }
++            if lane.need
++                && !waiting
++                && taken < ROUND_BYTES
++                && let Some(b) = fetch(j)
++            {
++                lane.latch = Some(b);
++                taken += 1;
+             }
+-            lane.stalled = (lane.need && before >= ROUND_BYTES) || waiting;
++            // Neither a full round nor EOF grants a missing byte.
++            lane.stalled = waiting || (lane.need && lane.latch.is_none());
+             if !lane.stalled
+                 && let Some(sym) = lane.out.take()
+             {
+@@ -559,7 +582,10 @@ fn lanes(
+                 moved = true;
+             }
+         }
+-        if done == full {
++        if done == full && (!last || lanes.iter().all(|lane| lane.left == 0)) {
++            if last && lanes.iter().any(|lane| !legal_end(lane.x)) {
++                return Err(BAD_END);
++            }
+             pos += 1;
+             at += if pos.is_multiple_of(per) {
+                 stride - per + 1
+@@ -661,12 +687,25 @@ mod simd {
+             take |= lowbit;
+             rem ^= lowbit;
+         }
+-        let overflow = if can_take == ROUND_BYTES && total_wants > ROUND_BYTES {
+-            want ^ take
+-        } else {
+-            0
+-        };
+-        (can_take, take, overflow)
++        (can_take, take, want ^ take)
++    }
++
++    // Only needed at fragment boundaries, including the final row.
++    #[target_feature(enable = "avx2")]
++    fn check_ends(mut mask: u16, lo: __m256i, hi: __m256i) -> Result<(), Error> {
++        let mut states = [0u32; 16];
++        // SAFETY: each unaligned store writes eight distinct u32s.
++        unsafe {
++            _mm256_storeu_si256(states.as_mut_ptr().cast(), lo);
++            _mm256_storeu_si256(states.as_mut_ptr().add(8).cast(), hi);
++        }
++        while mask != 0 {
++            if !super::legal_end(states[mask.trailing_zeros() as usize]) {
++                return Err(super::BAD_END);
++            }
++            mask &= mask - 1;
++        }
++        Ok(())
+     }
+ 
+     #[inline(always)]
+@@ -839,6 +878,7 @@ mod simd {
+         let mut src_pos = 0usize;
+ 
+         while pos < total_pos {
++            let last = pos + 1 == total_pos;
+             let step_mask = active_mask & !stalled;
+             let p3_mask = step_mask & in_phase3;
+             let non_p3 = step_mask & !in_phase3;
+@@ -948,9 +988,26 @@ mod simd {
+                     let gt_low = (_mm256_movemask_ps(_mm256_castsi256_ps(gt_lo)) as u16)
+                         | ((_mm256_movemask_ps(_mm256_castsi256_ps(gt_hi)) as u16) << 8);
+ 
++                    // Like Lane::step, a lane that delivered its last symbol
++                    // drains only its own remaining bytes. It cannot restart.
++                    let draining = if last { done } else { 0 };
+                     let decode_mask = p3_mask & gt_low;
+-                    let carry_mask = p3_mask & !gt_low & left_nz;
+-                    let end_frag = p3_mask & !gt_low & left_zero;
++                    if decode_mask & draining != 0 {
++                        return Err(super::BAD_END);
++                    }
++                    let mut end_frag = p3_mask & !gt_low & left_zero & !draining;
++                    // A refill below LOW must drain for one cycle, just
++                    // like Lane::step. An exact LOW can request a header now.
++                    if end_frag & consume != 0 {
++                        let low = _mm256_set1_epi32(LOW as i32);
++                        let eq_lo = _mm256_cmpeq_epi32(x_cur_lo, low);
++                        let eq_hi = _mm256_cmpeq_epi32(x_cur_hi, low);
++                        let at_low = (_mm256_movemask_ps(_mm256_castsi256_ps(eq_lo)) as u16)
++                            | ((_mm256_movemask_ps(_mm256_castsi256_ps(eq_hi)) as u16) << 8);
++                        end_frag &= !consume | at_low;
++                    }
++                    // Commit every refill. A reset clears its state below.
++                    let carry_mask = consume & !gt_low;
+ 
+                     need = (need & !p3_mask) | (p3_mask & (left_nz | end_frag) & !has_latch);
+ 
+@@ -1053,6 +1110,7 @@ mod simd {
+                     if end_frag != 0 {
+                         let zero_x = end_frag & reset_mask;
+                         if zero_x != 0 {
++                            check_ends(zero_x, x_cur_lo, x_cur_hi)?;
+                             let (zx_lo, zx_hi) = avx2_mask_u32_lo_hi(zero_x);
+                             x_lo = _mm256_andnot_si256(zx_lo, x_lo);
+                             x_hi = _mm256_andnot_si256(zx_hi, x_hi);
+@@ -1103,13 +1161,6 @@ mod simd {
+                 }
+                 out_valid &= !deliver;
+                 done |= deliver;
+-                if done == active_mask {
+-                    unsafe {
+-                        flush_row(records, n_lanes, per, stride, pos, &mut row0, row_syms);
+-                    }
+-                    pos += 1;
+-                    done = 0;
+-                }
+                 idle = 0;
+             } else if can_take > 0 {
+                 idle = 0;
+@@ -1119,6 +1170,19 @@ mod simd {
+                     return Err(Error("the stream ends early or is corrupt"));
+                 }
+             }
++            // Once all symbols have been delivered, each pending byte is
++            // either latched or awaiting a grant. A drain can finish on a
++            // round with no deliveries.
++            if done == active_mask && (!last || (has_latch | stalled) == 0) {
++                if last {
++                    check_ends(active_mask, x_lo, x_hi)?;
++                }
++                unsafe {
++                    flush_row(records, n_lanes, per, stride, pos, &mut row0, row_syms);
++                }
++                pos += 1;
++                done = 0;
++            }
+         }
+         Ok(())
+     }
+diff --git a/crates/larp-formats/src/bcpack/tests.rs b/crates/larp-formats/src/bcpack/tests.rs
+index 8e0b5ac..3dde104 100644
+--- a/crates/larp-formats/src/bcpack/tests.rs
++++ b/crates/larp-formats/src/bcpack/tests.rs
+@@ -2,6 +2,189 @@ use std::collections::VecDeque;
+ 
+ use super::*;
+ 
++// Synthetic streams and GDK BCPackDecompress results from @wish131400
++// (larpcity/larp#1855), via @SergeAx in skuza-oss/vodka#470, GPL-3.0-or-later.
++// https://github.com/SergeAx/vodka/blob/f099b08011fc508d6c58969e36fb8616b28046ce/crates/larp-formats/src/bcpack.rs#L50-L62
++fn check_gdk_block(bc: u8, packed: &[u8; 72], expected: [u8; 8]) {
++    let t = Tables::parse_with(BUILTIN, false).unwrap();
++    let mut scalar = [0x11; 8];
++    let mut dispatched = [0xee; 8];
++    let scalar = decode_impl(bc, packed, &mut scalar, &t, false).map(|()| scalar);
++    let dispatched = decode(bc, packed, &mut dispatched, &t).map(|()| dispatched);
++    assert_eq!((scalar, dispatched), (Ok(expected), Ok(expected)), "BC{bc}");
++    for simd in [false, true] {
++        for cut in 0..packed.len() {
++            let mut dst = [0x71; 8];
++            assert!(decode_impl(bc, &packed[..cut], &mut dst, &t, simd).is_err());
++            assert_eq!(dst, [0x71; 8]);
++        }
++        let mut padded = packed.to_vec();
++        padded.extend([0xff; 12]);
++        let mut dst = [0x71; 8];
++        decode_impl(bc, &padded, &mut dst, &t, simd).unwrap();
++        assert_eq!(dst, expected);
++    }
++}
++
++#[test]
++fn final_symbols_drain_declared_payload_before_retiring() {
++    let t = Tables::parse_with(BUILTIN, false).unwrap();
++    // The first eight lanes reach state 256 at their last symbol. Each
++    // additional declared zero shifts that state by eight. Unlike synthetic
++    // interleaving, this fixture does not ask the decoder which byte is next.
++    let stream = |declared: u8, zeros: usize| {
++        let mut src = Vec::new();
++        for b in [0x1f, 3 + declared, 1, 0, 0xff, 0xfe] {
++            src.extend([b; 8]);
++        }
++        src.resize(src.len() + 8 * zeros, 0);
++        for b in [0x1f, 3, 1, 0, 0xff, 0xfe] {
++            src.extend([b; 4]);
++        }
++        src
++    };
++    for simd in [false, true] {
++        for zeros in 0..=2 {
++            let src = stream(zeros, usize::from(zeros));
++            let mut dst = [0x71; 8];
++            decode_impl(1, &src, &mut dst, &t, simd).unwrap();
++            assert_eq!(dst, [0x99, 0xce, 0x95, 0xad, 0x89, 0x11, 0xd9, 0x3f]);
++        }
++        let mut illegal = stream(1, 1);
++        illegal[48] = 1; // 65,537 instead of 65,536.
++        for src in [stream(2, 1), stream(3, 3), illegal] {
++            let mut dst = [0x71; 8];
++            assert!(decode_impl(1, &src, &mut dst, &t, simd).is_err());
++            assert_eq!(dst, [0x71; 8]);
++        }
++    }
++}
++
++#[test]
++fn split_refills_allow_the_other_lanes_to_read_their_headers() {
++    let t = Tables::parse_with(BUILTIN, false).unwrap();
++    let payload = [1, 0, 0xff, 0xfe];
++    // Fixed byte order checked against the clocked fast-bcpack 0.2.0
++    // reference. The four later lanes receive their headers while the
++    // first eight drain a short refill, before the next length byte.
++    for cut in 1..=3 {
++        let mut src = Vec::new();
++        let mut emit = |bytes: &[u8], lanes| {
++            for &byte in bytes {
++                src.extend(std::iter::repeat_n(byte, lanes));
++            }
++        };
++        emit(&[0x0f, cut - 1], 8);
++        emit(&payload[..usize::from(cut)], 8);
++        emit(&[0x1f], 4);
++        emit(&[0x1f, 3 - cut], 8);
++        emit(&payload[usize::from(cut)..], 8);
++        emit(&[3, 1, 0, 0xff, 0xfe], 4);
++        for simd in [false, true] {
++            let mut dst = [0x71; 8];
++            decode_impl(1, &src, &mut dst, &t, simd).unwrap();
++            assert_eq!(dst, [0x99, 0xce, 0x95, 0xad, 0x89, 0x11, 0xd9, 0x3f]);
++        }
++    }
++}
++
++#[test]
++fn sixteen_lanes_drain_after_a_pending_second_symbol() {
++    let t = Tables::parse_with(BUILTIN, false).unwrap();
++    let (_, widths, per) = bc_params(7);
++    // Exercise the lane scheduler independently of BC7 control decoding.
++    // The first group has its second symbol pending while the other group
++    // still needs its first. Both have two declared zero bytes to drain.
++    let mut src = Vec::new();
++    for b in [
++        0x1f, 3, 1, 0, 0xff, 0xfe, 0x1f, 0x1f, 5, 1, 0, 0xff, 0xfe, 3, 1, 0, 0xff, 0xfe, 0, 0,
++        0x1f, 5, 1, 0, 0xff, 0xfe, 0, 0,
++    ] {
++        src.extend([b; 8]);
++    }
++    let expected: Vec<_> = widths
++        .iter()
++        .flat_map(|&w| [((2u16 << w) - 2) as u8; 2])
++        .collect();
++    let check = |data: &[u8], valid| {
++        let mut bytes = data.iter().copied();
++        let mut scalar = vec![0; expected.len()];
++        let mut dispatched = scalar.clone();
++        assert_eq!(
++            lanes(&t, widths, per, 1, |_| bytes.next(), &mut scalar).is_ok(),
++            valid
++        );
++        assert_eq!(
++            lanes_decode(&t, widths, per, 1, data, &mut dispatched).is_ok(),
++            valid
++        );
++        if valid {
++            assert_eq!(scalar, expected);
++            assert_eq!(dispatched, expected);
++        }
++    };
++    check(&src, true);
++    check(&src[..src.len() - 1], false);
++    for i in (144..160).chain(208..224) {
++        src[i] = 1;
++        check(&src, false);
++        src[i] = 0;
++    }
++}
++
++#[test]
++fn short_reset_refill_drains_before_the_next_block() {
++    let t = Tables::parse_with(BUILTIN, false).unwrap();
++    // Keep one of the two legal trailing zeroes in the first eight
++    // fragments. Their reset must not steal the remaining four headers.
++    let mut src = Vec::new();
++    for b in [0x1f, 4, 1, 0, 0xff, 0xfe, 0] {
++        src.extend([b; 8]);
++    }
++    src.extend([0x1f; 4]);
++    for b in [0x1f, 3, 1, 0, 0xff, 0xfe] {
++        src.extend([b; 8]);
++    }
++    for b in [3, 1, 0, 0xff, 0xfe, 0x1f, 3, 1, 0, 0xff, 0xfe] {
++        src.extend([b; 4]);
++    }
++    for simd in [false, true] {
++        let mut dst = [0x71; 16];
++        decode_impl(1, &src, &mut dst, &t, simd).unwrap();
++        assert_eq!(
++            dst,
++            [
++                0x99, 0xce, 0x95, 0xad, 0x89, 0x11, 0xd9, 0x3f, 0x9b, 0xf7, 0x77, 0xd6, 0x8d, 0x51,
++                0x89, 0x7f,
++            ]
++        );
++    }
++}
++
++#[test]
++fn bc1_matches_gdk_single_block() {
++    let packed = [
++        0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
++        0x03, 0x01, 0x01, 0x20, 0x40, 0x20, 0x20, 0x40, 0x20, 0x01, 0x01, 0x04, 0x10, 0x04, 0x04,
++        0x10, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x05, 0x11, 0x05,
++        0x05, 0x11, 0x05, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x01, 0x01, 0x01, 0x01,
++        0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x02, 0x02,
++    ];
++    check_gdk_block(1, &packed, [0, 0, 0, 0, 0xaa, 0xaa, 0xaa, 0xaa]);
++}
++
++#[test]
++fn bc4_matches_gdk_single_block() {
++    let packed = [
++        0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
++        0x03, 0x01, 0x01, 0x01, 0x01, 0x40, 0x40, 0x40, 0x40, 0x01, 0x01, 0x01, 0x01, 0x10, 0x10,
++        0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x02, 0x02, 0x11,
++        0x11, 0x11, 0x11, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x40, 0x40, 0x40, 0x40,
++        0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11, 0x11, 0x11,
++    ];
++    check_gdk_block(4, &packed, [0x80, 0x80, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24]);
++}
++
+ /// The BC7 dictionary as the console's decoder reads it: the word after
+ /// the widths is pixel 0's index (the widths again in all entries but the
+ /// first), so set 1 holds only the spilled 32nd word. The old reading
+@@ -112,7 +295,12 @@ fn encode_fragment(
+     assert!(!syms.is_empty());
+     let (f_last, _) = sym_freq_slot(t, model, *syms.last().unwrap());
+     assert!(f_last >= 1);
+-    let mut x = f_last << 8;
++    // Start with a legal terminal state. Only the last symbol's zero
++    // renormalization bytes may be omitted from the payload.
++    let mut x = LOW;
++    while u64::from(x) >= u64::from(f_last) << 16 {
++        x >>= 8;
++    }
+     let mut rev = Vec::with_capacity(syms.len() + 4);
+     for &sym in syms.iter().rev() {
+         let (f, slot_base) = sym_freq_slot(t, model, sym);
+@@ -173,6 +361,7 @@ fn interleave_lanes(
+         &mut check,
+     )
+     .expect("synthetic stream must schedule cleanly");
++    assert!(lane_bytes.iter().all(VecDeque::is_empty));
+     if let Some(expected) = expected {
+         assert_eq!(check, expected);
+     }
+@@ -243,19 +432,16 @@ fn build_stream(
+         }
+     }
+ 
+-    // Encode each lane into fragments (with 1 trailing pad symbol so lanes that
+-    // finish early wait quietly instead of requesting bytes past EOF).
++    // Encode exactly the symbols the destination requests.
+     let total_syms = blocks * per;
+     let mut lane_bytes = Vec::with_capacity(n_lanes);
+     for j in 0..n_lanes {
+-        let mut syms = Vec::with_capacity(total_syms + 1);
++        let mut syms = Vec::with_capacity(total_syms);
+         for blk in 0..blocks {
+             for p in 0..per {
+                 syms.push(expected_records[blk * stride + j * per + p]);
+             }
+         }
+-        syms.push(0);
+-
+         let mut stream = Vec::new();
+         if realistic {
+             let max_s = syms.iter().copied().max().unwrap_or(0);
+@@ -382,7 +568,9 @@ fn simd_matches_scalar_all_bc_formats() {
+                     dst_simd, dst_ref,
+                     "BC{bc} blocks={blocks} full decode mismatch"
+                 );
+-                assert_eq!(expected.len(), blocks * widths.len() * per);
++                let mut replay = vec![0; expected.len()];
++                lanes_decode(&t, widths, per, blocks, &src, &mut replay).unwrap();
++                assert_eq!(replay, expected);
+             }
+         }
+         let (src, _) = build_stream(&t, bc, 2048, 0xCAFE_BABE + u64::from(bc), 4096, true);
+@@ -417,8 +605,10 @@ fn simd_matches_scalar_tail_and_truncation() {
+             );
+         }
+ 
+-        // Every truncated prefix 0..src.len() must agree on Ok/Err and bytes.
++        // Every truncated prefix must fail, even when both backends agree.
++        let mut replay = vec![0; blocks * widths.len() * per];
+         for cut in 0..src.len() {
++            assert!(lanes_decode(&t, widths, per, blocks, &src[..cut], &mut replay).is_err());
+             verify_all_backends_lanes(
+                 &t,
+                 widths,
+@@ -446,10 +636,9 @@ fn simd_matches_scalar_renorm_and_fragment_edge_cases() {
+         for j in 0..n_lanes {
+             let shape = (11 + (j % 5)) as u8;
+             let max_sym = 1usize << (widths[j] + 1);
+-            let mut syms: Vec<u8> = (0..total)
++            let syms: Vec<u8> = (0..total)
+                 .map(|k| ((k * 7 + j * 13) % max_sym) as u8)
+                 .collect();
+-            syms.push(0);
+             let mut stream = Vec::new();
+             let mut off = 0;
+             let mut step = 1usize;
+@@ -534,13 +723,40 @@ fn simd_matches_scalar_renorm_and_fragment_edge_cases() {
+     // 3. Long fragment (> 256 payload bytes) with reset=false carried into a second fragment.
+     {
+         let (_, widths, per) = bc_params(7);
+-        let blocks = 400;
+-        let (src, _) = build_stream(&t, 7, blocks, 0x4242, 400, false);
+-        let mut mutated = src.clone();
+-        for b in mutated.iter_mut().take(16) {
+-            *b &= !0x10;
++        let blocks = 512;
++        let mut queued = Vec::new();
++        let mut expected = vec![0; blocks * widths.len() * per];
++        for (j, &width) in widths.iter().enumerate() {
++            let syms: Vec<_> = (0..blocks * per)
++                .map(|i| ((i + j) % (1 << (width + 1))) as u8)
++                .collect();
++            for (rec, pair) in expected
++                .chunks_exact_mut(widths.len() * per)
++                .zip(syms.chunks_exact(per))
++            {
++                rec[j * per..(j + 1) * per].copy_from_slice(pair);
++            }
++            // Split the encoded bytes of one valid fragment, leaving
++            // the first header unflushed and the symbol stream intact.
++            let f = encode_fragment(&t, width, 0, 7, true, &syms);
++            assert_ne!(f[0] & 0x20, 0);
++            let (first, tail) = f[3..].split_at(257);
++            let mut bytes = vec![0x27, 0, 0];
++            bytes.extend_from_slice(first);
++            if tail.len() > 256 {
++                bytes.push(0x37);
++                bytes.extend_from_slice(&((tail.len() - 257) as u16).to_le_bytes());
++            } else {
++                bytes.extend([0x17, (tail.len() - 1) as u8]);
++            }
++            bytes.extend_from_slice(tail);
++            queued.push(bytes.into());
+         }
+-        verify_all_backends_lanes(&t, widths, per, blocks, &mutated, "BC7 long+no-reset");
++        let src = interleave_lanes(&t, widths, per, blocks, queued, Some(&expected));
++        let mut records = vec![0; expected.len()];
++        lanes_decode(&t, widths, per, blocks, &src, &mut records).unwrap();
++        assert_eq!(records, expected);
++        verify_all_backends_lanes(&t, widths, per, blocks, &src, "BC7 long+no-reset");
+     }
+ 
+     // 4. Custom synthetic Tables with freq[m][0] == 1 and freq[m][b] == 1.
+@@ -922,13 +1138,11 @@ fn encode_records(t: &Tables, bc: u8, records: &[u8]) -> Vec<u8> {
+         .iter()
+         .enumerate()
+         .map(|(j, &width)| {
+-            let mut syms: Vec<u8> = records
++            let syms: Vec<u8> = records
+                 .chunks_exact(stride)
+                 .flat_map(|r| &r[j * per..(j + 1) * per])
+                 .copied()
+                 .collect();
+-            // A pad symbol: a lane that is done waits instead of asking for more.
+-            syms.push(0);
+             let shape = (0..16)
+                 .find(|&s| t.freq[usize::from(width) * 16 + usize::from(s)][0] > 1)
+                 .unwrap();
+diff --git a/crates/larp-formats/src/gfx.rs b/crates/larp-formats/src/gfx.rs
+index 51a1976..fdbfbb7 100644
+--- a/crates/larp-formats/src/gfx.rs
++++ b/crates/larp-formats/src/gfx.rs
+@@ -197,8 +197,12 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+ }
+ 
+ /// The tags in `range` of `bytes`, up to and including the first end tag.
+-/// `None` when a tag runs past the range.
++/// `None` when `range` is inverted or out of bounds, or a tag runs past it.
+ fn tags(bytes: &[u8], range: Range<usize>) -> Option<Vec<Tag>> {
++    // Check the whole range even if an End tag stops the walk early (pLexiiCoGrapher, #1397).
++    if range.start > range.end || range.end > bytes.len() {
++        return None;
++    }
+     let mut found = Vec::new();
+     let mut at = range.start;
+     while at < range.end {
+@@ -882,6 +886,24 @@ mod tests {
+         assert_eq!(tags(&huge, 0..huge.len()), None);
+     }
+ 
++    #[test]
++    fn tag_ranges_may_be_empty_but_must_fit_the_input() {
++        let bytes = tag(END, &[]);
++        let end = bytes.len();
++
++        assert_eq!(tags(&bytes, end..end), Some(vec![]));
++        assert_eq!(tags(&bytes, end..0), None);
++        assert_eq!(tags(&bytes, 0..end + 1), None);
++    }
++
++    #[test]
++    fn a_movie_with_a_truncated_frame_header_is_refused() {
++        // Both file lengths match. The first rectangle lacks its four
++        // 31-bit fields and the second movie lacks the last frame count byte.
++        assert!(Movie::parse(b"GFX\x0b\x09\0\0\0\xf8").is_none());
++        assert!(Movie::parse(b"GFX\x0b\x0c\0\0\0\0\0\0\0").is_none());
++    }
++
+     #[test]
+     fn bytes_that_are_no_movie_are_not_parsed() {
+         let good = movie(&[tag(END, &[])]);
+@@ -1042,6 +1064,24 @@ mod tests {
+         assert_eq!(parsed.timeline(), None);
+     }
+ 
++    #[test]
++    fn a_sprite_without_a_complete_frame_count_cannot_be_read_or_copied() {
++        let dest = movie(&[tag(END, &[])]);
++        let dest = Movie::parse(&dest).unwrap();
++        for body in [&[5, 0][..], &[5, 0, 1][..]] {
++            let bytes = movie(&[tag(DEFINE_SPRITE, body), tag(END, &[])]);
++            let parsed = Movie::parse(&bytes).unwrap();
++            let copy = SpriteCopy {
++                from: &parsed,
++                sprite: 5,
++                class: b"icons.Copy".to_vec(),
++            };
++
++            assert_eq!(parsed.sprites(), None);
++            assert_eq!(dest.with_sprite_copies(&[copy], &[]), None);
++        }
++    }
++
+     #[test]
+     fn a_sprite_copy_refuses_a_placement_too_short_for_its_character() {
+         // The placement's character would otherwise be read from the next
+diff --git a/crates/larp-gpu/src/barriers.rs b/crates/larp-gpu/src/barriers.rs
+index 0ea5996..85ce741 100644
+--- a/crates/larp-gpu/src/barriers.rs
++++ b/crates/larp-gpu/src/barriers.rs
+@@ -881,12 +881,12 @@ fn sync_covers(a: u32, b: u32) -> bool {
+ /// the set of all write accesses, and as `AccessAfter` the data must be
+ /// available for any layout-compatible access (Microsoft's spec), so it
+ /// covers any specific access -- but never `NO_ACCESS`, which means no
+-/// access at all and is covered only by itself. Otherwise coverage is
+-/// bitwise: every bit of `b` set in `a`.
++/// access at all and is covered only by itself. Only `COMMON` covers
++/// `COMMON`, whose zero value would pass every bitwise subset test.
+ fn access_covers(a: u32, b: u32) -> bool {
+     a == b
+         || (a == ACCESS_COMMON && b != ACCESS_NO_ACCESS)
+-        || (a != ACCESS_NO_ACCESS && b != ACCESS_NO_ACCESS && a & b == b)
++        || (a != ACCESS_NO_ACCESS && b != ACCESS_NO_ACCESS && b != ACCESS_COMMON && a & b == b)
+ }
+ 
+ /// The union of two access masks for a merged barrier, or `None` when
+@@ -2244,6 +2244,8 @@ mod tests {
+         assert!(!access_covers(ACCESS_UNORDERED_ACCESS, ACCESS_NO_ACCESS));
+         assert!(access_covers(ACCESS_NO_ACCESS, ACCESS_NO_ACCESS));
+         assert!(!access_covers(ACCESS_NO_ACCESS, ACCESS_UNORDERED_ACCESS));
++        assert!(!access_covers(ACCESS_SHADER_RESOURCE, ACCESS_COMMON));
++        assert!(access_covers(ACCESS_COMMON, ACCESS_COMMON));
+         // NO_ACCESS never merges; COMMON absorbs a specific access.
+         assert_eq!(merge_access(ACCESS_NO_ACCESS, ACCESS_SHADER_RESOURCE), None);
+         assert_eq!(merge_access(ACCESS_SHADER_RESOURCE, ACCESS_NO_ACCESS), None);
+@@ -2302,6 +2304,15 @@ mod tests {
+         dedup_globals_with(&mut via_common, true);
+         assert_eq!(via_common, vec![common]);
+ 
++        // The wider sync alone cannot cover COMMON with a specific access.
++        let shading = Global { sync: [SYNC_ALL_SHADING; 2], access: [ACCESS_SHADER_RESOURCE; 2] };
++        let compute = Global { sync: [SYNC_COMPUTE_SHADING; 2], access: [ACCESS_COMMON; 2] };
++        for order in [[shading, compute], [compute, shading]] {
++            let mut kept = order.to_vec();
++            dedup_globals_with(&mut kept, true);
++            assert_eq!(kept, order);
++        }
++
+         // Coverage must hold on BOTH sync and BOTH access slots: a broader
+         // SyncBefore alone does not drop the narrower entry.
+         let half = Global { sync: [SYNC_ALL_SHADING, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] };
+diff --git a/crates/larp-gpu/src/nvprofile.rs b/crates/larp-gpu/src/nvprofile.rs
+index 3deaf05..071cbe6 100644
+--- a/crates/larp-gpu/src/nvprofile.rs
++++ b/crates/larp-gpu/src/nvprofile.rs
+@@ -338,6 +338,16 @@ fn write(api: &Api) -> Result<Done, Refused> {
+         ok(unsafe { (api.save_settings)(session.handle) }, "NvAPI_DRS_SaveSettings")?;
+     }
+     let now = if added || now != before {
++        drop(session);
++        let mut handle: Handle = std::ptr::null_mut();
++        ok(unsafe { (api.create_session)(&mut handle) }, "NvAPI_DRS_CreateSession (readback)")?;
++        let session = Session { api, handle };
++        ok(unsafe { (api.load_settings)(session.handle) }, "NvAPI_DRS_LoadSettings (readback)")?;
++        let mut profile: Handle = std::ptr::null_mut();
++        let mut application = zeroed::<Application>();
++        application.version = crate::reflex::version::<Application>();
++        ok(unsafe { (api.find_application_by_name)(session.handle, full.as_mut_ptr(), &mut profile, &mut *application) },
++            "NvAPI_DRS_FindApplicationByName (readback)")?;
+         let mut observed = zeroed::<Setting>();
+         observed.version = crate::reflex::version::<Setting>();
+         ok(unsafe { (api.get_setting)(session.handle, profile, SETTING, &mut *observed) }, "NvAPI_DRS_GetSetting (readback)")?;
+@@ -367,6 +377,11 @@ pub enum Outcome {
+ /// Has the bit in this program's profile (the module's comment), saying
+ /// what was found or done.
+ pub fn ensure() -> Outcome {
++    // GPU unit tests can create a real host. Keep the test executable out
++    // of the driver's settings database (hodenbaer #1496, 15fe5a33).
++    if cfg!(test) {
++        return Outcome::NotHere("driver profile changes disabled in GPU tests".to_owned());
++    }
+     if crate::host::on_wine() {
+         return Outcome::NotHere("under Wine, whose driver has no settings database".to_owned());
+     }
+@@ -381,6 +396,11 @@ pub fn ensure() -> Outcome {
+     }
+ }
+ 
++#[test]
++fn gpu_tests_leave_the_driver_profile_alone() {
++    assert!(matches!(ensure(), Outcome::NotHere(why) if why == "driver profile changes disabled in GPU tests"));
++}
++
+ /// Before the host device is made: the setting is in this program's driver
+ /// profile from here on (the module's comment). What was found or done is
+ /// said in one line; a failure leaves the steps to the user.
+diff --git a/crates/larp-gpu/src/pipeline/created.rs b/crates/larp-gpu/src/pipeline/created.rs
+index 27ba9a5..56dec6b 100644
+--- a/crates/larp-gpu/src/pipeline/created.rs
++++ b/crates/larp-gpu/src/pipeline/created.rs
+@@ -368,8 +368,19 @@ fn append<'a>(path: &Path, whole: u64, tag: &[u8; 8], bodies: impl Iterator<Item
+ /// Keep the text lists streaming too. Repeated lines after a failed
+ /// append are harmless because the reader collects them into a set.
+ fn append_keys(path: &Path, keys: &[String]) -> io::Result<()> {
+-    let file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
++    let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
++    // A kill can cut the last line short. End it so the next key stands
++    // alone, preserving even a complete key missing only its newline.
++    let torn = file.seek(SeekFrom::End(0))? > 0 && {
++        file.seek(SeekFrom::End(-1))?;
++        let mut last = [0];
++        file.read_exact(&mut last)?;
++        last != [b'\n']
++    };
+     let mut out = BufWriter::new(file);
++    if torn {
++        out.write_all(b"\n")?;
++    }
+     for key in keys {
+         writeln!(out, "{key}")?;
+     }
+@@ -378,7 +389,39 @@ fn append_keys(path: &Path, keys: &[String]) -> io::Result<()> {
+ 
+ fn read_keys(path: &Path) -> HashSet<String> {
+     let Ok(file) = std::fs::File::open(path) else { return HashSet::new() };
+-    BufReader::new(file).lines().map_while(Result::ok).filter(|line| !line.is_empty()).collect()
++    read_key_lines(BufReader::new(file))
++}
++
++// Adapted from hodenbaer #1521 (dd6bfd84), following HailLucifer666 #1090.
++fn read_key_lines(mut reader: impl BufRead) -> HashSet<String> {
++    // Both files contain the 32 lowercase hex digits of key_of or quad_key.
++    // A corrupt line must neither end the scan at an invalid UTF-8 byte nor
++    // grow the line buffer indefinitely. Accept LF, CRLF and a whole final
++    // key without a terminator. Stop on a real read error.
++    const MAX_LINE: usize = 32 + 2 + 1; // key, CRLF, and one byte to detect an overlong line
++    let mut keys = HashSet::new();
++    let mut buf = Vec::with_capacity(MAX_LINE);
++    loop {
++        buf.clear();
++        match (&mut reader).take(MAX_LINE as u64).read_until(b'\n', &mut buf) {
++            Ok(0) | Err(_) => break,
++            Ok(MAX_LINE) => {
++                if !buf.ends_with(b"\n") && reader.skip_until(b'\n').is_err() {
++                    break;
++                }
++                continue;
++            }
++            Ok(_) => {}
++        }
++        let line = buf.strip_suffix(b"\r\n").or_else(|| buf.strip_suffix(b"\n")).unwrap_or(&buf);
++        if line.len() == 32 && line.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
++            let key = std::str::from_utf8(line).expect("ASCII hex");
++            if !keys.contains(key) {
++                keys.insert(key.to_owned());
++            }
++        }
++    }
++    keys
+ }
+ 
+ /// Appends what was put aside and the files lack: the containers first,
+@@ -393,7 +436,7 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
+     let disk = match disk.as_mut() {
+         Some(disk) => disk,
+         None if !waiting() => return None,
+-        None => match load_disk(dir) {
++        None => match std::fs::create_dir_all(dir).and_then(|()| load_disk(dir)) {
+             Ok(index) => disk.insert(index),
+             Err(e) => return Some(Err(e)),
+         },
+@@ -1092,10 +1135,15 @@ mod tests {
+     fn text_keys_append_once_per_line_and_read_as_a_set() -> io::Result<()> {
+         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+         let path = std::env::temp_dir().join(format!("larp-keys-{}-{nonce}", std::process::id()));
+-        append_keys(&path, &["one".to_owned(), "two".to_owned()])?;
+-        append_keys(&path, &["one".to_owned()])?;
+-        assert_eq!(std::fs::read(&path)?, b"one\ntwo\none\n");
+-        assert_eq!(read_keys(&path), HashSet::from(["one".to_owned(), "two".to_owned()]));
++        let one = "1".repeat(32);
++        let two = "2".repeat(32);
++        let three = "3".repeat(32);
++        append_keys(&path, &[one.clone(), two.clone()])?;
++        let mut file = std::fs::OpenOptions::new().append(true).open(&path)?;
++        file.write_all(b"corrupt\xff")?;
++        drop(file);
++        append_keys(&path, &[three.clone(), one.clone()])?;
++        assert_eq!(read_keys(&path), HashSet::from([one, two, three]));
+         std::fs::remove_file(path)
+     }
+ 
+diff --git a/crates/larp-hle/src/modules/xgamesave.rs b/crates/larp-hle/src/modules/xgamesave.rs
+index 15e71ff..a40e392 100644
+--- a/crates/larp-hle/src/modules/xgamesave.rs
++++ b/crates/larp-hle/src/modules/xgamesave.rs
+@@ -38,6 +38,8 @@ mod layout;
+ mod order;
+ #[cfg(test)]
+ mod async_tests;
++#[cfg(test)]
++mod read_tests;
+ use layout::{BLOB_COUNT, MANIFEST, QUOTA, container_dir, file_name, legacy_name, linked, manifest, version_number};
+ 
+ pub const PROVIDER: Guid = Guid::new(
+@@ -1075,21 +1077,72 @@ fn delete(root: &Path, name: &str) -> HRESULT {
+     S_OK
+ }
+ 
++/// The public blob records have a 32-bit size even on a 64-bit host.
++/// Size and bounded read checks adapted from borxR's PR #1324.
++fn blob_size(bytes: u64) -> Result<u32, HRESULT> {
++    u32::try_from(bytes).map_err(|_| {
++        save_warning!("blob_size", "size_out_of_range", NO_ACCESS);
++        NO_ACCESS
++    })
++}
++
++fn read_payload(path: &Path, expected: u64) -> Result<Vec<u8>, HRESULT> {
++    use std::io::Read;
++
++    let size = blob_size(expected)?;
++    let file = std::fs::File::open(path).map_err(|e| io_error!("read_blob", e))?;
++    // Discovery and the read share the save lock, but an external writer
++    // can still change the file. Probe one extra byte to catch growth.
++    let mut data = Vec::new();
++    data.try_reserve_exact(size as usize + 1)
++        .map_err(|_| NO_ACCESS)?;
++    file.take(expected + 1)
++        .read_to_end(&mut data)
++        .map_err(|e| io_error!("read_blob", e))?;
++    if data.len() != size as usize {
++        save_warning!("read_blob", "size_changed", NO_ACCESS);
++        return Err(NO_ACCESS);
++    }
++    Ok(data)
++}
++
+ /// Reads the named blobs (all of them for `None`) of a container.
+ fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8>)>, HRESULT> {
+     let _saves = saves_lock();
+     let version = current_named(&c.dir, &c.name)
+         .map_err(|e| io_error!("load_read_base", e))?
+         .ok_or(BLOB_NOT_FOUND)?;
+-    let names = names.unwrap_or_else(|| version.blobs.clone());
+-    names
+-        .into_iter()
+-        .map(|name| {
+-            let i = version.blobs.iter().position(|b| *b == name).ok_or(BLOB_NOT_FOUND)?;
+-            let data = std::fs::read(version.blob(i)).map_err(|e| io_error!("read_blob", e))?;
+-            Ok((name, data))
+-        })
+-        .collect()
++    read_version(&version, names)
++}
++
++fn read_version(
++    version: &Version,
++    names: Option<Vec<String>>,
++) -> Result<Vec<(String, Vec<u8>)>, HRESULT> {
++    let read_at = |i, name| {
++        let data = read_payload(&version.blob(i), version.blob_sizes[i])?;
++        Ok((name, data))
++    };
++    match names {
++        // Like enumeration, read every manifest entry by index even if names repeat.
++        None => version
++            .blobs
++            .iter()
++            .enumerate()
++            .map(|(i, name)| read_at(i, name.clone()))
++            .collect(),
++        Some(names) => names
++            .into_iter()
++            .map(|name| {
++                let i = version
++                    .blobs
++                    .iter()
++                    .position(|b| *b == name)
++                    .ok_or(BLOB_NOT_FOUND)?;
++                read_at(i, name)
++            })
++            .collect(),
++    }
+ }
+ 
+ /// One blob as the public API lays it out: name, size, data.
+@@ -1097,9 +1150,19 @@ const BLOB: usize = 24;
+ 
+ /// Blobs laid out as the title reads them: the blob array, then each name
+ /// (NUL-terminated) and its data, with pointers `base` plus offset.
+-fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Vec<u8> {
+-    let mut out = vec![0u8; blobs.len() * BLOB];
++fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Result<Vec<u8>, HRESULT> {
++    let headers = blobs.len().checked_mul(BLOB).ok_or(NO_ACCESS)?;
++    let total = blobs
++        .iter()
++        .try_fold(headers, |len, (name, data)| {
++            len.checked_add(name.len() + 1)?.checked_add(data.len())
++        })
++        .ok_or(NO_ACCESS)?;
++    let mut out = Vec::new();
++    out.try_reserve_exact(total).map_err(|_| NO_ACCESS)?;
++    out.resize(headers, 0);
+     for (i, (name, data)) in blobs.iter().enumerate() {
++        let size = blob_size(data.len() as u64)?;
+         let name_at = base + out.len();
+         out.extend_from_slice(name.as_bytes());
+         out.push(0);
+@@ -1107,10 +1170,10 @@ fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Vec<u8> {
+         out.extend_from_slice(data);
+         let entry = &mut out[i * BLOB..(i + 1) * BLOB];
+         entry[..8].copy_from_slice(&name_at.to_le_bytes());
+-        entry[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
++        entry[8..12].copy_from_slice(&size.to_le_bytes());
+         entry[16..].copy_from_slice(&data_at.to_le_bytes());
+     }
+-    out
++    Ok(out)
+ }
+ 
+ /// The names a title passes (`count` strings, or all blobs if null).
+@@ -1308,22 +1371,44 @@ extern "system" fn enumerate_blobs(
+         return E_INVALIDARG;
+     };
+     let prefix = text(prefix).unwrap_or_default();
+-    let blobs = {
++    let version = {
+         let _saves = saves_lock();
+         match current_named(&c.dir, &c.name) {
+-            Ok(Some(v)) => v.blobs.into_iter().zip(v.blob_sizes).collect(),
+-            Ok(None) => Vec::new(),
++            Ok(Some(v)) => v,
++            Ok(None) => return S_OK,
+             Err(e) => {
+                 save_warning!("enumerate_blobs", e.kind());
+-                Vec::new()
++                return S_OK;
+             }
+         }
+     };
+-    for (name, size) in blobs.into_iter().filter(|(n, _)| n.starts_with(&prefix)) {
++    report_blobs(version, &prefix, context, callback)
++}
++
++fn report_blobs(
++    version: Version,
++    prefix: &str,
++    context: *mut c_void,
++    callback: BlobCallback,
++) -> HRESULT {
++    // Check the whole selection before invoking any callback. An oversized
++    // match must not look like a successful, incomplete list.
++    let matches = version
++        .blobs
++        .into_iter()
++        .zip(version.blob_sizes)
++        .filter(|(name, _)| name.starts_with(prefix))
++        .map(|(name, size)| Ok((name, blob_size(size)?)))
++        .collect::<Result<Vec<_>, HRESULT>>();
++    let blobs = match matches {
++        Ok(blobs) => blobs,
++        Err(hr) => return hr,
++    };
++    for (name, size) in blobs {
+         let name = cstring(&name);
+         let info = BlobInfo {
+             name: name.as_ptr(),
+-            size: size as u32,
++            size,
+         };
+         if !callback(&info, context) {
+             break;
+@@ -1349,7 +1434,10 @@ extern "system" fn read_blobs(
+         Ok(blobs) => blobs,
+         Err(hr) => return hr,
+     };
+-    let bytes = layout(&blobs, out as usize);
++    let bytes = match layout(&blobs, out as usize) {
++        Ok(bytes) => bytes,
++        Err(hr) => return hr,
++    };
+     if out.is_null() || size < bytes.len() {
+         return BUFFER_TOO_SMALL;
+     }
+@@ -1368,7 +1456,7 @@ extern "system" fn read_async(
+     block: *mut AsyncBlock,
+ ) -> HRESULT {
+     let result = match get(container) {
+-        Some(c) => read(c, names(blob_names, count)).map(|blobs| layout(&blobs, 0)),
++        Some(c) => read(c, names(blob_names, count)).and_then(|blobs| layout(&blobs, 0)),
+         None => Err(E_INVALIDARG),
+     };
+     xasync::finished_with(block, (&raw const READ).cast(), result)
+diff --git a/crates/larp-hle/src/modules/xgamesave/read_tests.rs b/crates/larp-hle/src/modules/xgamesave/read_tests.rs
+new file mode 100644
+index 0000000..08180b1
+--- /dev/null
++++ b/crates/larp-hle/src/modules/xgamesave/read_tests.rs
+@@ -0,0 +1,215 @@
++use std::ptr::null;
++
++use super::*;
++use legacy_tests::Fixture;
++
++#[test]
++fn blob_sizes_cannot_wrap_at_four_gib() {
++    let max = u64::from(u32::MAX);
++    assert_eq!(blob_size(0), Ok(0));
++    assert_eq!(blob_size(max), Ok(u32::MAX));
++    for len in [max + 1, max + 2, u64::MAX] {
++        assert_eq!(blob_size(len), Err(NO_ACCESS));
++    }
++}
++
++#[test]
++fn read_requires_the_size_seen_during_discovery() {
++    let fixture = Fixture::new();
++    let path = fixture.0.join("payload");
++    std::fs::write(&path, b"abc").unwrap();
++    let expected = path.metadata().unwrap().len();
++    assert_eq!(read_payload(&path, expected).unwrap(), b"abc");
++    std::fs::write(&path, b"abcd").unwrap();
++    assert_eq!(read_payload(&path, expected), Err(NO_ACCESS));
++    std::fs::write(&path, b"ab").unwrap();
++    assert_eq!(read_payload(&path, expected), Err(NO_ACCESS));
++    assert_eq!(read_payload(&path, 0), Err(NO_ACCESS));
++    std::fs::write(&path, b"").unwrap();
++    assert_eq!(read_payload(&path, 0).unwrap(), b"");
++    assert_eq!(read_payload(&path, 1 << 32), Err(NO_ACCESS));
++}
++
++extern "system" fn record(info: *const BlobInfo, context: *mut c_void) -> bool {
++    // SAFETY: report_blobs passes a live record and our exclusive output vector.
++    unsafe { (*context.cast::<Vec<u32>>()).push((*info).size) };
++    true
++}
++
++#[test]
++fn oversized_match_fails_before_callbacks_but_other_prefixes_work() {
++    let version = || Version {
++        dir: PathBuf::new(),
++        highest: 1,
++        name: "slot".into(),
++        display: String::new(),
++        blobs: vec!["ok-a".into(), "large".into(), "ok-b".into()],
++        blob_sizes: vec![3, 1 << 32, 0],
++    };
++    let mut sizes = Vec::<u32>::new();
++    let context = (&raw mut sizes).cast();
++    assert_eq!(report_blobs(version(), "", context, record), NO_ACCESS);
++    assert!(sizes.is_empty());
++    assert_eq!(report_blobs(version(), "ok-", context, record), S_OK);
++    assert_eq!(sizes, [3, 0]);
++}
++
++#[test]
++fn oversized_duplicate_fails_enumeration_and_read_all() {
++    let fixture = Fixture::new();
++    let dir = container_dir(&fixture.0, "slot");
++    commit(
++        &dir,
++        1,
++        "slot",
++        "",
++        &[("a", Source::Data(b"abc")), ("a", Source::Data(b"d"))],
++    )
++    .unwrap();
++    let mut version = current(&dir).unwrap().unwrap();
++    // Simulate the discovered length without creating a 4 GiB file.
++    version.blob_sizes[1] = 1 << 32;
++    assert_eq!(read_version(&version, None), Err(NO_ACCESS));
++    assert_eq!(
++        read_version(&version, Some(vec!["a".into()])).unwrap(),
++        [("a".to_owned(), b"abc".to_vec())]
++    );
++    let mut sizes = Vec::<u32>::new();
++    let context = (&raw mut sizes).cast();
++    assert_eq!(report_blobs(version, "", context, record), NO_ACCESS);
++    assert!(sizes.is_empty());
++}
++
++#[test]
++fn sync_and_async_read_all_keep_duplicate_entries_in_manifest_order() {
++    let fixture = Fixture::new();
++    let slot = Provider {
++        root: fixture.0.clone(),
++    }
++    .container("slot");
++    commit(
++        &slot.dir,
++        1,
++        "slot",
++        "",
++        &[
++            ("z", Source::Data(b"abc")),
++            ("a", Source::Data(b"x")),
++            ("z", Source::Data(b"yz")),
++        ],
++    )
++    .unwrap();
++    let mut sizes = Vec::<u32>::new();
++    let context = (&raw mut sizes).cast();
++    assert_eq!(
++        enumerate_blobs(null(), &slot, null(), context, Some(record)),
++        S_OK
++    );
++    assert_eq!(sizes, [3, 1, 2]);
++
++    for asynchronous in [false, true] {
++        let mut count = 0;
++        let mut bytes = [0xcc; 3 * BLOB + 12];
++        let out = bytes.as_mut_ptr();
++        let hr = if asynchronous {
++            let mut block = async_tests::block();
++            assert_eq!(read_async(null(), &slot, null(), 0, &mut block), S_OK);
++            read_result(null(), &mut block, bytes.len(), out, &mut count)
++        } else {
++            read_blobs(null(), &slot, null(), &mut count, bytes.len(), out)
++        };
++        assert_eq!(hr, S_OK);
++        assert_eq!(count, 3);
++        assert_eq!(&bytes[3 * BLOB..], b"z\0abca\0xz\0yz");
++        for (header, size) in bytes.chunks_exact(BLOB).zip(&sizes) {
++            assert_eq!(header[8..12], size.to_le_bytes());
++        }
++    }
++
++    let names = vec!["a".into(), "z".into(), "z".into()];
++    assert_eq!(
++        read(&slot, Some(names)).unwrap(),
++        [
++            ("a".to_owned(), b"x".to_vec()),
++            ("z".to_owned(), b"abc".to_vec()),
++            ("z".to_owned(), b"abc".to_vec()),
++        ]
++    );
++}
++
++#[test]
++fn sync_and_async_reads_preserve_pointers_and_small_buffer_retries() {
++    let fixture = Fixture::new();
++    let slot = Provider {
++        root: fixture.0.clone(),
++    }
++    .container("slot");
++    commit(
++        &slot.dir,
++        1,
++        "slot",
++        "",
++        &[("a", Source::Data(b"abc")), ("b", Source::Data(b""))],
++    )
++    .unwrap();
++
++    let mut block = async_tests::block();
++    assert_eq!(read_async(null(), &slot, null(), 0, &mut block), S_OK);
++    let mut used = 0;
++    assert_eq!(xasync::XAsyncGetResultSize(&mut block, &mut used), S_OK);
++    assert_eq!(used, 55);
++    for asynchronous in [false, true] {
++        let mut bytes = [0xcc; 55];
++        let out = bytes.as_mut_ptr();
++        let mut count = 0;
++        let mut fetch = |size, count: &mut u32| {
++            if asynchronous {
++                read_result(null(), &mut block, size, out, count)
++            } else {
++                read_blobs(null(), &slot, null(), count, size, out)
++            }
++        };
++        assert_eq!(fetch(used - 1, &mut count), BUFFER_TOO_SMALL);
++        assert_eq!(bytes, [0xcc; 55]);
++        assert_eq!(count, 0);
++        assert_eq!(fetch(used, &mut count), S_OK);
++        assert_eq!(count, 2);
++        assert_eq!(&bytes[48..], b"a\0abcb\0");
++        for (i, name, len, data) in [(0, 48, 3u32, 50), (1, 53, 0, 55)] {
++            let record = &bytes[i * BLOB..][..BLOB];
++            assert_eq!(record[..8], (out as usize + name).to_le_bytes());
++            assert_eq!(record[8..12], len.to_le_bytes());
++            assert_eq!(record[16..], (out as usize + data).to_le_bytes());
++        }
++    }
++}
++
++#[test]
++fn failed_batch_leaves_the_output_untouched_and_reports_async_failure_on_completion() {
++    let fixture = Fixture::new();
++    let slot = Provider {
++        root: fixture.0.clone(),
++    }
++    .container("slot");
++    commit(&slot.dir, 1, "slot", "", &[("a", Source::Data(b"abc"))]).unwrap();
++    let names = [c"a".as_ptr(), c"missing".as_ptr()];
++    let mut count = 2;
++    let mut bytes = [0xcc; 64];
++    let out = bytes.as_mut_ptr();
++    assert_eq!(
++        read_blobs(null(), &slot, names.as_ptr(), &mut count, bytes.len(), out),
++        BLOB_NOT_FOUND
++    );
++    assert_eq!(count, 2);
++    assert_eq!(bytes, [0xcc; 64]);
++
++    let mut block = async_tests::block();
++    assert_eq!(read_async(null(), &slot, names.as_ptr(), count, &mut block), S_OK);
++    assert_eq!(xasync::XAsyncGetStatus(&mut block, false), BLOB_NOT_FOUND);
++    assert_eq!(
++        read_result(null(), &mut block, bytes.len(), out, &mut count),
++        BLOB_NOT_FOUND
++    );
++    assert_eq!(count, 2);
++    assert_eq!(bytes, [0xcc; 64]);
++}

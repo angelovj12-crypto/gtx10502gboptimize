@@ -1,0 +1,25 @@
+# Vodka 0.7.1 migration checkpoint
+
+Target: skuza-oss/vodka v0.7.1, `0585b4086b34ce767e0e2e16274ddab240ceba9a`. Previous NoMesh generated baseline: `42aaf58866c015cb2b8b5680667d16536d18062f` (tree `3ba4ecd246a0b05df22c601ef45caae20a93b5e3`). The upstream delta from `18918459d5c196a6a7704b281de2ac7b06334567` changes 233 files. A real three-way merge produced 42 conflicted files. This checkpoint is deliberately a partial backport, NOT a claim of full 0.7.1 integration.
+
+## Adopted in first safety checkpoint
+
+- Enhanced-barrier coverage: a specific access mask does not cover COMMON (zero). Includes both ordering regression cases.
+- BCPack decoder: preserve declared payload retirement and validate the legal end state, with scalar/SIMD and malformed-stream coverage.
+- GFX invalid tag ranges and parser boundary handling.
+- Save read and enumeration: reject oversized or changed payloads, checked record sizes, preserve duplicate manifest entries by index, exercise synchronous/asynchronous reads.
+- NVIDIA profile: no mutations during unit tests, and after saving reload a fresh DRS session and look up the application again before checking all prior/requested bits. This does not establish a literal 1 GB or 2 GB allocation.
+- PSO history: terminate torn final key before appending; skip malformed/non-ASCII/overlong keys without discarding subsequent valid history; create cache directory before first metadata checkpoint. Keep the NoMesh compute history extension.
+
+## Remaining integration and audit gates
+
+- GPU draw/list/descriptor/shadow: upstream introduces fallible publication/read APIs, indirect record metadata and deferred table entries; adapt together with NoMesh mesh emulation, frozen slot snapshots and fence ownership.
+- Shader translator: upstream single-wave particle ordering and split-wave loop hang avoidance require merging with NoMesh native/emulated mesh, barycentric fallback, quad masks, precision policy and cache fingerprint. Do not weaken AMD tested workarounds.
+- FSR/DLSS and generation: upstream reset carry and list disposal must coexist with XeSS, Ditto, MVFG and NoMesh temporal epochs.
+- Paging/texture: combine upstream complete-slice visibility and disjoint refusal counters with NoMesh headroom/GCN constraints, then validate 3D volume rebasing.
+- Host and pipeline cache: preserve explicit adapter selection, legacy barriers, no-ray and no-mesh capability fallback; adapt newer worker/cache APIs without discarding the previous guards.
+- Launcher: retain NoMesh distribution identity and block stock update/rollback; merge newer setup, bindings, detection and shader-prep protocol with the matching runtime.
+
+The migration may not be labelled v0.7.1 until these coupled groups are integrated and validated. Rebuild uses the pinned 0.7.0 baseline plus explicitly tracked backports, with the actual upstream release still accurately reported in the ledger.
+
+Local verification: the full old replay and the staged replay succeeded; staged tree `c762769479cec25c0baaae5c9bd18d402ee802c2` matches an independent application to the previous generated baseline. Patch and Python syntax checks passed. Windows Rust compilation and actual hardware validation are separate; no release.

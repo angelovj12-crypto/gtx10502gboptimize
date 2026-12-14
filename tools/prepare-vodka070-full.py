@@ -93,6 +93,8 @@ def main():
         git(merge, "apply", "--check", str(RULES / "upstream-head.patch"))
         git(merge, "apply", str(RULES / "upstream-head.patch"))
         subprocess.run([sys.executable, str(RULES / "review_followup.py"), str(merge)], check=True)
+        git(merge, "apply", "--check", str(RULES / "upstream071-safety.patch"))
+        git(merge, "apply", str(RULES / "upstream071-safety.patch"))
         for name in conflicts:
             path = merge / name
             if path.is_file() and b"\n<<<<<<< " in path.read_bytes():
@@ -112,7 +114,7 @@ def main():
         source_tree = git(merge, "write-tree", capture=True).stdout.strip()
         shutil.copytree(merge, out, ignore=shutil.ignore_patterns(".git"))
         ledger.parent.mkdir(parents=True, exist_ok=True)
-        ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM_HEAD, vodka_release_commit=TARGET, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), production_ready=False), indent=2)+"\n", encoding="utf-8")
+        ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM_HEAD, vodka_release_commit=TARGET, replay_scaffold_commit=SCAFFOLD, source_tree=source_tree, resolved_conflict_files=len(conflicts), partial_backport_commit="0585b4086b34ce767e0e2e16274ddab240ceba9a", production_ready=False), indent=2)+"\n", encoding="utf-8")
         print(f"Vodka 0.7.0 + {UPSTREAM_HEAD[:8]} development tree: {source_tree}")
 
 if __name__ == "__main__":
