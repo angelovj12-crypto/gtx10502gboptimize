@@ -1,0 +1,12 @@
+branch      = vodka-latest-audit-dev
+commit      = bdc32c0
+base_tree   = 1e703d4619ac962e802d45c8a23d4eac4b4548f3 (FULL_SOURCE_TREE, from bb81697 preparation)
+patch       = tools/vodka070_merge/issue-followup.patch (git apply clean)
+tree_expect = 97a903489bfa2d7122ae6fdb7aacf9223f7c37f3 (FOLLOWUP_SOURCE_TREE per prepare-vodka070-full.py)
+note        = tools/prepare-vodka070-full.py 在 reverse-apply v083-14-vodka070-shader-policy.patch 时失败（shader_cache.rs:246 / host.rs:1963），
+              改为在既有 FULL_SOURCE_TREE 工作树上干净应用 issue-followup.patch（git apply --check 通过），等效于脚本的 merge() 步骤。
+vodka.exe   = 29,716,992 bytes
+sha256      = D4074376250379597D9CF1263CC3BC96E1B327F273A6EEA7FE6AAC43863671E2
+built       = 2026-12-14 16:39:26
+build_cmd   = LARP_FFX_DIR=D:\GTA6.CYBERLEEK\build\ffx-sdk-v240 cargo build --locked --release -p larp
+shaders     = 208 dxil (target/release/shader-replace)
