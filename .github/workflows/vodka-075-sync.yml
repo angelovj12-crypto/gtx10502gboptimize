@@ -34,7 +34,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate075.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 3c6343dbd3201cce9c3aa887fb53ac9f55be388b
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 861589d6715d2fd7afb4ef7092015aafe98a5cee
       - name: Memory lifecycle tests
         run: python tools/test-memory-lifecycle.py
       - name: Fetch SDK
@@ -77,6 +77,22 @@ jobs:
             cargo test --locked -p larp-gpu --lib pager:: -- --test-threads=1
             exit $pagerExit
           }
+          cargo test --locked -p larp-gpu --lib barriers::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib draw::promoted_stage_cache_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib list::thin::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::lazy_touch_and_submit_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::target_views_and_card_before_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::legacy_card_copy_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::group_plan_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib write_ranges::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib polaris_
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib shader_cache::tests

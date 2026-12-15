@@ -1,6 +1,6 @@
 # Vodka 0.7.5 synchronization candidate
 
-This independent branch is based on Legacy candidate `a6bac01` and stock Vodka `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf` (0.7.5, 21 commits since 0.7.2). It does not advance `perf-comprehensive-dev` or the public release branch. The integrated source tree is `3c6343dbd3201cce9c3aa887fb53ac9f55be388b`, with 1367 tracked files.
+This independent branch is based on Legacy candidate `a6bac01` and stock Vodka `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf` (0.7.5, 21 commits since 0.7.2). It does not advance `perf-comprehensive-dev` or the public release branch. The integrated source tree is `861589d6715d2fd7afb4ef7092015aafe98a5cee`, with 1367 tracked files.
 
 ## Synchronized
 
@@ -11,15 +11,17 @@ This independent branch is based on Legacy candidate `a6bac01` and stock Vodka `
 
 ## Deliberate exceptions and risks
 
-The upstream lock-free command-list recording architecture, full host/draw promoted binding cache rewrite, new pager arena lifecycle, enhanced-only scoped barrier and promoted-weather buffer-copy changes are not wholesale ported. These overlap deeply with Legacy mesh emulation, fence/order/lifetime and old-adapter compatibility; their remaining work needs separate incremental integration and real GPU regression testing. The new Rain Fix setting is present, but the upstream promoted-rain GPU barrier fix is not claimed. The normal detile path retains old ordering and the new batched path remains opt-in. The upstream auto-repair of stock shader sidecars and stock pack digest are deliberately not used, since Legacy has different compiled replacements and deliberately deletes four ambient promotion sidecars. Upstream VSH5/stock pack snapshot tests are replaced by the Legacy VSH6 contract test plus pinned source and deployment checks. The upstream release claims of zero shader rebuild are not applicable to this fork.
+The follow-up core integration adds the upstream pager's arena publication, warm committed-block pool and off-lock bounded reclaim/retry while retaining Legacy category budgets, streaming-pause loans and refusal rollback. The upstream command-list recording ownership/pinning and thin direct translation now retain Legacy mesh batch ordering, indirect-emulation fallback and HUD-less cleanup. The new submission snapshot/card planner preserves Legacy indexed writes and its cross-queue synchronization. The promoted-stage cache, per-stage epoch checking, typed raw views and target-specific retirement invalidation are integrated; the cache is not used when mesh emulation binds a stage with different title and host root domains. The scoped texture/barrier experiment remains opt-in and is disabled on Legacy barriers; the upstream rain constant-buffer copy barriers run only with enhanced barrier support, while the existing explicit legacy transitions and UAV ordering are retained. Detile batching still respects ordering and remains opt-in.
+
+The upstream auto-repair of stock shader sidecars and stock pack digest remain deliberately excluded, since Legacy has different compiled replacements and deliberately deletes four ambient promotion sidecars. Upstream stock cache snapshot tests are replaced by the Legacy VSH6 contract test plus pinned source and deployment checks. The upstream release claims of zero shader rebuild are not applicable to this fork. New architecture and GPU-dependent behavior require actual Windows/GPU regression testing before release.
 
 ## Validation
 
-- Exact patch SHA-256 and source tree replay from stock 0.7.5; all 1367 files checked against ledger.
+- Both integration patch SHA-256 digests and source tree replay from stock 0.7.5; all 1367 files checked against ledger.
 - Windows-target Rust type checks for the app, GPU, HLE, game and tests with diagnostics/replay passed in an isolated cross-check that stubs native SDK, DXC, Opus, libdeflate and allocator build/link steps. This is not a complete Windows build.
 - Linux x86-64 format library: 96 tests passed, 2 ignored by upstream.
 - Launcher frontend: 167 tests passed and TypeScript check succeeded.
-- Native Windows CI is required for shader compilation, Windows runtime tests, launcher backend, package and real hardware. No release or tag is created.
+- First-pass native Windows CI passed shader, runtime type checks and runtime regression tests; the follow-up runs a separate gate including pager, barriers, thin recording, promoted stage cache, card planning and legacy copy tests. Native Windows CI is required for the follow-up shader compilation/runtime tests, launcher backend and package; actual GPU testing is still required. No release or tag is created.
 
 ## Reproduce
 
@@ -29,7 +31,7 @@ cd vodka-legacy
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
 python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate075.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 3c6343dbd3201cce9c3aa887fb53ac9f55be388b
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 861589d6715d2fd7afb4ef7092015aafe98a5cee
 ```
 
 Compare against the validated 0.7.2 Legacy candidate `a6bac01` before switching hardware testing over. In particular, check the Issue #128 day/night and vehicle geometry, shader-cache warm and cold behavior, long driving, pressure and frame-time pacing. The branch contains source integration and a CI gate, not a tested public build.
