@@ -8,7 +8,7 @@ This is a development-only source candidate pinned to upstream Vodka 0.7.2 (`eeb
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git eeb86aeed707beb080e1be68b2aec411ac8d9cbd:refs/heads/vodka072
 python tools/prepare-vodka072.py --vodka vodka-base --out vodka-candidate --ledger candidate072.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree 876151704816b1a49e1d1b4c45e6a9fb8bfb2f31
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree d00c95925c452f24a2ec8186acb5df80b2abd255
 ```
 
 The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, applies the hashed Polaris compatibility patch, pins the final Git tree, and writes hashes of all 1362 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
@@ -44,6 +44,12 @@ See [memory stability](v072-memory-stability.md) for the separately verified tar
 - Fix stale VSH5 test assertion (the cache remains VSH6), remove a duplicate test attribute, and use the checked-in pnpm lockfile in candidate CI.
 - Set all four launcher package versions to 0.8.7. This is a candidate artifact, not automatic release.
 - Windows-target GPU diagnostics and test code type check passed with the same isolated native/SDK build stubs, and all 8 memory-lifecycle Python tests passed. The updated candidate still requires native Windows CI and real gameplay; the PR author's RX 580 2048SP tests were on the earlier branch, not this exact source tree.
-- Final source tree: `876151704816b1a49e1d1b4c45e6a9fb8bfb2f31`.
+- Final source tree: `d00c95925c452f24a2ec8186acb5df80b2abd255`.
 
 Native validation also builds matching driver runtime and launcher executables, verifies build IDs, checks all 294 deployed shader files (208 DXIL containers and 16 promoted-binding sidecars), and creates an Actions artifact with a ZIP checksum. No release or tag is created. The deployment check and all source hashes were reproduced locally using the exact pinned upstream tree.
+
+### Launcher contract follow-up
+
+Native validation of the previous tree `876151704816b1a49e1d1b4c45e6a9fb8bfb2f31` passed shader/runtime checks and runtime regression tests but stopped on a stale launcher test signature. Exercise both supported NVIDIA heap request values (1024 and 2048 MiB) in the no-vendor probe contract, without changing production code. Build and packaging remain pending.
+
+The separate legacy 0.7.1 workflow reported 14 pager test failures; the 0.7.2 candidate did not previously run that suite. Add pager regression coverage to the 0.7.2 CI to establish whether the new base is affected. Do not infer physical-GPU performance from these tests.
