@@ -1,10 +1,10 @@
-name: Publish verified Vodka Legacy v0.8.8
+name: Prepare verified Vodka Legacy v0.8.8 release files
 on:
   push:
     branches: [vodka-dev]
     paths: ['.github/workflows/publish-v088-d3297a3.yml']
 permissions:
-  contents: write
+  contents: read
   actions: read
 concurrency:
   group: legacy-v088-publish
@@ -83,21 +83,10 @@ jobs:
           (out / "SHA256SUMS.txt").write_text(f"{match.group(1)}  {new}\n")
           print("Exact candidate ZIP SHA-256:", match.group(1), "Build ID:", build_id)
           PY
-      - name: Publish verified pre-release
+      - name: Stage release notes for maintainer
         run: |
           set -euo pipefail
-          for endpoint in "releases/tags/v0.8.8" "git/ref/tags/v0.8.8"; do
-            if gh api "repos/$GITHUB_REPOSITORY/$endpoint" >/tmp/ref-result 2>/tmp/ref-error; then
-              echo "Release or tag already exists; refusing overwrite"
-              exit 1
-            fi
-            grep -q 'HTTP 404' /tmp/ref-error || { cat /tmp/ref-error; exit 1; }
-          done
-          if gh release view v0.8.8 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'Existing release or draft; refusing overwrite'
-            exit 1
-          fi
-          cat > release-notes.md <<'EOF'
+          cat > dist/RELEASE-NOTES.md <<'EOF'
           # Vodka Legacy 0.8.8 (pre-release)
 
           Updated to upstream **Vodka 0.7.5**. This is the exact Windows x64 candidate built from [d3297a3](https://github.com/cgz12345/vodka-legacy/commit/d3297a3cbea6b96b1a7be90ae39cbb7a3428a27e), with [successful native Windows CI](https://github.com/cgz12345/vodka-legacy/actions/runs/49563003043) and a short V100 gameplay comparison. The later diagnostic development changes are not included.
@@ -122,15 +111,8 @@ jobs:
 
           **Build provenance:** Only the external ZIP filename and checksum-list filename reference have been renamed for 0.8.8. The ZIP contents are byte-for-byte identical to the verified 0.7.5 integration candidate. Its internal VERSION.txt retains the original 0.8.7-vodka075-sync candidate stamp, and its source ledger retains the original build metadata. This is intentional: no post-test executable or shader rebuild. Refer to BUILD-ID.txt and BUILD-COMMIT.txt when filing reports.
           EOF
-          gh release create v0.8.8 dist/vodka-nomesh-v0.8.8-win64.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title 'Vodka Legacy v0.8.8 — Vodka 0.7.5 integration' --notes-file release-notes.md --prerelease --draft
-          gh release view v0.8.8 --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,isDraft,isPrerelease,assets > draft.json
-          python - <<'PY'
-          import json, os, pathlib
-          r = json.load(open("draft.json"))
-          assert r["tagName"] == "v0.8.8" and r["targetCommitish"] == os.environ["TARGET"]
-          assert r["isDraft"] and r["isPrerelease"]
-          assert {a["name"]: a["size"] for a in r["assets"]} == {p.name: p.stat().st_size for p in pathlib.Path("dist").iterdir()}
-          PY
-          gh release edit v0.8.8 --repo "$GITHUB_REPOSITORY" --draft=false
-          gh release view v0.8.8 --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,isDraft,isPrerelease,url,assets
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.8.8" --jq .object.sha)" = "$TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-nomesh-v0.8.8-release-ready
+          path: dist/*
+          if-no-files-found: error
