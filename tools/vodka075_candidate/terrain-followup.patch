@@ -1,0 +1,315 @@
+diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
+index d6af767..5c30c78 100644
+--- a/crates/larp-gpu/src/cardmem.rs
++++ b/crates/larp-gpu/src/cardmem.rs
+@@ -797,7 +797,11 @@ fn placement_cap(budget: u64, upscaler: bool) -> u64 {
+ /// Whether Ray Reconstruction or frame generation is on, so takes card
+ /// memory of its own ([`placement_cap`]).
+ fn upscaler_on() -> bool {
+-    crate::rr::ready() || crate::dlssfg::generated_each() > 0
++    needs_upscaler_room(crate::rr::ready(), crate::dlssfg::generated_each(), crate::xefg::presents())
++}
++
++fn needs_upscaler_room(rr: bool, dlss_frames: u32, xess_presents: bool) -> bool {
++    rr || dlss_frames > 0 || xess_presents
+ }
+ 
+ /// Start checking for stranded texture memory once sampled use passes the
+@@ -1002,6 +1006,18 @@ mod tests {
+         assert!(placement_room_since(f, 0, false) >= UPSCALER_ROOM);
+     }
+ 
++    #[test]
++    fn xess_frame_generation_reserves_the_same_small_card_headroom() {
++        assert!(!needs_upscaler_room(false, 0, false));
++        assert!(needs_upscaler_room(true, 0, false));
++        assert!(needs_upscaler_room(false, 1, false));
++        let xess = needs_upscaler_room(false, 0, true);
++        assert!(xess);
++        assert_eq!(placement_cap(EIGHT_GB_BUDGET, false) - placement_cap(EIGHT_GB_BUDGET, xess), UPSCALER_ROOM);
++        assert_eq!(placement_cap(16 * GIB, false), placement_cap(16 * GIB, xess));
++        assert_eq!(placement_cap(EIGHT_GB_BUDGET, xess), placement_cap(EIGHT_GB_BUDGET, needs_upscaler_room(true, 2, true)));
++    }
++
+     #[test]
+     fn cards_with_room_place_as_before_with_the_upscaler_on() {
+         for budget in [SHARE_UNDER, 15 * GIB, 16 * GIB, 22 * GIB, 24 * GIB] {
+diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
+index 833fbd8..6417be3 100644
+--- a/crates/larp-gpu/src/pipeline/host.rs
++++ b/crates/larp-gpu/src/pipeline/host.rs
+@@ -1080,12 +1080,12 @@ pub(crate) struct HostPipeline {
+ }
+ 
+ /// The sun-tile depth pass and classifier can misclassify whole 16x16 tiles
+-/// with promoted bindings on NVIDIA Ada. Select the unpromoted translation
++/// with promoted bindings. Select the unpromoted translation
+ /// before building both the binding plan and the PSO. Shader hashes are
+ /// stored as lowercase BLAKE3 prefixes by `shared_shader`.
+-fn nvidia_lean_compute_guard(shaders: &[Arc<Shader>], host_nvidia: bool) -> bool {
++fn sun_tile_lean_compute_guard(shaders: &[Arc<Shader>]) -> bool {
+     const SUN_TILE_HASHES: [&str; 2] = ["2f03a2df10503cef", "9991e29feaa26e3e"];
+-    host_nvidia && matches!(shaders, [cs] if cs.stage == "compute" && SUN_TILE_HASHES.contains(&cs.hash.as_str()))
++    matches!(shaders, [cs] if cs.stage == "compute" && SUN_TILE_HASHES.contains(&cs.hash.as_str()))
+ }
+ 
+ /// Retry only an invalid layout that still has promotions to remove.
+@@ -1376,11 +1376,11 @@ impl HostPipeline {
+     /// state `g`, or for one compute shader. With `quad`, the quad mask
+     /// variant of the graphics one (`super::quad_pipeline`).
+     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
+-        let lean = nvidia_lean_compute_guard(shaders, larp_shader::emit::host_nvidia());
++        let lean = sun_tile_lean_compute_guard(shaders);
+         if lean {
+             static LOGGED: std::sync::Once = std::sync::Once::new();
+             LOGGED.call_once(|| {
+-                tracing::info!(?shaders, "v0.7.3 NVIDIA sun-tile guard active: using unpromoted bindings");
++                tracing::info!(?shaders, "sun-tile guard active: using unpromoted bindings");
+             });
+         }
+         Self::build(shaders, g, quad, false, lean)
+@@ -3337,25 +3337,26 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn sun_tile_compute_guard_only_applies_on_nvidia() {
++    fn sun_tile_compute_guard_applies_independently_of_adapter() {
+         for hash in ["2f03a2df10503cef", "9991e29feaa26e3e"] {
+             let shaders = [guard_shader("compute", hash)];
+-            assert!(nvidia_lean_compute_guard(&shaders, true));
+-            assert!(!nvidia_lean_compute_guard(&shaders, false));
++            assert!(sun_tile_lean_compute_guard(&shaders));
+         }
+     }
+ 
+     #[test]
+     fn sun_tile_compute_guard_excludes_other_pipelines() {
+-        for nvidia in [false, true] {
+-            let other = [guard_shader("compute", "2f03a2df10503cee")];
+-            assert!(!nvidia_lean_compute_guard(&other, nvidia));
+-            for stage in ["vertex", "pixel", "mesh"] {
+-                for hash in ["2f03a2df10503cef", "9991e29feaa26e3e"] {
+-                    assert!(!nvidia_lean_compute_guard(&[guard_shader(stage, hash)], nvidia));
+-                }
++        assert!(!sun_tile_lean_compute_guard(&[]));
++        assert!(!sun_tile_lean_compute_guard(&[guard_shader("compute", "2f03a2df10503cee")]));
++        for stage in ["vertex", "pixel", "mesh"] {
++            for hash in ["2f03a2df10503cef", "9991e29feaa26e3e"] {
++                assert!(!sun_tile_lean_compute_guard(&[guard_shader(stage, hash)]));
+             }
+         }
++        assert!(!sun_tile_lean_compute_guard(&[
++            guard_shader("compute", "2f03a2df10503cef"),
++            guard_shader("compute", "9991e29feaa26e3e"),
++        ]));
+     }
+ 
+     #[test]
+diff --git a/crates/larp-gpu/src/poolheap.rs b/crates/larp-gpu/src/poolheap.rs
+index 3a7aed2..365475c 100644
+--- a/crates/larp-gpu/src/poolheap.rs
++++ b/crates/larp-gpu/src/poolheap.rs
+@@ -1379,10 +1379,12 @@ fn is_shoreline_float_pair(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) ->
+         (DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT) => (b, a),
+         _ => return false,
+     };
++    let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++    let target_access = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | uav;
+     storage.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+         && target.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+-        && storage.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+-        && target.Flags == (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
++        && (storage.Flags & uav) == uav
++        && (target.Flags & target_access) == target_access
+ }
+ 
+ /// The shoreline pass writes an RGBA32F UAV (691c456b95e4519f) and later
+@@ -1655,6 +1657,37 @@ mod overlap_tests {
+         assert!(!incompatible_float_alias((&storage, full), (&sampled, part), part));
+     }
+ 
++    #[test]
++    fn shoreline_alias_guard_accepts_additional_resource_flags() {
++        use windows::Win32::Graphics::Direct3D12::*;
++        use windows::Win32::Graphics::Dxgi::Common::*;
++        let storage = D3D12_RESOURCE_DESC {
++            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
++            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
++            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
++            ..Default::default()
++        };
++        let target = D3D12_RESOURCE_DESC {
++            Format: DXGI_FORMAT_R11G11B10_FLOAT,
++            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
++                | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
++            ..storage
++        };
++        let full = 4 << 20;
++        let part = 1 << 20;
++        assert!(incompatible_float_alias((&storage, full), (&target, part), part));
++        assert!(incompatible_float_alias((&target, part), (&storage, full), part));
++        assert!(!incompatible_float_alias((&storage, full), (&target, full), full));
++        for missing in [D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS] {
++            let other = D3D12_RESOURCE_DESC { Flags: missing | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, ..target };
++            assert!(!incompatible_float_alias((&storage, full), (&other, part), part));
++        }
++        let not_uav = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, ..storage };
++        assert!(!incompatible_float_alias((&not_uav, full), (&target, part), part));
++        let volume = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D, ..storage };
++        assert!(!incompatible_float_alias((&volume, full), (&target, part), part));
++    }
++
+     #[test]
+     fn tiled_hdr_float_cross_format_pairs_cannot_partially_alias() {
+         use windows::Win32::Graphics::Direct3D12::*;
+diff --git a/crates/larp-gpu/src/shader_cache.rs b/crates/larp-gpu/src/shader_cache.rs
+index f286bb2..90a242f 100644
+--- a/crates/larp-gpu/src/shader_cache.rs
++++ b/crates/larp-gpu/src/shader_cache.rs
+@@ -380,6 +380,9 @@ pub(crate) fn translation_settings_for(float_bits: u32, wave64_only: bool) -> [u
+     }
+     // And which clean-up passes ran over the translated code.
+     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
++    if larp_shader::emit::shore_mul_enabled() {
++        hash.update(b"SHORE_MUL_V1");
++    }
+     *hash.finalize().as_bytes()
+ }
+ 
+diff --git a/crates/larp-gpu/tests/legacy_cache_compat.rs b/crates/larp-gpu/tests/legacy_cache_compat.rs
+index d75fe32..7889174 100644
+--- a/crates/larp-gpu/tests/legacy_cache_compat.rs
++++ b/crates/larp-gpu/tests/legacy_cache_compat.rs
+@@ -4,7 +4,7 @@ fn legacy_cache_and_ambient_contract() {
+     let pipeline = include_str!("../src/pipeline/host.rs");
+     assert!(shader.contains("const MAGIC: &[u8; 4] = b\"VSH6\";"));
+     assert!(shader.contains("BaseUnpromoted"));
+-    assert!(pipeline.contains("nvidia_lean_compute_guard"));
++    assert!(pipeline.contains("sun_tile_lean_compute_guard"));
+     assert!(pipeline.contains("lean_keeps_replacement"));
+     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+     for ext in ["cbvs", "srvs", "tsrvs", "tuavs"] {
+diff --git a/crates/larp-shader/src/emit/by_hash.rs b/crates/larp-shader/src/emit/by_hash.rs
+index 5a1946e..72bab47 100644
+--- a/crates/larp-shader/src/emit/by_hash.rs
++++ b/crates/larp-shader/src/emit/by_hash.rs
+@@ -663,6 +663,61 @@ const BOUNDED_SCALAR_READS: &[u64] = include!("by_hash/bounded_scalar_reads.rs")
+ /// samples read at texel edges and what reading the texel before them breaks.
+ const ROUNDED_POINT_SAMPLES: &[u64] = include!("by_hash/rounded_point_samples.rs");
+ 
++const SHORE_MUL: &[u64] = &[
++    0x0cab_2df5_2637_00b8,
++    0x1bc3_0d0e_a256_7f45,
++    0x2910_93ba_fc87_37b0,
++    0x45b3_0d12_7989_d5b6,
++    0x4929_4915_0c83_ef8c,
++    0x49fb_3780_1c72_7142,
++    0x4a61_ecb2_d9d2_b19e,
++    0x4f84_1264_02d1_c93f,
++    0x56c0_a384_01e1_508f,
++    0x5f2c_4cfa_8e5d_40d3,
++    0x773a_fa98_1cc5_2a18,
++    0x81fa_fbc3_c8d7_bb76,
++    0x9181_6a72_91f9_f729,
++    0xa677_9788_7582_45e1,
++    0xaad8_a460_9fc0_a232,
++    0xab7d_f883_c07b_9149,
++    0xb36b_ceb4_2bc1_8359,
++    0xbb59_2eba_b15e_2c4b,
++    0xc7e8_d210_5d2a_5e58,
++    0xc951_05cd_c67c_2fb3,
++    0xd413_8679_ab98_6ea5,
++    0xdcb7_b180_1047_743b,
++    0xe73f_844e_996f_e0ac,
++    0xf932_66e6_1e93_cce5,
++    0x1a00_e721_4715_d63f,
++    0x4333_d210_0726_278a,
++    0x8499_c4cb_1eeb_f469,
++    0x8d4d_7e1a_9864_297a,
++    0xa13e_f017_13ce_966a,
++    0xb158_a04b_f23a_fd41,
++    0xbf9c_2008_bdfa_6b72,
++    0xd6c7_2a00_e360_8824,
++    0xf50c_6134_ea7d_e2fb,
++    0xf7d3_c925_005c_47a3,
++    0xf84e_b5eb_f24e_71dc,
++];
++
++pub(super) fn shore_mul(hash: u64) -> bool {
++    super::shore_mul_enabled() && SHORE_MUL.contains(&hash)
++}
++
++#[test]
++fn shore_mul_is_limited_to_the_terrain_and_cascade_programs() {
++    assert_eq!(SHORE_MUL.len(), 35);
++    for (i, hash) in SHORE_MUL.iter().enumerate() {
++        assert!(!SHORE_MUL[..i].contains(hash));
++    }
++    assert!(SHORE_MUL.contains(&0x4a61_ecb2_d9d2_b19e));
++    assert!(SHORE_MUL.contains(&0xf7d3_c925_005c_47a3));
++    assert!(!SHORE_MUL.contains(&0x6ecc_8880_790c_1716));
++    assert!(!SHORE_MUL.contains(&0xd5f0_11b1_4549_7918));
++    assert!(!SHORE_MUL.contains(&0x5e7c_d6d3_557a_6c35));
++}
++
+ /// The lowering details switched on for one program. The default switches nothing on.
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+ pub(super) struct Lowering {
+@@ -1020,6 +1075,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
+         f.u64(prof.tag());
+         any = true;
+     }
++    if shore_mul(h) {
++        f.u64(13);
++        any = true;
++    }
+     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
+ }
+ 
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+index 0df2c49..734e1bd 100644
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -7356,7 +7356,8 @@ impl<'a> Lower<'a> {
+         if self.same_fsrc(inst, 0, 1) {
+             return self.s.m.bin(c, Bin::Mul, a, a);
+         }
+-        let fast = super::shader_opt() & super::FAST_MUL_LEGACY != 0
++        let fast = (super::shader_opt() & super::FAST_MUL_LEGACY != 0
++            || super::by_hash::shore_mul(super::by_hash::current_hash()))
+             && !self.has_class_check
+             && self.s.m.bounded(a, 5).is_some()
+             && self.s.m.bounded(b, 5).is_some()
+diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
+index 9d1d715..936dfdb 100644
+--- a/crates/larp-shader/src/emit/mod.rs
++++ b/crates/larp-shader/src/emit/mod.rs
+@@ -381,6 +381,28 @@ pub fn shader_opt() -> u32 {
+     }
+ }
+ 
++pub fn shore_mul_enabled() -> bool {
++    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ASKED.get_or_init(|| shore_mul_requested(
++        std::env::var("LARP_SHORE_MUL").ok().as_deref(),
++        std::env::var_os("LARP_SHADER_OPT").is_some(),
++        std::env::var_os("LARP_AMD_FAST_FP").is_some(),
++    )) && host_is_amd() && shader_opt() & FAST_MUL_LEGACY == 0
++}
++
++fn shore_mul_requested(asked: Option<&str>, explicit_mask: bool, explicit_fast: bool) -> bool {
++    lighting_override(asked).unwrap_or(true) && !explicit_mask && !explicit_fast
++}
++
++#[test]
++fn shore_mul_defaults_on_and_respects_explicit_global_settings() {
++    assert!(shore_mul_requested(None, false, false));
++    assert!(!shore_mul_requested(Some("0"), false, false));
++    assert!(shore_mul_requested(Some("1"), false, false));
++    assert!(!shore_mul_requested(Some("1"), true, false));
++    assert!(!shore_mul_requested(Some("1"), false, true));
++}
++
+ struct ShaderPasses {
+     other: u32,
+     radeon: u32,
