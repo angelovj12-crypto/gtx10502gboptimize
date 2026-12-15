@@ -26,7 +26,7 @@ The upstream auto-repair of stock shader sidecars and stock pack digest remain d
 ## Reproduce
 
 ```powershell
-git clone --branch vodka-075-sync https://github.com/cgz12345/vodka-legacy.git
+git clone --branch vodka-dev https://github.com/cgz12345/vodka-legacy.git
 cd vodka-legacy
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
