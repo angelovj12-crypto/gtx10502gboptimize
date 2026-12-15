@@ -2,7 +2,7 @@ name: Vodka 0.7.5 Legacy sync validation
 on:
   workflow_dispatch:
   push:
-    branches: [vodka-075-sync]
+    branches: [vodka-dev]
     paths:
       - 'tools/prepare-vodka075.py'
       - 'tools/vodka075_candidate/**'
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: vodka-075-sync-${{ github.ref }}
+  group: vodka-dev-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
