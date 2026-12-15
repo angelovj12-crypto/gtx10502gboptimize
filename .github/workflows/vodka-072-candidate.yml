@@ -34,7 +34,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/prepare-vodka072.py --vodka vodka-base --out vodka-candidate --ledger candidate072.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree d00c95925c452f24a2ec8186acb5df80b2abd255
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree d5011951d97752988543c23e83c9fd362f10cd19
       - name: Memory lifecycle tests
         run: python tools/test-memory-lifecycle.py
       - name: Fetch SDK
@@ -60,8 +60,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib cardmem::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-gpu --lib pager::tests
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pager::
+          if ($LASTEXITCODE -ne 0) {
+            $pagerExit = $LASTEXITCODE
+            Write-Host 'Pager regression failed; serial rerun for diagnosis (does not override the failure).'
+            cargo test --locked -p larp-gpu --lib pager:: -- --test-threads=1
+            exit $pagerExit
+          }
           cargo test --locked -p larp-gpu --lib polaris_
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib shader_cache::tests

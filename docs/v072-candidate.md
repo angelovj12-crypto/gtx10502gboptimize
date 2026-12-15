@@ -8,10 +8,10 @@ This is a development-only source candidate pinned to upstream Vodka 0.7.2 (`eeb
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git eeb86aeed707beb080e1be68b2aec411ac8d9cbd:refs/heads/vodka072
 python tools/prepare-vodka072.py --vodka vodka-base --out vodka-candidate --ledger candidate072.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree d00c95925c452f24a2ec8186acb5df80b2abd255
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree d5011951d97752988543c23e83c9fd362f10cd19
 ```
 
-The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, applies the hashed Polaris compatibility patch, pins the final Git tree, and writes hashes of all 1362 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
+The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, applies the hashed Polaris and pager integration patches, pins the final Git tree, and writes hashes of all 1362 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
 
 ## Integration decisions
 
@@ -53,3 +53,8 @@ Native validation also builds matching driver runtime and launcher executables, 
 Native validation of the previous tree `876151704816b1a49e1d1b4c45e6a9fb8bfb2f31` passed shader/runtime checks and runtime regression tests but stopped on a stale launcher test signature. Exercise both supported NVIDIA heap request values (1024 and 2048 MiB) in the no-vendor probe contract, without changing production code. Build and packaging remain pending.
 
 The separate legacy 0.7.1 workflow reported 14 pager test failures; the 0.7.2 candidate did not previously run that suite. Add pager regression coverage to the 0.7.2 CI to establish whether the new base is affected. Do not infer physical-GPU performance from these tests.
+
+## Pager validation follow-up
+
+- The upstream native total pool and elastic budget remain the default. Legacy's lower-total-budget and pause-loan behavior is opt-in with `LARP_STREAM_TOTAL_CAP=1`; the two policies do not write the same budget concurrently. The separate category override `LARP_STREAM_CATEGORIES=scale` still scales proportionally; the default caps category targets without shrinking smaller categories.
+- Shared pager tests now use one title fixture and one lock. The map entry points apply pause budget settlement and roll back failed loans; the test gate also covers the standalone pager policy tests. The added serial rerun is diagnostic only and never turns a failure into a pass.

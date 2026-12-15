@@ -1,0 +1,316 @@
+diff --git a/crates/larp-gpu/src/pager.rs b/crates/larp-gpu/src/pager.rs
+index 20a35d1cb76e4a201aae9d218005b395578d69da..8479f248820938e96c842193592f3fcb9c8424f9 100644
+--- a/crates/larp-gpu/src/pager.rs
++++ b/crates/larp-gpu/src/pager.rs
+@@ -374,10 +374,20 @@ fn lower_categories() {
+     }
+     // SAFETY: init is paused in the pager's open, before any hand-out;
+     // the resolved counters and ten categories are live title memory.
+-    let Some(categories) = (unsafe { scale_categories(t, asked) }) else { return };
++    let scale = std::env::var("LARP_STREAM_CATEGORIES").is_ok_and(|v| v.trim().eq_ignore_ascii_case("scale"));
++    let Some(categories) = (unsafe { scale_categories(t, asked, scale) }) else { return };
++    // Keep the upstream native pool and elastic policy by default. An
++    // explicit total cap selects Legacy's pause-loan policy instead.
++    if std::env::var("LARP_STREAM_TOTAL_CAP").is_ok_and(|v| v.trim() == "1") {
++        // SAFETY: pager init is paused and owns the live native counter.
++        unsafe { (t.budget as *mut u64).write_volatile(asked) };
++        OWN.store(own, Relaxed);
++        LOWERED.store(asked, Relaxed);
++        tracing::info!(native_mb = own >> 20, cap_mb = asked >> 20, "streamed memory: opted into the Legacy total pool cap and pause loans");
++    }
+     let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
+     tracing::info!(
+-        "streamed memory: the native total pool stays {} MB; category target {} MB ({}), category budgets from {} MB to {} MB",
++        "streamed memory: native total pool {} MB; category target {} MB ({}), category budgets from {} MB to {} MB",
+         own >> 20,
+         asked >> 20,
+         source,
+@@ -392,13 +402,12 @@ fn lower_categories() {
+ /// # Safety
+ /// The title's counters and category array are live and init is paused
+ /// before any streaming worker can use them.
+-unsafe fn scale_categories(t: &Title, asked: u64) -> Option<[[u64; 2]; CATEGORIES]> {
++unsafe fn scale_categories(t: &Title, asked: u64, scale: bool) -> Option<[[u64; 2]; CATEGORIES]> {
+     // SAFETY: the caller provides the native total pool counter.
+     let own = unsafe { (t.budget as *const u64).read_volatile() };
+     if asked == 0 || own == 0 || asked >= own {
+         return None;
+     }
+-    let scale = std::env::var("LARP_STREAM_CATEGORIES").is_ok_and(|v| v.trim().eq_ignore_ascii_case("scale"));
+     let mut categories = [[0u64; 2]; CATEGORIES];
+     for (i, c) in categories.iter_mut().enumerate() {
+         let at = (t.categories + i * 8) as *mut u64;
+@@ -513,6 +522,9 @@ impl Locked<'_> {
+         if self.used().checked_add(bytes).is_some_and(|used| used <= self.budget()) {
+             return true;
+         }
++        if LOWERED.load(Relaxed) != 0 && self.lend(bytes) {
++            return true;
++        }
+         self.starve();
+         add(REFUSED_BUDGET, 1);
+         refused_for_budget();
+@@ -1628,13 +1640,35 @@ fn backoff_refusal(kind: RefusalKind) {
+ /// the caller's for the call.
+ pub unsafe fn alloc_map(map: *mut u8) -> bool {
+     let t = Locked::take();
++    t.settle();
++    let before = t.loans();
+     let mut g = state();
+-    let Some(st) = g.as_mut() else {
++    let result = if let Some(st) = g.as_mut() {
++        // SAFETY: the caller's live map, with the title's lock held.
++        unsafe { alloc_map_locked_inner(&t, st, map) }
++    } else {
++        // Determine budget refusal before the missing-arena failure, using
++        // the same estimate as a live map, without committing any pages.
++        // SAFETY: the caller's map is live by contract.
++        if let Some(blocks) = unsafe { map_block_charge(map) } {
++            if !t.allows(blocks) {
++                t.unlend(before);
++                t.settle();
++                drop(g);
++                drop(t);
++                backoff_refusal(RefusalKind::Budget);
++                return false;
++            }
++        }
+         breach(format_args!("a resource map's hand-out before the arena was opened; it is refused"));
++        t.unlend(before);
++        t.settle();
+         return false;
+     };
+-    // SAFETY: the caller's map, with the title's lock held.
+-    let result = unsafe { alloc_map_locked_inner(&t, st, map) };
++    if result.is_err() {
++        t.unlend(before);
++    }
++    t.settle();
+     drop(g);
+     drop(t);
+     match result {
+@@ -1659,6 +1693,20 @@ unsafe fn alloc_map_locked(t: &Locked, st: &mut State, map: *mut u8) -> bool {
+     unsafe { alloc_map_locked_inner(t, st, map) }.is_ok()
+ }
+ 
++/// Estimated block charge; new small pages are admitted on demand.
++unsafe fn map_block_charge(map: *mut u8) -> Option<u64> {
++    // SAFETY: the header and chunks are live by the caller's contract.
++    let count = unsafe { usize::from(map.read()) + usize::from(map.add(1).read()) };
++    (0..count).try_fold(0u64, |blocks, i| {
++        let size = unsafe { chunk(map, i).add(2).read_unaligned() };
++        if size >= BIG {
++            blocks.checked_add(size.checked_add(0xFFFF)? & !0xFFFF)
++        } else {
++            Some(blocks)
++        }
++    })
++}
++
+ /// Allocates a resource map while the title's lock and allocator state are held,
+ /// returning the refusal kind on failure so [`alloc_map`] can back off after
+ /// releasing all locks.
+@@ -1671,22 +1719,13 @@ unsafe fn alloc_map_locked_inner(t: &Locked, st: &mut State, map: *mut u8) -> Re
+     let count = virtuals + physicals;
+     // SAFETY: as above.
+     let size = |i: usize| unsafe { chunk(map, i).add(2).read_unaligned() };
+-    let mut blocks = 0u64;
+-    for i in 0..count {
+-        let s = size(i);
+-        if s >= BIG {
+-            let Some(total) = s
+-                .checked_add(0xFFFF)
+-                .and_then(|rounded| blocks.checked_add(rounded & !0xFFFF))
+-            else {
+-                t.starve();
+-                add(REFUSED_BUDGET, 1);
+-                refused_for_budget();
+-                return Err(RefusalKind::Budget);
+-            };
+-            blocks = total;
+-        }
+-    }
++    // SAFETY: as above.
++    let Some(blocks) = (unsafe { map_block_charge(map) }) else {
++        t.starve();
++        add(REFUSED_BUDGET, 1);
++        refused_for_budget();
++        return Err(RefusalKind::Budget);
++    };
+     if !t.allows(blocks) {
+         return Err(RefusalKind::Budget);
+     }
+@@ -1803,6 +1842,7 @@ pub unsafe fn free_map(map: *mut u8) {
+             unmap_block(at, bytes as usize);
+         }
+     }
++    t.settle();
+     let freed_budget = t.used() < used_before;
+     drop(g);
+     drop(t);
+@@ -2023,7 +2063,7 @@ fn elastic_next(
+ /// if it moved.
+ pub(crate) fn elastic_tick(card: u64, room: u64, target: u64, refused: u64) -> Option<u64> {
+     let base = ELASTIC_BASE.load(Relaxed);
+-    if base == 0 || ARENA[1].load(Relaxed) == 0 {
++    if base == 0 || ARENA[1].load(Relaxed) == 0 || LOWERED.load(Relaxed) != 0 {
+         return None;
+     }
+     let calm = if refused > 0 {
+@@ -2122,6 +2162,7 @@ mod tests {
+ 
+     fn with_map_pool(mut budget: u64, pages: u32, test: impl FnOnce(&Locked, &mut State)) {
+         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
++        reset_pause_policy();
+         use windows_sys::Win32::System::Memory::{
+             MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+         };
+@@ -2226,7 +2267,11 @@ mod tests {
+             let mut categories = [1029, 96, 100, 80, 100, 16, 8, 16, 1, 0].map(|mb| mb * MIB);
+             let title = Title { categories: (&raw mut categories) as usize, ..*t.0 };
+             // SAFETY: isolated live counters and category array, no workers.
+-            let changed = unsafe { scale_categories(&title, 2500 * MIB) }.unwrap();
++            let capped = unsafe { scale_categories(&title, 2500 * MIB, false) }.unwrap();
++            assert_eq!(capped[0], [1029 * MIB; 2]);
++            assert_eq!(categories[0], 1029 * MIB);
++            assert_eq!(t.budget(), 3977 * MIB);
++            let changed = unsafe { scale_categories(&title, 2500 * MIB, true) }.unwrap();
+             assert_eq!(categories, [
+                 678232064, 63242240, 65863680, 52690944, 65863680,
+                 10485760, 5242880, 10485760, 655360, 0,
+@@ -2253,7 +2298,7 @@ mod tests {
+                 let mut categories = original;
+                 let title = Title { categories: (&raw mut categories) as usize, ..*t.0 };
+                 // SAFETY: isolated live counters and category array.
+-                assert_eq!(unsafe { scale_categories(&title, target) }, None);
++                assert_eq!(unsafe { scale_categories(&title, target, true) }, None);
+                 assert_eq!(categories, original);
+                 assert_eq!(t.budget(), native);
+             });
+@@ -2436,6 +2481,7 @@ mod tests {
+     static TEST_BUDGET: AtomicU64 = AtomicU64::new(0);
+     static TEST_STARVED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+     static TEST_PEAK: AtomicU64 = AtomicU64::new(0);
++    static TEST_PAUSE: AtomicU8 = AtomicU8::new(0);
+     static TEST_CATEGORIES: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
+ 
+     extern "system" fn test_lock(addr: usize) {
+@@ -2450,6 +2496,42 @@ mod tests {
+         flag.store(false, Ordering::Release);
+     }
+ 
++    fn reset_pause_policy() {
++        OWN.store(0, Relaxed);
++        LOWERED.store(0, Relaxed);
++        CEILING.store(0, Relaxed);
++        CEILING_LOOK.store(0, Relaxed);
++        CEILING_ROOM.store(0, Relaxed);
++        CEILING_USED.store(0, Relaxed);
++        PAUSE_RESERVE.store(u64::MAX, Relaxed);
++        PAUSE_SAID.store(0, Relaxed);
++        LOANS.store(0, Relaxed);
++        TEST_PAUSE.store(0, Relaxed);
++    }
++
++    fn install_test_title(used: u64, budget: u64) {
++        TEST_TITLE_LOCK.store(false, Ordering::Release);
++        TEST_USED.store(used, Relaxed);
++        TEST_BUDGET.store(budget, Relaxed);
++        TEST_STARVED.store(0, Relaxed);
++        TEST_PEAK.store(0, Relaxed);
++        install(
++            Title {
++                lock: std::ptr::addr_of!(TEST_TITLE_LOCK) as usize,
++                lock_fn: (test_lock as extern "system" fn(usize)) as usize,
++                unlock_fn: (test_unlock as extern "system" fn(usize)) as usize,
++                used: TEST_USED.as_ptr() as usize,
++                budget: TEST_BUDGET.as_ptr() as usize,
++                starved: TEST_STARVED.as_ptr() as usize,
++                peak: TEST_PEAK.as_ptr() as usize,
++                categories: TEST_CATEGORIES[0].as_ptr() as usize,
++                pause: TEST_PAUSE.as_ptr() as usize,
++            },
++            |_, _| false,
++            None,
++        );
++    }
++
+     struct TestArena {
+         base: usize,
+     }
+@@ -2457,26 +2539,8 @@ mod tests {
+     impl TestArena {
+         fn open(pages: usize, budget: u64) -> Self {
+             use windows_sys::Win32::System::Memory::{MEM_RESERVE, PAGE_NOACCESS, VirtualAlloc};
+-            TEST_TITLE_LOCK.store(false, Ordering::Release);
+-            TEST_USED.store(0, Relaxed);
+-            TEST_BUDGET.store(budget, Relaxed);
+-            TEST_STARVED.store(0, Relaxed);
+-            TEST_PEAK.store(0, Relaxed);
+-            install(
+-                Title {
+-                    lock: std::ptr::addr_of!(TEST_TITLE_LOCK) as usize,
+-                    lock_fn: (test_lock as extern "system" fn(usize)) as usize,
+-                    unlock_fn: (test_unlock as extern "system" fn(usize)) as usize,
+-                    used: TEST_USED.as_ptr() as usize,
+-                    budget: TEST_BUDGET.as_ptr() as usize,
+-                    starved: TEST_STARVED.as_ptr() as usize,
+-                    peak: TEST_PEAK.as_ptr() as usize,
+-                    categories: TEST_CATEGORIES[0].as_ptr() as usize,
+-                    pause: 0,
+-                },
+-                |_, _| false,
+-                None,
+-            );
++            reset_pause_policy();
++            install_test_title(0, budget);
+             let len = pages * PAGE;
+             let ptr = unsafe { VirtualAlloc(std::ptr::null(), len, MEM_RESERVE, PAGE_NOACCESS) };
+             assert!(!ptr.is_null(), "VirtualAlloc reserve failed");
+@@ -2941,16 +3005,9 @@ mod tests {
+         assert_eq!(repaid(2000 * MIB, 2000 * MIB, 2600 * MIB), 2000 * MIB);
+     }
+ 
+-    // A title of statics for the tests that take its lock: its counters,
+-    // budgets and pause byte, and lock functions that do nothing. Those
+-    // tests run one at a time ([`title_of_statics`]) and set what they read.
+-    static T_USED: AtomicU64 = AtomicU64::new(0);
+-    static T_BUDGET: AtomicU64 = AtomicU64::new(0);
+-    static T_STARVED: AtomicU8 = AtomicU8::new(0);
+-    static T_PEAK: AtomicU64 = AtomicU64::new(0);
+-    static T_CATEGORIES: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
+-    static T_PAUSE: AtomicU8 = AtomicU8::new(0);
+-    static SERIAL: Mutex<()> = Mutex::new(());
++    // Both suites use the same process-wide pager installation and lock:
++    // TITLE is a OnceLock, so a second fixture cannot replace its pointers.
++    use self::{TEST_BUDGET as T_BUDGET, TEST_PAUSE as T_PAUSE, TEST_STARVED as T_STARVED, TEST_USED as T_USED};
+ 
+     thread_local! {
+         /// What a test does as the next loan starts ([`Locked::lend`]), once:
+@@ -3012,23 +3069,9 @@ mod tests {
+     /// `lowered` from 3977 MB, out of any pause, with nothing lent, and a
+     /// look at the card that gives 4 GiB of room.
+     fn title_of_statics(used: u64, lowered: u64) -> std::sync::MutexGuard<'static, ()> {
+-        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+-        extern "system" fn nothing(_: usize) {}
+-        let _ = TITLE.set(Title {
+-            lock: 0,
+-            lock_fn: nothing as *const () as usize,
+-            unlock_fn: nothing as *const () as usize,
+-            used: T_USED.as_ptr() as usize,
+-            budget: T_BUDGET.as_ptr() as usize,
+-            starved: T_STARVED.as_ptr() as usize,
+-            peak: T_PEAK.as_ptr() as usize,
+-            categories: T_CATEGORIES.as_ptr() as usize,
+-            pause: T_PAUSE.as_ptr() as usize,
+-        });
+-        T_USED.store(used, Relaxed);
+-        T_BUDGET.store(lowered, Relaxed);
+-        T_STARVED.store(0, Relaxed);
+-        T_PAUSE.store(0, Relaxed);
++        let serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
++        reset_pause_policy();
++        install_test_title(used, lowered);
+         OWN.store(3977 * MIB, Relaxed);
+         LOWERED.store(lowered, Relaxed);
+         CEILING.store(0, Relaxed);
