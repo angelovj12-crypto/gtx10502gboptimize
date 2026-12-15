@@ -16,10 +16,10 @@ Vodka Legacy translates mesh shader work into compute and raster passes for Dire
 ## Development branches
 
 - [`vodka-patch`](https://github.com/cgz12345/vodka-legacy/tree/vodka-patch) — public/default branch for release documentation and the historical replay path.
-- [`vodka-075-sync`](https://github.com/cgz12345/vodka-legacy/tree/vodka-075-sync) — **the only active Vodka development branch**, currently integrating upstream Vodka 0.7.5. Target new Vodka development PRs here; this is not the published v0.8.7 build.
+- [`vodka-dev`](https://github.com/cgz12345/vodka-legacy/tree/vodka-dev) — **the only active Vodka development branch**, currently integrating upstream Vodka 0.7.5. Target new Vodka development PRs here; this is not the published v0.8.7 build.
 - [`larp-patch`](https://github.com/cgz12345/vodka-legacy/tree/larp-patch) — preserved final LARP-based source, separate from ongoing Vodka work.
 
-[Archived branches and exact commit history](https://github.com/cgz12345/vodka-legacy/blob/vodka-075-sync/docs/branch-archive-20261216.md). Use release tags for reproducible builds.
+[Archived branches and exact commit history](https://github.com/cgz12345/vodka-legacy/blob/vodka-dev/docs/branch-archive-20261216.md). Use release tags for reproducible builds.
 
 ## Known issues — help wanted
 
@@ -65,7 +65,7 @@ Use [the tagged source](https://github.com/cgz12345/vodka-legacy/tree/v0.8.6) fo
 
 I don't have an AMD card myself, so any help with the [RDNA1 lighting issue](https://github.com/cgz12345/vodka-legacy/issues/73) would be really appreciated! Feel free to try fixing it yourself or with your AI assistant and send a PR. Even a small fix or a useful idea helps.
 
-The current Vodka 0.7.5 integration is developed on [`vodka-075-sync`](https://github.com/cgz12345/vodka-legacy/tree/vodka-075-sync). You can find the [investigation notes](https://github.com/cgz12345/vodka-legacy/blob/1703b3d6516ceacc793d3af623a09aa6e996d04f/docs/rdna1-lighting-followup.md) here. No coding experience? That's fine too — just playing and sharing feedback helps a lot.
+The current Vodka 0.7.5 integration is developed on [`vodka-dev`](https://github.com/cgz12345/vodka-legacy/tree/vodka-dev). You can find the [investigation notes](https://github.com/cgz12345/vodka-legacy/blob/1703b3d6516ceacc793d3af623a09aa6e996d04f/docs/rdna1-lighting-followup.md) here. No coding experience? That's fine too — just playing and sharing feedback helps a lot.
 
 ### Things we could use help with
 
@@ -80,7 +80,7 @@ The current Vodka 0.7.5 integration is developed on [`vodka-075-sync`](https://g
 
 ### Your first PR
 
-1. Fork the repository and branch from [`vodka-075-sync`](https://github.com/cgz12345/vodka-legacy/tree/vodka-075-sync). Target that branch for new PRs.
+1. Fork the repository and branch from [`vodka-dev`](https://github.com/cgz12345/vodka-legacy/tree/vodka-dev). Target that branch for new PRs.
 2. Pick an open issue, investigate it, and make a focused change. For Vodka, keep the reproducible changes in `tools/vodka070_merge/`, `vodka-port/` and the integration tooling rather than committing the generated source tree.
 3. Open a PR, link the issue, explain the suspected cause and what you changed. Include your GPU, driver, before/after results and what you have or have not tested.
 
