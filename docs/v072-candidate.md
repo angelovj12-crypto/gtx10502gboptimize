@@ -8,10 +8,10 @@ This is a development-only source candidate pinned to upstream Vodka 0.7.2 (`eeb
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git eeb86aeed707beb080e1be68b2aec411ac8d9cbd:refs/heads/vodka072
 python tools/prepare-vodka072.py --vodka vodka-base --out vodka-candidate --ledger candidate072.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree d5011951d97752988543c23e83c9fd362f10cd19
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree 8db72912c17bb12d4bc05696463120996224b439
 ```
 
-The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, applies the hashed Polaris and pager integration patches, pins the final Git tree, and writes hashes of all 1362 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
+The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, applies the hashed Polaris, pager and RDNA1 rendering regression patches, pins the final Git tree, and writes hashes of all 1358 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
 
 ## Integration decisions
 
@@ -58,3 +58,15 @@ The separate legacy 0.7.1 workflow reported 14 pager test failures; the 0.7.2 ca
 
 - The upstream native total pool and elastic budget remain the default. Legacy's lower-total-budget and pause-loan behavior is opt-in with `LARP_STREAM_TOTAL_CAP=1`; the two policies do not write the same budget concurrently. The separate category override `LARP_STREAM_CATEGORIES=scale` still scales proportionally; the default caps category targets without shrinking smaller categories.
 - Shared pager tests now use one title fixture and one lock. The map entry points apply pause budget settlement and roll back failed loans; the test gate also covers the standalone pager policy tests. The added serial rerun is diagnostic only and never turns a failure into a pass.
+
+
+## Issue #128 rendering regression follow-up
+
+The tested candidate was `fb05ae0` (source tree `d5011951d97752988543c23e83c9fd362f10cd19`). The first-run RX 5700 XT log contains 165 coverage windows: zero recorded radiance/diffuse/depth-free passes, 36,000 skipped radiance and 36,001 skipped diffuse passes. All five ambient roles emitted failed-view validation warnings; RayMiss also reported a missing output UAV. The same log records 486 hitches, including 296 with no PSO compilation, and persistent memory pressure after traversal. These observations are separate: no claim is made that the ambient fix resolves stream/pager pressure.
+
+- The ambient hook consumes described table entries. The 0.7.2 promoted binding planner may bypass those lists and the hook does not resolve the actual promoted GPU descriptors. Keep only the five ambient compute families on the existing unpromoted translation/cache variant. The same variant is selected for preparation, runtime, DXIL shedding and reload; this is an ABI compatibility fix, not a neutral lighting override. Other shaders retain the new planner.
+- Restore the release 0.8.6 `34fb51b8a0312e82` temporal GI resolve replacement in the portable and wide layouts, removing its four promotion sidecars. The candidate log confirms that the promoted replacement was used. Regenerate the wide variant and verify it against the release source ledger. Ambient replacement application runs with promotions disabled, ensuring stale promoted packs cannot bypass the ABI guard. The other three promoted replacements remain untouched.
+- Emulated mesh PSO rebuilding without promotions previously also set replacement fallback unconditionally. Keep compatible unpromoted replacements and preserve the original fallback state; if a driver rejects an actual replacement, the existing retry without replacement remains available. The selected DXIL, root signature and runtime stage metadata agree. This is a plausible contributor to geometry/material regressions, not a hardware-confirmed fix.
+- Add shader cache policy, replacement ABI and lean PSO selection regression coverage to the native candidate CI. No unconditional GPU wait, reflection clear, shader skip, new configuration flag or release was added.
+
+The first modified Windows-target check (with isolated native/SDK build stubs) and the exact source replay are static validation, not real GPU results. For physical validation compare the same daytime and nighttime save, water reflections, vehicle details and warm cache FPS; check that `radiance_recorded` and `diffuse_recorded` are no longer persistently zero. Keep 0.8.6 as the public release while this is tested.

@@ -1,0 +1,1256 @@
+diff --git a/crates/larp-gpu/src/pipeline.rs b/crates/larp-gpu/src/pipeline.rs
+index 0b5d8c5..0119f9e 100644
+--- a/crates/larp-gpu/src/pipeline.rs
++++ b/crates/larp-gpu/src/pipeline.rs
+@@ -391,10 +391,14 @@ impl Shader {
+     pub(crate) fn dxil_bytes(&self, quad: bool, fallback: bool) -> Option<Arc<[u8]>> {
+         self.dxil_bytes_with(quad, fallback, &reload_dxil)
+     }
++    pub(crate) fn lean_keeps_replacement(&self, quad: bool, fallback: bool) -> bool {
++        !quad && !fallback && self.translated().is_some_and(|t| t.replaced && !t.host.has_promotions() && !t.host.packed_shifts)
++    }
++
+     /// Like [`Self::dxil_bytes`], also selecting the unpromoted (`lean`) translation when
+     /// requested by the 64-DWORD root-signature budget guard.
+     pub(crate) fn dxil_bytes_for(&self, quad: bool, fallback: bool, lean: bool) -> Option<Arc<[u8]>> {
+-        if lean {
++        if lean && !self.lean_keeps_replacement(quad, fallback) {
+             let t = self.unpromoted_translated(quad)?;
+             return t.dxil.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(Arc::clone);
+         }
+@@ -865,7 +869,13 @@ fn replace(
+              its replacement has them; the translation without them is used"
+         );
+     }
+-    select_replacement(without, stripped, || crate::shader_replace::apply(hash, stage, host).is_some())
++    select_replacement(without, stripped, || {
++        if stage == "compute" && crate::ambient::role(container).is_some() {
++            larp_shader::emit::with_promote_cbvs_disabled(|| crate::shader_replace::apply(hash, stage, host).is_some())
++        } else {
++            crate::shader_replace::apply(hash, stage, host).is_some()
++        }
++    })
+ }
+ 
+ fn select_replacement(
+@@ -1788,6 +1798,27 @@ mod shed_tests {
+             KEPT[3].fetch_sub(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+         }
+     }
++    #[test]
++    fn lean_pipeline_retains_compatible_replacement_dxil() {
++        let _guard = DXIL_FIXTURES.lock().unwrap();
++        let s = shader("pixel", b"test", Some(translated(vec![5, 6, 7], true)), None);
++        assert!(s.lean_keeps_replacement(false, false));
++        assert!(!s.lean_keeps_replacement(true, false));
++        assert!(!s.lean_keeps_replacement(false, true));
++        assert_eq!(s.dxil_bytes_for(false, false, true).unwrap().as_ref(), &[5, 6, 7]);
++        rebalance(s.translated().unwrap());
++        let mut promoted = translated(vec![8], true);
++        promoted.host.promoted_cbvs.push((0, 0, 0));
++        let s = shader("pixel", b"test", Some(promoted), None);
++        assert!(!s.lean_keeps_replacement(false, false));
++        rebalance(s.translated().unwrap());
++        let mut packed = translated(vec![9], true);
++        packed.host.packed_shifts = true;
++        let s = shader("pixel", b"test", Some(packed), None);
++        assert!(!s.lean_keeps_replacement(false, false));
++        rebalance(s.translated().unwrap());
++    }
++
+     #[test]
+     fn shed_dxil_flag_parser_defaults_on_and_accepts_off_values() {
+         assert!(shed_dxil_enabled_from(None));
+diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
+index b16a327..b4ab5d1 100644
+--- a/crates/larp-gpu/src/pipeline/host.rs
++++ b/crates/larp-gpu/src/pipeline/host.rs
+@@ -1428,7 +1428,7 @@ impl HostPipeline {
+             return refuse("the host GPU has no mesh shaders (or no shader model 6.6), and no mesh emulation is active", shaders);
+         }
+         fn translation(s: &Shader, quad: bool, fallback: bool, lean: bool) -> Option<&Translated> {
+-            if lean {
++            if lean && !s.lean_keeps_replacement(quad, fallback) {
+                 s.unpromoted_translated(quad)
+             } else if quad {
+                 s.quad_translated()
+@@ -1439,8 +1439,7 @@ impl HostPipeline {
+             }
+         }
+         let can_fallback = !fallback
+-            && !lean
+-            && stages.iter().any(|&(s, _, q)| !q && s.translated().is_some_and(|t| t.replaced));
++            && stages.iter().any(|&(s, _, q)| translation(s, q, fallback, lean).is_some_and(|t| t.replaced));
+         for &(s, _, quad) in &stages {
+             translation(s, quad, fallback, lean)?;
+         }
+@@ -1523,7 +1522,7 @@ impl HostPipeline {
+             };
+             if stages.iter().any(|&(shader, _, q)| translation(shader, q, fallback, lean).is_some_and(|t| t.host.has_promotions())) {
+                 if !lean {
+-                    return Self::build(shaders, Some(g), quad, true, true);
++                    return Self::build(shaders, Some(g), quad, fallback, true);
+                 }
+                 return refuse("emulated mesh stage still has promoted bindings", shaders);
+             }
+@@ -1552,6 +1551,7 @@ impl HostPipeline {
+              -> Option<Stage> {
+                 let translated = translation(shader, stage_quad, fallback, lean)?;
+                 let t = &translated.host;
++                let stage_lean = lean && !shader.lean_keeps_replacement(stage_quad, fallback);
+                 let mut stage = Stage {
+                     shader: shader.clone(),
+                     user_data: None,
+@@ -1567,10 +1567,10 @@ impl HostPipeline {
+                     root_uavs: Vec::new(),
+                     walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
+                         && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
+-                    heap_structures: !lean && !fallback && crate::shader_replace::heap_structures(&shader.hash),
++                    heap_structures: !stage_lean && !fallback && crate::shader_replace::heap_structures(&shader.hash),
+                     quad: stage_quad,
+-                    fallback: fallback && !lean && !stage_quad && shader.translated().is_some_and(|t| t.replaced),
+-                    lean,
++                    fallback: fallback && !stage_lean && !stage_quad && shader.translated().is_some_and(|t| t.replaced),
++                    lean: stage_lean,
+                     plan: translated.plan(),
+                 };
+                 mesh_stage_root(
+@@ -2056,8 +2056,9 @@ impl HostPipeline {
+         for &(shader, visibility, quad) in &stages {
+             let translated = translation(shader, quad, fallback, lean)?;
+             let t = &translated.host;
++            let stage_lean = lean && !shader.lean_keeps_replacement(quad, fallback);
+             let stage_fallback =
+-                fallback && !quad && !lean && shader.translated().is_some_and(|t| t.replaced);
++                fallback && !quad && !stage_lean && shader.translated().is_some_and(|t| t.replaced);
+             let mut stage = Stage {
+                 shader: shader.clone(),
+                 user_data: None,
+@@ -2074,11 +2075,11 @@ impl HostPipeline {
+                 walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
+                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
+                 heap_structures: !stage_fallback
+-                    && !lean
++                    && !stage_lean
+                     && crate::shader_replace::heap_structures(&shader.hash),
+                 quad,
+                 fallback: stage_fallback,
+-                lean,
++                lean: stage_lean,
+                 plan: translated.plan(),
+             };
+             let dwords = t.user_data_dwords();
+diff --git a/crates/larp-gpu/src/shader_cache.rs b/crates/larp-gpu/src/shader_cache.rs
+index 32a90f9..f286bb2 100644
+--- a/crates/larp-gpu/src/shader_cache.rs
++++ b/crates/larp-gpu/src/shader_cache.rs
+@@ -386,6 +386,9 @@ pub(crate) fn translation_settings_for(float_bits: u32, wave64_only: bool) -> [u
+ /// The translation of a console shader container, from the cache when
+ /// there is one.
+ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
++    if matches!(base_variant(container), Variant::BaseUnpromoted) {
++        return host_shader_unpromoted(container);
++    }
+     let translate = |c: &[u8]| larp_shader::emit::translate(c).map_err(|e| e.to_string());
+     translation(container, variant_id(Variant::Base), translate)
+ }
+@@ -428,6 +431,14 @@ enum Variant {
+     QuadUnpromoted,
+ }
+ 
++fn base_variant(container: &[u8]) -> Variant {
++    if crate::ambient::role(container).is_some() {
++        Variant::BaseUnpromoted
++    } else {
++        Variant::Base
++    }
++}
++
+ fn variant_id(variant: Variant) -> &'static str {
+     match variant {
+         Variant::Base => "shader.dxil",
+@@ -457,7 +468,7 @@ pub(crate) fn cached_dxil(container: &[u8], quad: bool) -> Option<Vec<u8>> {
+ /// Variant-aware persistence probe (promoted vs unpromoted fallback).
+ pub(crate) fn cached_dxil_variant(container: &[u8], quad: bool, unpromoted: bool) -> Option<Vec<u8>> {
+     let variant = match (quad, unpromoted) {
+-        (false, false) => Variant::Base,
++        (false, false) => base_variant(container),
+         (true, false) => Variant::Quad,
+         (false, true) => Variant::BaseUnpromoted,
+         (true, true) => Variant::QuadUnpromoted,
+@@ -1199,6 +1210,23 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn ambient_hooks_require_the_listed_descriptor_abi() {
++        for name in [
++            &b"CS_ScreenProbes_TemporalResolve"[..],
++            b"CS_CacheScreenSpaceRadiance",
++            b"CS_AccumulateLocalLightInscatteringVolume",
++            b"CS_SpatialFilterAlpha",
++            b"CS_RayMiss_01234567_main",
++        ] {
++            assert!(matches!(base_variant(name), Variant::BaseUnpromoted));
++            assert_ne!(variant_id(base_variant(name)), variant_id(Variant::Base));
++        }
++        for name in [&b"CS_Unrelated"[..], b"CS_RayMiss_Volumetrics", b"CS_SpatialFilter_Std"] {
++            assert!(matches!(base_variant(name), Variant::Base));
++        }
++    }
++
+     #[test]
+     fn preparation_and_live_translation_choose_the_same_binding_abi() {
+         for actual in ["vertex", "pixel", "compute", "mesh"] {
+diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
+index 3ab79d4..df0b8d6 100644
+--- a/crates/larp-gpu/src/shader_replace.rs
++++ b/crates/larp-gpu/src/shader_replace.rs
+@@ -2146,9 +2146,12 @@ mod tests {
+             larp_shader::emit::promote_bindings_enabled()
+         );
+ 
+-        // Validate all 16 sidecar files for the 4 promoted replacements in `shaders/replace/`.
++        // Validate all 12 sidecar files for the 3 promoted replacements in `shaders/replace/`.
+         let replace_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+-        for hash in ["2dc364df5d3278b8", "34fb51b8a0312e82", "940c2635dc1312f4", "f0c91b4d2578f5bf"] {
++        for ext in ["cbvs", "srvs", "tsrvs", "tuavs"] {
++            assert!(!replace_dir.join(format!("34fb51b8a0312e82.compute.{ext}")).exists());
++        }
++        for hash in ["2dc364df5d3278b8", "940c2635dc1312f4", "f0c91b4d2578f5bf"] {
+             let cbvs = super::read_cbvs(&replace_dir.join(format!("{hash}.compute.cbvs")))
+                 .unwrap_or_else(|e| panic!("{hash}.cbvs: {e}"));
+             let (_, srvs) = super::read_srvs(&replace_dir.join(format!("{hash}.compute.srvs")))
+diff --git a/shaders/nomesh-variants/heap-2097152/34fb51b8a0312e82.compute.hlsl b/shaders/nomesh-variants/heap-2097152/34fb51b8a0312e82.compute.hlsl
+index cbfca72..c38ac3b 100644
+--- a/shaders/nomesh-variants/heap-2097152/34fb51b8a0312e82.compute.hlsl
++++ b/shaders/nomesh-variants/heap-2097152/34fb51b8a0312e82.compute.hlsl
+@@ -6,8 +6,7 @@
+ // - t252, space1: descriptor table slot lists
+ // - t253, space1: per-slot raw buffer view byte shifts
+ // - s0, s1, space0: immediate static samplers
+-// - ResourceDescriptorHeap: CBVs, raw SRVs, Texture2D<float4> via tab0 / tab1
+-// - u0.., space2: RWTexture2D<float4> outputs as descriptor-table UAVs (.tuavs)
++// - ResourceDescriptorHeap: CBVs, raw SRVs, Texture2D<float4>, RWTexture2D<float4> via tab0 / tab1
+ //
+ // Optimizations vs translated DXIL (2,110 IR insts, 83 raw loads, 155 selects, 98 branches):
+ // - Native [WaveSize(32)] [numthreads(8, 4, 1)] (1 exact Ampere wave per thread group).
+@@ -24,83 +23,47 @@ cbuffer UserData : register(b0, space0)
+     uint4 ud[2];
+ };
+ 
+-cbuffer CbMain : register(b128, space1)
+-{
+-    uint4 cbMain_d[33];
+-};
+-
+-cbuffer CbTile : register(b129, space1)
+-{
+-    uint4 cbTile_d[158];
+-};
+-
+-cbuffer CbPrevVP : register(b130, space1)
+-{
+-    uint4 cbPrevVP_d[30];
+-};
+-
+-cbuffer CbTonemap : register(b131, space1)
+-{
+-    uint4 cbTonemap_d[43];
+-};
+-
+-ByteAddressBuffer camBuf     : register(t128, space1);
+-ByteAddressBuffer expBuf     : register(t129, space1);
+-ByteAddressBuffer prevExpBuf : register(t130, space1);
+-
+-Texture2D<float4> depthTex       : register(t0,  space2);
+-Texture2D<float4> tileMaskTex    : register(t1,  space2);
+-Texture2D<float4> gbufNormTex    : register(t2,  space2);
+-Texture2D<float4> gbufRoughTex   : register(t3,  space2);
+-Texture2D<float4> curDiffTex     : register(t4,  space2);
+-Texture2D<float4> gbufMatTex     : register(t5,  space2);
+-Texture2D<float4> mvTex          : register(t6,  space2);
+-Texture2D<float4> prevDepthTex   : register(t7,  space2);
+-Texture2D<float4> prevNormTex    : register(t8,  space2);
+-Texture2D<float4> prevMetaTex    : register(t9,  space2);
+-Texture2D<float4> prevDiffTex    : register(t10, space2);
+-Texture2D<float4> halfDepthAoTex : register(t11, space2);
+-Texture2D<float4> giFlagsTex     : register(t12, space2);
+-Texture2D<float4> expLutTex      : register(t13, space2);
+-Texture2D<float4> curSpecTex     : register(t14, space2);
+-Texture2D<float4> prevSpecTex    : register(t15, space2);
+-Texture2D<float4> curTransTex    : register(t16, space2);
+-Texture2D<float4> prevTransTex   : register(t17, space2);
+-Texture2D<float4> curHalfTex     : register(t18, space2);
+-Texture2D<float4> prevHalfTex    : register(t19, space2);
+-
+-// Output textures: descriptor-table UAVs (`.tuavs`, space2), one per tab1 entry the
+-// program stores to (uavTab1_<byte offset of the entry>). The host binds the view the
+-// title's table names there, or a null UAV of the dimension when it holds none.
+-RWTexture2D<float4> uavTab1_512 : register(u0, space2);
+-RWTexture2D<float4> uavTab1_544 : register(u1, space2);
+-RWTexture2D<float4> uavTab1_576 : register(u2, space2);
+-RWTexture2D<float4> uavTab1_608 : register(u3, space2);
+-RWTexture2D<float4> uavTab1_640 : register(u4, space2);
+-RWTexture2D<float4> uavTab1_672 : register(u5, space2);
+-RWTexture2D<float4> uavTab1_704 : register(u6, space2);
+-RWTexture2D<float4> uavTab1_736 : register(u7, space2);
+-RWTexture2D<float4> uavTab1_768 : register(u8, space2);
+-RWTexture2D<float4> uavTab1_800 : register(u9, space2);
+-RWTexture2D<float4> uavTab1_832 : register(u10, space2);
+-
+ ByteAddressBuffer t_tables : register(t252, space1);
++ByteAddressBuffer t_shifts : register(t253, space1);
+ 
+ SamplerState s0 : register(s0, space0);
+ SamplerState s1 : register(s1, space0);
+ 
++static const uint HEAP_VIEW_SLOT = 1703935u;
+ static const uint NULL_VIEW_SLOT = 2097151u;
++static const uint SHIFT_MAX_SLOT = 2097151u;
++static const uint RAW_MAX_OFFSET = 2147483584u;
+ 
+ static const float3 LUMA_WEIGHTS = float3(0.212500006f, 0.715399981f, 0.0720999986f);
+ 
+-uint srv_bias(uint idx)
++uint table_word_at(uint table_dw_base, uint entry_byte_off)
+ {
+-    return ((ud[1].w >> (idx << 1u)) & 3u) << 2u;
++    return t_tables.Load(table_dw_base + (entry_byte_off >> 3u));
+ }
+ 
+-uint table_word_at(uint table_dw_base, uint entry_byte_off)
++ByteAddressBuffer open_cbv_word(uint w, out uint base_off)
+ {
+-    return t_tables.Load(table_dw_base + (entry_byte_off >> 3u));
++    bool hi = (w >> 31u) != 0u;
++    base_off = select(hi, w << 4u, 0u);
++    uint slot = min(select(hi, HEAP_VIEW_SLOT, w), NULL_VIEW_SLOT);
++    ByteAddressBuffer buf = ResourceDescriptorHeap[slot];
++    return buf;
++}
++
++ByteAddressBuffer open_raw_word(uint w, out uint base_off)
++{
++    bool hi = (w >> 31u) != 0u;
++    uint sh = t_shifts.Load(min(w, SHIFT_MAX_SLOT) << 2u);
++    base_off = select(hi, w << 4u, sh);
++    uint slot = min(select(hi, HEAP_VIEW_SLOT, w), NULL_VIEW_SLOT);
++    ByteAddressBuffer buf = ResourceDescriptorHeap[slot];
++    return buf;
++}
++
++uint raw_off(uint base_off, uint off)
++{
++    uint sum = base_off + off;
++    return min(select(sum < base_off, off, sum), RAW_MAX_OFFSET);
+ }
+ 
+ float3 decode_oct(float2 e)
+@@ -157,66 +120,90 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ {
+     const uint2 pix = dtid.xy;
+     const float2 pixF = float2(pix);
++    const uint t0Base = (ud[1].x >> 5u) << 2u;
+     const uint t1Base = (ud[1].y >> 5u) << 2u;
+ 
+     // 1. Load main CBV and screen-bounds early-out.
+-    float4 screenParams = asfloat(cbMain_d[1]);
++    uint cbMainBase;
++    ByteAddressBuffer cbMain = open_cbv_word(table_word_at(t1Base, 896u), cbMainBase);
++    float4 screenParams = asfloat(cbMain.Load4(min(cbMainBase + 16u, RAW_MAX_OFFSET)));
+     float2 maxCoord = screenParams.xy - 1.0f;
+     if ((pixF.x > maxCoord.x) | (pixF.y > maxCoord.y))
+     {
+         return;
+     }
+ 
+-    uint4 cbMain32 = cbMain_d[2];
++    uint4 cbMain32 = cbMain.Load4(min(cbMainBase + 32u, RAW_MAX_OFFSET));
+     const uint enableReproj = cbMain32.x;
+     const uint packFlag     = cbMain32.w;
+ 
+-    const uint camBias = srv_bias(0u);
++    uint camBase;
++    ByteAddressBuffer camBuf = open_raw_word(table_word_at(t1Base, 0u), camBase);
+ 
+     // 2. Depth == 0 or optional 16x16 tile skip mask -> unified early clear.
++    Texture2D<float4> depthTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 2752u), NULL_VIEW_SLOT)];
+     float depth = depthTex.Load(int3(pix, 0)).x;
+     bool doClear = (depth == 0.0f);
+     if (!doClear)
+     {
+-        uint2 tileEnable = cbTile_d[157].zw; // +2512 .zw
++        uint cbTileBase;
++        ByteAddressBuffer cbTile = open_cbv_word(table_word_at(t0Base, 3936u), cbTileBase);
++        uint2 tileEnable = cbTile.Load2(min(cbTileBase + 2520u, RAW_MAX_OFFSET)); // +2512 .zw
+         if ((tileEnable.x != 0u) & (tileEnable.y != 0u))
+         {
++            Texture2D<float4> tileMaskTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 1792u), NULL_VIEW_SLOT)];
+             doClear = (asuint(tileMaskTex.Load(int3(pix >> 4u, 0)).x) != 0u);
+         }
+     }
+ 
+     if (doClear)
+     {
++        uint4 uavPack = t_tables.Load4(t1Base + 80u); // tab1 + 640, 672, 704, 736
+         if (packFlag != 0u)
+         {
+-            RWTexture2D<float4> outDiffP = uavTab1_736;
+-            RWTexture2D<float4> outSpecP = uavTab1_640;
++            RWTexture2D<float4> outDiffP = ResourceDescriptorHeap[min(uavPack.w, NULL_VIEW_SLOT)];
++            RWTexture2D<float4> outSpecP = ResourceDescriptorHeap[min(uavPack.x, NULL_VIEW_SLOT)];
+             outDiffP[pix] = 0.0f;
+             outSpecP[pix] = 0.0f;
+         }
+         else
+         {
+-            RWTexture2D<float4> outDiffU = uavTab1_704;
+-            RWTexture2D<float4> outSpecU = uavTab1_672;
++            RWTexture2D<float4> outDiffU = ResourceDescriptorHeap[min(uavPack.z, NULL_VIEW_SLOT)];
++            RWTexture2D<float4> outSpecU = ResourceDescriptorHeap[min(uavPack.y, NULL_VIEW_SLOT)];
+             outDiffU[pix] = 0.0f;
+             outSpecU[pix] = 0.0f;
+         }
+ 
+-        float clearDepth = asfloat(camBuf.Load(camBias + 56u));
+-        RWTexture2D<float4> outLinearDepth = uavTab1_512;
+-        RWTexture2D<float4> outNormalOct   = uavTab1_576;
++        float clearDepth = asfloat(camBuf.Load(raw_off(camBase, 56u)));
++        uint3 uavGbuf = t_tables.Load3(t1Base + 64u); // tab1 + 512, 544, 576
++        RWTexture2D<float4> outLinearDepth = ResourceDescriptorHeap[min(uavGbuf.x, NULL_VIEW_SLOT)];
++        RWTexture2D<float4> outNormalOct   = ResourceDescriptorHeap[min(uavGbuf.z, NULL_VIEW_SLOT)];
+         outLinearDepth[pix] = clearDepth.xxxx;
+         outNormalOct[pix]   = 0.0f;
+         return;
+     }
+ 
+-    // 3. Load only the immediate G-buffer / diffuse SRVs here (defer late history,
+-    //    specular, translucent, half-res, and UAV descriptor loads to point-of-use
+-    //    to avoid holding ~20 unused descriptor VGPRs live across bilateral reprojection).
++    // 3. Batch-load tab1 descriptor slots (6 Load4 + 1 Load3 replaces 27 scalar table loads).
++    uint3 tab1_032 = t_tables.Load3(t1Base + 4u);  // +32 prevDepth, +64 gbufNorm, +96 curTrans
++    uint4 tab1_128 = t_tables.Load4(t1Base + 16u); // +128 prevMeta, +160 prevSpec, +192 gbufRough, +224 halfDepthAo
++    uint4 tab1_256 = t_tables.Load4(t1Base + 32u); // +256 giFlags,  +288 prevDiff, +320 prevHalf,  +352 curSpec
++    uint4 tab1_384 = t_tables.Load4(t1Base + 48u); // +384 curHalf,  +416 prevTrans,+448 prevNorm,  +480 curDiff
++    uint4 tab1_512 = t_tables.Load4(t1Base + 64u); // +512 outZ,     +544 outMeta,  +576 outNorm,   +608 outSpec2P
++    uint4 tab1_640 = t_tables.Load4(t1Base + 80u); // +640 outSpecP, +672 outSpecU, +704 outDiffU,  +736 outDiffP
++    uint4 tab1_768 = t_tables.Load4(t1Base + 96u); // +768 outSpecA, +800 outSpec2U,+832 outHalf,   +864 cbPrevVP
++
+     const float2 uv = saturate((pixF + 0.5f) * screenParams.zw);
+ 
+     // 4. Load current G-buffer, exposure, camera basis, and motion vector.
+-    float2 expCur = asfloat(expBuf.Load2(srv_bias(1u)));
++    Texture2D<float4> gbufNormTex  = ResourceDescriptorHeap[min(tab1_032.y, NULL_VIEW_SLOT)];
++    Texture2D<float4> gbufRoughTex = ResourceDescriptorHeap[min(tab1_128.z, NULL_VIEW_SLOT)];
++    Texture2D<float4> curDiffTex   = ResourceDescriptorHeap[min(tab1_384.w, NULL_VIEW_SLOT)];
++    Texture2D<float4> gbufMatTex   = ResourceDescriptorHeap[min(table_word_at(t0Base, 1856u), NULL_VIEW_SLOT)];
++    Texture2D<float4> mvTex        = ResourceDescriptorHeap[min(table_word_at(t0Base, 2080u), NULL_VIEW_SLOT)];
++
++    uint expBase;
++    ByteAddressBuffer expBuf = open_raw_word(table_word_at(t0Base, 736u), expBase);
++    float2 expCur = asfloat(expBuf.Load2(raw_off(expBase, 0u)));
+ 
+     float3 normRGB   = gbufNormTex.Load(int3(pix, 0)).xyz;
+     uint   roughWord = asuint(gbufRoughTex.Load(int3(pix, 0)).x);
+@@ -224,10 +211,10 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     float3 curDiff   = curDiffTex.Load(int3(pix, 0)).xyz * expCur.x;
+     float2 mv        = mvTex.SampleLevel(s0, uv, 0.0f).xy;
+ 
+-    float4 cam8    = asfloat(camBuf.Load4(camBias + 8u));
+-    float4 cam24   = asfloat(camBuf.Load4(camBias + 24u));
+-    float3 cam40   = asfloat(camBuf.Load3(camBias + 40u));
+-    float2 mvScale = asfloat(camBuf.Load2(camBias + 76u));
++    float4 cam8    = asfloat(camBuf.Load4(raw_off(camBase, 8u)));
++    float4 cam24   = asfloat(camBuf.Load4(raw_off(camBase, 24u)));
++    float3 cam40   = asfloat(camBuf.Load3(raw_off(camBase, 40u)));
++    float2 mvScale = asfloat(camBuf.Load2(raw_off(camBase, 76u)));
+ 
+     // Decode 24-bit packed 12+12 octahedral normal.
+     uint3 n8 = uint3(255.0f * normRGB);
+@@ -280,16 +267,22 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+     if (reprojInBounds)
+     {
++        Texture2D<float4> prevDepthTex = ResourceDescriptorHeap[min(tab1_032.x, NULL_VIEW_SLOT)];
++        Texture2D<float4> prevNormTex  = ResourceDescriptorHeap[min(tab1_384.z, NULL_VIEW_SLOT)];
++        Texture2D<float4> prevMetaTex  = ResourceDescriptorHeap[min(tab1_128.x, NULL_VIEW_SLOT)];
++
+         float4 gPrevDepth = abs(prevDepthTex.GatherRed(s0, gatherUV));
+         float4 gPrevNormX = prevNormTex.GatherRed(s0, gatherUV);
+         float4 gPrevNormY = prevNormTex.GatherGreen(s0, gatherUV);
+         uint4  gPrevMeta  = asuint(prevMetaTex.GatherRed(s0, gatherUV));
+ 
+         // Reproject current position through previous view-projection to gauge parallax speed.
+-        float4 r0 = asfloat(cbPrevVP_d[26]);
+-        float4 r1 = asfloat(cbPrevVP_d[27]);
+-        float4 r2 = asfloat(cbPrevVP_d[28]);
+-        float4 r3 = asfloat(cbPrevVP_d[29]);
++        uint cbPrevVPBase;
++        ByteAddressBuffer cbPrevVP = open_cbv_word(tab1_768.w, cbPrevVPBase);
++        float4 r0 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 416u, RAW_MAX_OFFSET)));
++        float4 r1 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 432u, RAW_MAX_OFFSET)));
++        float4 r2 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 448u, RAW_MAX_OFFSET)));
++        float4 r3 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 464u, RAW_MAX_OFFSET)));
+ 
+         float3 clipXYW = pos.x * r0.xyw + pos.y * r1.xyw + pos.z * r2.xyw + r3.xyw;
+         float2 clipNdc = clipXYW.xy / clipXYW.z;
+@@ -302,12 +295,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
+         float maxPrevDepth = max(max(gPrevDepth.w, gPrevDepth.z), max(gPrevDepth.x, gPrevDepth.y));
+         negMaxPrevDepth = -maxPrevDepth;
+ 
+-        float2 cbMain256 = asfloat(cbMain_d[16].zw); // +256 .zw
+-        float  depthRejSlow = asfloat(cbMain_d[7].w); // +112 .w
++        float2 cbMain256 = asfloat(cbMain.Load2(min(cbMainBase + 264u, RAW_MAX_OFFSET))); // +256 .zw
++        float  depthRejSlow = asfloat(cbMain.Load(min(cbMainBase + 124u, RAW_MAX_OFFSET))); // +112 .w
+         float  depthRejScale = select(motionFactor > 0.5f, cbMain256.x, depthRejSlow);
+         float  depthBias = cbMain256.y;
+ 
+-        uint3 cbMain128 = cbMain_d[8].yzw; // +128 .yzw
++        uint3 cbMain128 = cbMain.Load3(min(cbMainBase + 132u, RAW_MAX_OFFSET)); // +128 .yzw
+         int   maxHistA = asint(cbMain128.x);
+         int   maxHistB = asint(cbMain128.y);
+         float normalRejParam = asfloat(cbMain128.z);
+@@ -367,20 +360,24 @@ void main(uint3 dtid : SV_DispatchThreadID)
+             float reprojConf = dot(reprojW, depthPenalty) * accNormalConf;
+ 
+             // Load previous exposure, previous diffuse history, and half-res bilateral AO.
+-            prevExp = asfloat(prevExpBuf.Load(srv_bias(2u)));
++            uint prevExpBase;
++            ByteAddressBuffer prevExpBuf = open_raw_word(table_word_at(t0Base, 1216u), prevExpBase);
++            prevExp = asfloat(prevExpBuf.Load(raw_off(prevExpBase, 0u)));
+ 
++            Texture2D<float4> prevDiffTex = ResourceDescriptorHeap[min(tab1_256.y, NULL_VIEW_SLOT)];
+             float4 gDiffR = prevDiffTex.GatherRed(s1, gatherUV);
+             float4 gDiffG = prevDiffTex.GatherGreen(s1, gatherUV);
+             float4 gDiffB = prevDiffTex.GatherBlue(s1, gatherUV);
+             float3 prevDiff = weighted_gather_rgb(reprojW, gDiffR, gDiffG, gDiffB) * prevExp;
+ 
+-            float3 cbMain512 = asfloat(cbMain_d[32].xyz);
+-            float  useRoughDisocc = asfloat(cbMain_d[13].w); // +208 .w
+-            float  specHistScale  = asfloat(cbMain_d[30].z); // +480 .z
++            float3 cbMain512 = asfloat(cbMain.Load3(min(cbMainBase + 512u, RAW_MAX_OFFSET)));
++            float  useRoughDisocc = asfloat(cbMain.Load(min(cbMainBase + 220u, RAW_MAX_OFFSET))); // +208 .w
++            float  specHistScale  = asfloat(cbMain.Load(min(cbMainBase + 488u, RAW_MAX_OFFSET))); // +480 .z
+ 
+             float conf = reprojConf;
+             if (((matFlags & 23u) != 3u) & (useRoughDisocc > 0.0f) & !roughBit7 & (matId3 != 5u))
+             {
++                Texture2D<float4> halfDepthAoTex = ResourceDescriptorHeap[min(tab1_128.w, NULL_VIEW_SLOT)];
+                 float4 gHalfZ = halfDepthAoTex.GatherGreen(s1, uv);
+                 float2 halfF = frac(mad(cbMain512.xy, uv, -0.5f));
+                 float2 halfOmf = 1.0f - halfF;
+@@ -404,7 +401,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+                 float ao2 = ao1 * ao1;
+                 float ao4 = ao2 * ao2;
+                 float prevRough2 = dot(reprojW, tapRough2);
+-                float2 cbMain176 = asfloat(cbMain_d[11].zw); // +176 .zw
++                float2 cbMain176 = asfloat(cbMain.Load2(min(cbMainBase + 184u, RAW_MAX_OFFSET))); // +176 .zw
+                 float invDenom = 1.0f / (cbMain176.x - cbMain176.y);
+                 invDenom = select(isinf(invDenom), abs(invDenom), invDenom);
+                 float roughRamp = saturate((abs(rough3 - prevRough2) - cbMain176.y) * invDenom);
+@@ -412,7 +409,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+                 conf = (reprojConf * ao4) * roughRamp * roughMod;
+             }
+ 
+-            float2 cbMain400 = asfloat(cbMain_d[25].xy);
++            float2 cbMain400 = asfloat(cbMain.Load2(min(cbMainBase + 400u, RAW_MAX_OFFSET)));
+             float roughMod4 = select(isMat1Or2 & (cbMain400.x > 0.0f), mad(cbMain400.y, 1.0f - rough4, rough4), rough4);
+ 
+             specHistFactor = specHistScale * roughMod4;
+@@ -430,24 +427,25 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+     // 6. Store diffuse GI, signed linear depth, octahedral normal, and packed history metadata.
+     float3 diffFinal = diffOut * expCur.y;
++    Texture2D<float4> giFlagsTex = ResourceDescriptorHeap[min(tab1_256.x, NULL_VIEW_SLOT)];
+     uint giFlags = asuint(giFlagsTex.Load(int3(pix, 0)).y);
+     bool hasSpec  = ((giFlags >> 2u) & 1u) != 0u;
+     bool hasTrans = (giFlags & 8u) != 0u;
+ 
+     if (packFlag != 0u)
+     {
+-        RWTexture2D<float4> outDiffP = uavTab1_736;
++        RWTexture2D<float4> outDiffP = ResourceDescriptorHeap[min(tab1_640.w, NULL_VIEW_SLOT)];
+         outDiffP[pix] = asfloat(pack_rgb9e5(diffFinal)).xxxx;
+     }
+     else
+     {
+-        RWTexture2D<float4> outDiffU = uavTab1_704;
++        RWTexture2D<float4> outDiffU = ResourceDescriptorHeap[min(tab1_640.z, NULL_VIEW_SLOT)];
+         outDiffU[pix] = float4(diffFinal, 0.0f);
+     }
+ 
+-    RWTexture2D<float4> outLinearDepth = uavTab1_512;
+-    RWTexture2D<float4> outMeta        = uavTab1_544;
+-    RWTexture2D<float4> outNormalOct   = uavTab1_576;
++    RWTexture2D<float4> outLinearDepth = ResourceDescriptorHeap[min(tab1_512.x, NULL_VIEW_SLOT)];
++    RWTexture2D<float4> outMeta        = ResourceDescriptorHeap[min(tab1_512.y, NULL_VIEW_SLOT)];
++    RWTexture2D<float4> outNormalOct   = ResourceDescriptorHeap[min(tab1_512.z, NULL_VIEW_SLOT)];
+ 
+     outLinearDepth[pix] = select(hasSpec, -linearZ, linearZ).xxxx;
+     outNormalOct[pix]   = float4(encode_oct_unorm(N), 0.0f, 0.0f);
+@@ -457,19 +455,22 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     outMeta[pix] = asfloat(metaWord).xxxx;
+ 
+     // Lazily compute shared tonemap parameters and view-ray alignment only when needed.
+-    uint packSpecFlag = cbTonemap_d[42].x;
++    uint cbTonemapBase;
++    ByteAddressBuffer cbTonemap = open_cbv_word(table_word_at(t0Base, 3840u), cbTonemapBase);
++    uint packSpecFlag = cbTonemap.Load(min(cbTonemapBase + 672u, RAW_MAX_OFFSET));
+ 
+     float tonemapScale = 0.0f;
+     float viewAlign = 0.0f;
+     if (hasSpec | (hasTrans & (blendFactor > 0.0f)))
+     {
+-        tonemapScale = asfloat(cbTonemap_d[9].x) * expLutTex.Load(int3(0, 0, 0)).x;
++        Texture2D<float4> expLutTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 2560u), NULL_VIEW_SLOT)];
++        tonemapScale = asfloat(cbTonemap.Load(min(cbTonemapBase + 144u, RAW_MAX_OFFSET))) * expLutTex.Load(int3(0, 0, 0)).x;
+ 
+         if (blendFactor > 0.0f)
+         {
+-            float3 pr0 = asfloat(cbMain_d[21].xyz);
+-            float3 pr1 = asfloat(cbMain_d[22].xyz);
+-            float3 pr2 = asfloat(cbMain_d[23].xyz);
++            float3 pr0 = asfloat(cbMain.Load3(min(cbMainBase + 336u, RAW_MAX_OFFSET)));
++            float3 pr1 = asfloat(cbMain.Load3(min(cbMainBase + 352u, RAW_MAX_OFFSET)));
++            float3 pr2 = asfloat(cbMain.Load3(min(cbMainBase + 368u, RAW_MAX_OFFSET)));
+             float2 prevNdc = float2(mad(prevUV.x, 2.0f, -1.0f), mad(prevUV.y, -2.0f, 1.0f));
+             float3 prevRay = float3(
+                 mad(pr0.x, prevNdc.x, mad(pr0.y, prevNdc.y, pr0.z)),
+@@ -484,11 +485,13 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     // 7. Specular GI temporal accumulation.
+     if (hasSpec)
+     {
++        Texture2D<float4> curSpecTex = ResourceDescriptorHeap[min(tab1_256.w, NULL_VIEW_SLOT)];
+         float3 curSpec = curSpecTex.Load(int3(pix, 0)).xyz * expCur.x;
+         float3 tmSpec  = tonemap_fwd(curSpec, tonemapScale);
+ 
+         if (blendFactor > 0.0f)
+         {
++            Texture2D<float4> prevSpecTex = ResourceDescriptorHeap[min(tab1_128.y, NULL_VIEW_SLOT)];
+             float4 gSpecR = prevSpecTex.GatherRed(s1, gatherUV);
+             float4 gSpecG = prevSpecTex.GatherGreen(s1, gatherUV);
+             float4 gSpecB = prevSpecTex.GatherBlue(s1, gatherUV);
+@@ -501,16 +504,16 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+         if (packSpecFlag != 0u)
+         {
+-            RWTexture2D<float4> outSpec2P = uavTab1_608;
++            RWTexture2D<float4> outSpec2P = ResourceDescriptorHeap[min(tab1_512.w, NULL_VIEW_SLOT)];
+             outSpec2P[pix] = asfloat(pack_rgb9e5(specFinal)).xxxx;
+         }
+         else
+         {
+-            RWTexture2D<float4> outSpec2U = uavTab1_800;
++            RWTexture2D<float4> outSpec2U = ResourceDescriptorHeap[min(tab1_768.y, NULL_VIEW_SLOT)];
+             outSpec2U[pix] = float4(specFinal, 0.0f);
+         }
+ 
+-        RWTexture2D<float4> outSpecAlways = uavTab1_768;
++        RWTexture2D<float4> outSpecAlways = ResourceDescriptorHeap[min(tab1_768.x, NULL_VIEW_SLOT)];
+         outSpecAlways[pix] = float4(specFinal, 0.0f);
+     }
+ 
+@@ -518,10 +521,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     float3 transFinal = 0.0f;
+     if (hasTrans)
+     {
++        Texture2D<float4> curTransTex = ResourceDescriptorHeap[min(tab1_032.z, NULL_VIEW_SLOT)];
+         float3 transVal = curTransTex.Load(int3(pix, 0)).xyz * expCur.x;
+ 
+         if (blendFactor > 0.0f)
+         {
++            Texture2D<float4> prevTransTex = ResourceDescriptorHeap[min(tab1_384.y, NULL_VIEW_SLOT)];
+             float4 gTR = prevTransTex.GatherRed(s1, gatherUV);
+             float4 gTG = prevTransTex.GatherGreen(s1, gatherUV);
+             float4 gTB = prevTransTex.GatherBlue(s1, gatherUV);
+@@ -545,12 +550,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+     if (packSpecFlag != 0u)
+     {
+-        RWTexture2D<float4> outSpecP = uavTab1_640;
++        RWTexture2D<float4> outSpecP = ResourceDescriptorHeap[min(tab1_640.x, NULL_VIEW_SLOT)];
+         outSpecP[pix] = select(hasTrans, asfloat(pack_rgb9e5(transFinal)).xxxx, 0.0f);
+     }
+     else
+     {
+-        RWTexture2D<float4> outSpecU = uavTab1_672;
++        RWTexture2D<float4> outSpecU = ResourceDescriptorHeap[min(tab1_640.y, NULL_VIEW_SLOT)];
+         outSpecU[pix] = float4(transFinal, 0.0f);
+     }
+ 
+@@ -558,6 +563,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     if (((pix.x | pix.y) & 1u) == 0u)
+     {
+         uint2 halfPix = pix >> 1u;
++        Texture2D<float4> curHalfTex = ResourceDescriptorHeap[min(tab1_384.x, NULL_VIEW_SLOT)];
+         uint cur16 = asuint(curHalfTex.Load(int3(halfPix, 0)).x);
+         float3 c = float3(
+             saturate((float)(cur16 & 63u) * 0.0158730168f),
+@@ -567,6 +573,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+         if ((saturate(prevUV.x) == prevUV.x) & (saturate(prevUV.y) == prevUV.y))
+         {
+             uint2 prevHalfPix = uint2(round(prevPixF * 0.5f));
++            Texture2D<float4> prevHalfTex = ResourceDescriptorHeap[min(tab1_256.z, NULL_VIEW_SLOT)];
+             uint prev16 = asuint(prevHalfTex.Load(int3(prevHalfPix, 0)).x);
+             float3 p = float3(
+                 saturate((float)(prev16 & 63u) * 0.0158730168f),
+@@ -580,7 +587,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+         uint p2 = (uint)(31.0f * saturate(c.z));
+         uint packed16 = p0 | (p1 << 6u) | (p2 << 11u);
+ 
+-        RWTexture2D<float4> outHalfTex = uavTab1_832;
++        RWTexture2D<float4> outHalfTex = ResourceDescriptorHeap[min(tab1_768.z, NULL_VIEW_SLOT)];
+         outHalfTex[halfPix] = asfloat(packed16).xxxx;
+     }
+ }
+diff --git a/shaders/replace/34fb51b8a0312e82.compute.cbvs b/shaders/replace/34fb51b8a0312e82.compute.cbvs
+deleted file mode 100644
+index c1352dc..0000000
+--- a/shaders/replace/34fb51b8a0312e82.compute.cbvs
++++ /dev/null
+@@ -1,5 +0,0 @@
+-# Native root CBVs for 34fb51b8a0312e82 (b_reg table_root_slot entry)
+-128 1 28
+-129 0 123
+-130 1 27
+-131 0 120
+diff --git a/shaders/replace/34fb51b8a0312e82.compute.hlsl b/shaders/replace/34fb51b8a0312e82.compute.hlsl
+index 88bde34..b7ac844 100644
+--- a/shaders/replace/34fb51b8a0312e82.compute.hlsl
++++ b/shaders/replace/34fb51b8a0312e82.compute.hlsl
+@@ -6,8 +6,7 @@
+ // - t252, space1: descriptor table slot lists
+ // - t253, space1: per-slot raw buffer view byte shifts
+ // - s0, s1, space0: immediate static samplers
+-// - ResourceDescriptorHeap: CBVs, raw SRVs, Texture2D<float4> via tab0 / tab1
+-// - u0.., space2: RWTexture2D<float4> outputs as descriptor-table UAVs (.tuavs)
++// - ResourceDescriptorHeap: CBVs, raw SRVs, Texture2D<float4>, RWTexture2D<float4> via tab0 / tab1
+ //
+ // Optimizations vs translated DXIL (2,110 IR insts, 83 raw loads, 155 selects, 98 branches):
+ // - Native [WaveSize(32)] [numthreads(8, 4, 1)] (1 exact Ampere wave per thread group).
+@@ -24,83 +23,47 @@ cbuffer UserData : register(b0, space0)
+     uint4 ud[2];
+ };
+ 
+-cbuffer CbMain : register(b128, space1)
+-{
+-    uint4 cbMain_d[33];
+-};
+-
+-cbuffer CbTile : register(b129, space1)
+-{
+-    uint4 cbTile_d[158];
+-};
+-
+-cbuffer CbPrevVP : register(b130, space1)
+-{
+-    uint4 cbPrevVP_d[30];
+-};
+-
+-cbuffer CbTonemap : register(b131, space1)
+-{
+-    uint4 cbTonemap_d[43];
+-};
+-
+-ByteAddressBuffer camBuf     : register(t128, space1);
+-ByteAddressBuffer expBuf     : register(t129, space1);
+-ByteAddressBuffer prevExpBuf : register(t130, space1);
+-
+-Texture2D<float4> depthTex       : register(t0,  space2);
+-Texture2D<float4> tileMaskTex    : register(t1,  space2);
+-Texture2D<float4> gbufNormTex    : register(t2,  space2);
+-Texture2D<float4> gbufRoughTex   : register(t3,  space2);
+-Texture2D<float4> curDiffTex     : register(t4,  space2);
+-Texture2D<float4> gbufMatTex     : register(t5,  space2);
+-Texture2D<float4> mvTex          : register(t6,  space2);
+-Texture2D<float4> prevDepthTex   : register(t7,  space2);
+-Texture2D<float4> prevNormTex    : register(t8,  space2);
+-Texture2D<float4> prevMetaTex    : register(t9,  space2);
+-Texture2D<float4> prevDiffTex    : register(t10, space2);
+-Texture2D<float4> halfDepthAoTex : register(t11, space2);
+-Texture2D<float4> giFlagsTex     : register(t12, space2);
+-Texture2D<float4> expLutTex      : register(t13, space2);
+-Texture2D<float4> curSpecTex     : register(t14, space2);
+-Texture2D<float4> prevSpecTex    : register(t15, space2);
+-Texture2D<float4> curTransTex    : register(t16, space2);
+-Texture2D<float4> prevTransTex   : register(t17, space2);
+-Texture2D<float4> curHalfTex     : register(t18, space2);
+-Texture2D<float4> prevHalfTex    : register(t19, space2);
+-
+-// Output textures: descriptor-table UAVs (`.tuavs`, space2), one per tab1 entry the
+-// program stores to (uavTab1_<byte offset of the entry>). The host binds the view the
+-// title's table names there, or a null UAV of the dimension when it holds none.
+-RWTexture2D<float4> uavTab1_512 : register(u0, space2);
+-RWTexture2D<float4> uavTab1_544 : register(u1, space2);
+-RWTexture2D<float4> uavTab1_576 : register(u2, space2);
+-RWTexture2D<float4> uavTab1_608 : register(u3, space2);
+-RWTexture2D<float4> uavTab1_640 : register(u4, space2);
+-RWTexture2D<float4> uavTab1_672 : register(u5, space2);
+-RWTexture2D<float4> uavTab1_704 : register(u6, space2);
+-RWTexture2D<float4> uavTab1_736 : register(u7, space2);
+-RWTexture2D<float4> uavTab1_768 : register(u8, space2);
+-RWTexture2D<float4> uavTab1_800 : register(u9, space2);
+-RWTexture2D<float4> uavTab1_832 : register(u10, space2);
+-
+ ByteAddressBuffer t_tables : register(t252, space1);
++ByteAddressBuffer t_shifts : register(t253, space1);
+ 
+ SamplerState s0 : register(s0, space0);
+ SamplerState s1 : register(s1, space0);
+ 
++static const uint HEAP_VIEW_SLOT = 606783u;
+ static const uint NULL_VIEW_SLOT = 999999u;
++static const uint SHIFT_MAX_SLOT = 2097151u;
++static const uint RAW_MAX_OFFSET = 2147483584u;
+ 
+ static const float3 LUMA_WEIGHTS = float3(0.212500006f, 0.715399981f, 0.0720999986f);
+ 
+-uint srv_bias(uint idx)
++uint table_word_at(uint table_dw_base, uint entry_byte_off)
+ {
+-    return ((ud[1].w >> (idx << 1u)) & 3u) << 2u;
++    return t_tables.Load(table_dw_base + (entry_byte_off >> 3u));
+ }
+ 
+-uint table_word_at(uint table_dw_base, uint entry_byte_off)
++ByteAddressBuffer open_cbv_word(uint w, out uint base_off)
+ {
+-    return t_tables.Load(table_dw_base + (entry_byte_off >> 3u));
++    bool hi = (w >> 31u) != 0u;
++    base_off = select(hi, w << 4u, 0u);
++    uint slot = min(select(hi, HEAP_VIEW_SLOT, w), NULL_VIEW_SLOT);
++    ByteAddressBuffer buf = ResourceDescriptorHeap[slot];
++    return buf;
++}
++
++ByteAddressBuffer open_raw_word(uint w, out uint base_off)
++{
++    bool hi = (w >> 31u) != 0u;
++    uint sh = t_shifts.Load(min(w, SHIFT_MAX_SLOT) << 2u);
++    base_off = select(hi, w << 4u, sh);
++    uint slot = min(select(hi, HEAP_VIEW_SLOT, w), NULL_VIEW_SLOT);
++    ByteAddressBuffer buf = ResourceDescriptorHeap[slot];
++    return buf;
++}
++
++uint raw_off(uint base_off, uint off)
++{
++    uint sum = base_off + off;
++    return min(select(sum < base_off, off, sum), RAW_MAX_OFFSET);
+ }
+ 
+ float3 decode_oct(float2 e)
+@@ -157,66 +120,90 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ {
+     const uint2 pix = dtid.xy;
+     const float2 pixF = float2(pix);
++    const uint t0Base = (ud[1].x >> 5u) << 2u;
+     const uint t1Base = (ud[1].y >> 5u) << 2u;
+ 
+     // 1. Load main CBV and screen-bounds early-out.
+-    float4 screenParams = asfloat(cbMain_d[1]);
++    uint cbMainBase;
++    ByteAddressBuffer cbMain = open_cbv_word(table_word_at(t1Base, 896u), cbMainBase);
++    float4 screenParams = asfloat(cbMain.Load4(min(cbMainBase + 16u, RAW_MAX_OFFSET)));
+     float2 maxCoord = screenParams.xy - 1.0f;
+     if ((pixF.x > maxCoord.x) | (pixF.y > maxCoord.y))
+     {
+         return;
+     }
+ 
+-    uint4 cbMain32 = cbMain_d[2];
++    uint4 cbMain32 = cbMain.Load4(min(cbMainBase + 32u, RAW_MAX_OFFSET));
+     const uint enableReproj = cbMain32.x;
+     const uint packFlag     = cbMain32.w;
+ 
+-    const uint camBias = srv_bias(0u);
++    uint camBase;
++    ByteAddressBuffer camBuf = open_raw_word(table_word_at(t1Base, 0u), camBase);
+ 
+     // 2. Depth == 0 or optional 16x16 tile skip mask -> unified early clear.
++    Texture2D<float4> depthTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 2752u), NULL_VIEW_SLOT)];
+     float depth = depthTex.Load(int3(pix, 0)).x;
+     bool doClear = (depth == 0.0f);
+     if (!doClear)
+     {
+-        uint2 tileEnable = cbTile_d[157].zw; // +2512 .zw
++        uint cbTileBase;
++        ByteAddressBuffer cbTile = open_cbv_word(table_word_at(t0Base, 3936u), cbTileBase);
++        uint2 tileEnable = cbTile.Load2(min(cbTileBase + 2520u, RAW_MAX_OFFSET)); // +2512 .zw
+         if ((tileEnable.x != 0u) & (tileEnable.y != 0u))
+         {
++            Texture2D<float4> tileMaskTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 1792u), NULL_VIEW_SLOT)];
+             doClear = (asuint(tileMaskTex.Load(int3(pix >> 4u, 0)).x) != 0u);
+         }
+     }
+ 
+     if (doClear)
+     {
++        uint4 uavPack = t_tables.Load4(t1Base + 80u); // tab1 + 640, 672, 704, 736
+         if (packFlag != 0u)
+         {
+-            RWTexture2D<float4> outDiffP = uavTab1_736;
+-            RWTexture2D<float4> outSpecP = uavTab1_640;
++            RWTexture2D<float4> outDiffP = ResourceDescriptorHeap[min(uavPack.w, NULL_VIEW_SLOT)];
++            RWTexture2D<float4> outSpecP = ResourceDescriptorHeap[min(uavPack.x, NULL_VIEW_SLOT)];
+             outDiffP[pix] = 0.0f;
+             outSpecP[pix] = 0.0f;
+         }
+         else
+         {
+-            RWTexture2D<float4> outDiffU = uavTab1_704;
+-            RWTexture2D<float4> outSpecU = uavTab1_672;
++            RWTexture2D<float4> outDiffU = ResourceDescriptorHeap[min(uavPack.z, NULL_VIEW_SLOT)];
++            RWTexture2D<float4> outSpecU = ResourceDescriptorHeap[min(uavPack.y, NULL_VIEW_SLOT)];
+             outDiffU[pix] = 0.0f;
+             outSpecU[pix] = 0.0f;
+         }
+ 
+-        float clearDepth = asfloat(camBuf.Load(camBias + 56u));
+-        RWTexture2D<float4> outLinearDepth = uavTab1_512;
+-        RWTexture2D<float4> outNormalOct   = uavTab1_576;
++        float clearDepth = asfloat(camBuf.Load(raw_off(camBase, 56u)));
++        uint3 uavGbuf = t_tables.Load3(t1Base + 64u); // tab1 + 512, 544, 576
++        RWTexture2D<float4> outLinearDepth = ResourceDescriptorHeap[min(uavGbuf.x, NULL_VIEW_SLOT)];
++        RWTexture2D<float4> outNormalOct   = ResourceDescriptorHeap[min(uavGbuf.z, NULL_VIEW_SLOT)];
+         outLinearDepth[pix] = clearDepth.xxxx;
+         outNormalOct[pix]   = 0.0f;
+         return;
+     }
+ 
+-    // 3. Load only the immediate G-buffer / diffuse SRVs here (defer late history,
+-    //    specular, translucent, half-res, and UAV descriptor loads to point-of-use
+-    //    to avoid holding ~20 unused descriptor VGPRs live across bilateral reprojection).
++    // 3. Batch-load tab1 descriptor slots (6 Load4 + 1 Load3 replaces 27 scalar table loads).
++    uint3 tab1_032 = t_tables.Load3(t1Base + 4u);  // +32 prevDepth, +64 gbufNorm, +96 curTrans
++    uint4 tab1_128 = t_tables.Load4(t1Base + 16u); // +128 prevMeta, +160 prevSpec, +192 gbufRough, +224 halfDepthAo
++    uint4 tab1_256 = t_tables.Load4(t1Base + 32u); // +256 giFlags,  +288 prevDiff, +320 prevHalf,  +352 curSpec
++    uint4 tab1_384 = t_tables.Load4(t1Base + 48u); // +384 curHalf,  +416 prevTrans,+448 prevNorm,  +480 curDiff
++    uint4 tab1_512 = t_tables.Load4(t1Base + 64u); // +512 outZ,     +544 outMeta,  +576 outNorm,   +608 outSpec2P
++    uint4 tab1_640 = t_tables.Load4(t1Base + 80u); // +640 outSpecP, +672 outSpecU, +704 outDiffU,  +736 outDiffP
++    uint4 tab1_768 = t_tables.Load4(t1Base + 96u); // +768 outSpecA, +800 outSpec2U,+832 outHalf,   +864 cbPrevVP
++
+     const float2 uv = saturate((pixF + 0.5f) * screenParams.zw);
+ 
+     // 4. Load current G-buffer, exposure, camera basis, and motion vector.
+-    float2 expCur = asfloat(expBuf.Load2(srv_bias(1u)));
++    Texture2D<float4> gbufNormTex  = ResourceDescriptorHeap[min(tab1_032.y, NULL_VIEW_SLOT)];
++    Texture2D<float4> gbufRoughTex = ResourceDescriptorHeap[min(tab1_128.z, NULL_VIEW_SLOT)];
++    Texture2D<float4> curDiffTex   = ResourceDescriptorHeap[min(tab1_384.w, NULL_VIEW_SLOT)];
++    Texture2D<float4> gbufMatTex   = ResourceDescriptorHeap[min(table_word_at(t0Base, 1856u), NULL_VIEW_SLOT)];
++    Texture2D<float4> mvTex        = ResourceDescriptorHeap[min(table_word_at(t0Base, 2080u), NULL_VIEW_SLOT)];
++
++    uint expBase;
++    ByteAddressBuffer expBuf = open_raw_word(table_word_at(t0Base, 736u), expBase);
++    float2 expCur = asfloat(expBuf.Load2(raw_off(expBase, 0u)));
+ 
+     float3 normRGB   = gbufNormTex.Load(int3(pix, 0)).xyz;
+     uint   roughWord = asuint(gbufRoughTex.Load(int3(pix, 0)).x);
+@@ -224,10 +211,10 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     float3 curDiff   = curDiffTex.Load(int3(pix, 0)).xyz * expCur.x;
+     float2 mv        = mvTex.SampleLevel(s0, uv, 0.0f).xy;
+ 
+-    float4 cam8    = asfloat(camBuf.Load4(camBias + 8u));
+-    float4 cam24   = asfloat(camBuf.Load4(camBias + 24u));
+-    float3 cam40   = asfloat(camBuf.Load3(camBias + 40u));
+-    float2 mvScale = asfloat(camBuf.Load2(camBias + 76u));
++    float4 cam8    = asfloat(camBuf.Load4(raw_off(camBase, 8u)));
++    float4 cam24   = asfloat(camBuf.Load4(raw_off(camBase, 24u)));
++    float3 cam40   = asfloat(camBuf.Load3(raw_off(camBase, 40u)));
++    float2 mvScale = asfloat(camBuf.Load2(raw_off(camBase, 76u)));
+ 
+     // Decode 24-bit packed 12+12 octahedral normal.
+     uint3 n8 = uint3(255.0f * normRGB);
+@@ -280,16 +267,22 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+     if (reprojInBounds)
+     {
++        Texture2D<float4> prevDepthTex = ResourceDescriptorHeap[min(tab1_032.x, NULL_VIEW_SLOT)];
++        Texture2D<float4> prevNormTex  = ResourceDescriptorHeap[min(tab1_384.z, NULL_VIEW_SLOT)];
++        Texture2D<float4> prevMetaTex  = ResourceDescriptorHeap[min(tab1_128.x, NULL_VIEW_SLOT)];
++
+         float4 gPrevDepth = abs(prevDepthTex.GatherRed(s0, gatherUV));
+         float4 gPrevNormX = prevNormTex.GatherRed(s0, gatherUV);
+         float4 gPrevNormY = prevNormTex.GatherGreen(s0, gatherUV);
+         uint4  gPrevMeta  = asuint(prevMetaTex.GatherRed(s0, gatherUV));
+ 
+         // Reproject current position through previous view-projection to gauge parallax speed.
+-        float4 r0 = asfloat(cbPrevVP_d[26]);
+-        float4 r1 = asfloat(cbPrevVP_d[27]);
+-        float4 r2 = asfloat(cbPrevVP_d[28]);
+-        float4 r3 = asfloat(cbPrevVP_d[29]);
++        uint cbPrevVPBase;
++        ByteAddressBuffer cbPrevVP = open_cbv_word(tab1_768.w, cbPrevVPBase);
++        float4 r0 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 416u, RAW_MAX_OFFSET)));
++        float4 r1 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 432u, RAW_MAX_OFFSET)));
++        float4 r2 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 448u, RAW_MAX_OFFSET)));
++        float4 r3 = asfloat(cbPrevVP.Load4(min(cbPrevVPBase + 464u, RAW_MAX_OFFSET)));
+ 
+         float3 clipXYW = pos.x * r0.xyw + pos.y * r1.xyw + pos.z * r2.xyw + r3.xyw;
+         float2 clipNdc = clipXYW.xy / clipXYW.z;
+@@ -302,12 +295,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
+         float maxPrevDepth = max(max(gPrevDepth.w, gPrevDepth.z), max(gPrevDepth.x, gPrevDepth.y));
+         negMaxPrevDepth = -maxPrevDepth;
+ 
+-        float2 cbMain256 = asfloat(cbMain_d[16].zw); // +256 .zw
+-        float  depthRejSlow = asfloat(cbMain_d[7].w); // +112 .w
++        float2 cbMain256 = asfloat(cbMain.Load2(min(cbMainBase + 264u, RAW_MAX_OFFSET))); // +256 .zw
++        float  depthRejSlow = asfloat(cbMain.Load(min(cbMainBase + 124u, RAW_MAX_OFFSET))); // +112 .w
+         float  depthRejScale = select(motionFactor > 0.5f, cbMain256.x, depthRejSlow);
+         float  depthBias = cbMain256.y;
+ 
+-        uint3 cbMain128 = cbMain_d[8].yzw; // +128 .yzw
++        uint3 cbMain128 = cbMain.Load3(min(cbMainBase + 132u, RAW_MAX_OFFSET)); // +128 .yzw
+         int   maxHistA = asint(cbMain128.x);
+         int   maxHistB = asint(cbMain128.y);
+         float normalRejParam = asfloat(cbMain128.z);
+@@ -367,20 +360,24 @@ void main(uint3 dtid : SV_DispatchThreadID)
+             float reprojConf = dot(reprojW, depthPenalty) * accNormalConf;
+ 
+             // Load previous exposure, previous diffuse history, and half-res bilateral AO.
+-            prevExp = asfloat(prevExpBuf.Load(srv_bias(2u)));
++            uint prevExpBase;
++            ByteAddressBuffer prevExpBuf = open_raw_word(table_word_at(t0Base, 1216u), prevExpBase);
++            prevExp = asfloat(prevExpBuf.Load(raw_off(prevExpBase, 0u)));
+ 
++            Texture2D<float4> prevDiffTex = ResourceDescriptorHeap[min(tab1_256.y, NULL_VIEW_SLOT)];
+             float4 gDiffR = prevDiffTex.GatherRed(s1, gatherUV);
+             float4 gDiffG = prevDiffTex.GatherGreen(s1, gatherUV);
+             float4 gDiffB = prevDiffTex.GatherBlue(s1, gatherUV);
+             float3 prevDiff = weighted_gather_rgb(reprojW, gDiffR, gDiffG, gDiffB) * prevExp;
+ 
+-            float3 cbMain512 = asfloat(cbMain_d[32].xyz);
+-            float  useRoughDisocc = asfloat(cbMain_d[13].w); // +208 .w
+-            float  specHistScale  = asfloat(cbMain_d[30].z); // +480 .z
++            float3 cbMain512 = asfloat(cbMain.Load3(min(cbMainBase + 512u, RAW_MAX_OFFSET)));
++            float  useRoughDisocc = asfloat(cbMain.Load(min(cbMainBase + 220u, RAW_MAX_OFFSET))); // +208 .w
++            float  specHistScale  = asfloat(cbMain.Load(min(cbMainBase + 488u, RAW_MAX_OFFSET))); // +480 .z
+ 
+             float conf = reprojConf;
+             if (((matFlags & 23u) != 3u) & (useRoughDisocc > 0.0f) & !roughBit7 & (matId3 != 5u))
+             {
++                Texture2D<float4> halfDepthAoTex = ResourceDescriptorHeap[min(tab1_128.w, NULL_VIEW_SLOT)];
+                 float4 gHalfZ = halfDepthAoTex.GatherGreen(s1, uv);
+                 float2 halfF = frac(mad(cbMain512.xy, uv, -0.5f));
+                 float2 halfOmf = 1.0f - halfF;
+@@ -404,7 +401,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+                 float ao2 = ao1 * ao1;
+                 float ao4 = ao2 * ao2;
+                 float prevRough2 = dot(reprojW, tapRough2);
+-                float2 cbMain176 = asfloat(cbMain_d[11].zw); // +176 .zw
++                float2 cbMain176 = asfloat(cbMain.Load2(min(cbMainBase + 184u, RAW_MAX_OFFSET))); // +176 .zw
+                 float invDenom = 1.0f / (cbMain176.x - cbMain176.y);
+                 invDenom = select(isinf(invDenom), abs(invDenom), invDenom);
+                 float roughRamp = saturate((abs(rough3 - prevRough2) - cbMain176.y) * invDenom);
+@@ -412,7 +409,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+                 conf = (reprojConf * ao4) * roughRamp * roughMod;
+             }
+ 
+-            float2 cbMain400 = asfloat(cbMain_d[25].xy);
++            float2 cbMain400 = asfloat(cbMain.Load2(min(cbMainBase + 400u, RAW_MAX_OFFSET)));
+             float roughMod4 = select(isMat1Or2 & (cbMain400.x > 0.0f), mad(cbMain400.y, 1.0f - rough4, rough4), rough4);
+ 
+             specHistFactor = specHistScale * roughMod4;
+@@ -430,24 +427,25 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+     // 6. Store diffuse GI, signed linear depth, octahedral normal, and packed history metadata.
+     float3 diffFinal = diffOut * expCur.y;
++    Texture2D<float4> giFlagsTex = ResourceDescriptorHeap[min(tab1_256.x, NULL_VIEW_SLOT)];
+     uint giFlags = asuint(giFlagsTex.Load(int3(pix, 0)).y);
+     bool hasSpec  = ((giFlags >> 2u) & 1u) != 0u;
+     bool hasTrans = (giFlags & 8u) != 0u;
+ 
+     if (packFlag != 0u)
+     {
+-        RWTexture2D<float4> outDiffP = uavTab1_736;
++        RWTexture2D<float4> outDiffP = ResourceDescriptorHeap[min(tab1_640.w, NULL_VIEW_SLOT)];
+         outDiffP[pix] = asfloat(pack_rgb9e5(diffFinal)).xxxx;
+     }
+     else
+     {
+-        RWTexture2D<float4> outDiffU = uavTab1_704;
++        RWTexture2D<float4> outDiffU = ResourceDescriptorHeap[min(tab1_640.z, NULL_VIEW_SLOT)];
+         outDiffU[pix] = float4(diffFinal, 0.0f);
+     }
+ 
+-    RWTexture2D<float4> outLinearDepth = uavTab1_512;
+-    RWTexture2D<float4> outMeta        = uavTab1_544;
+-    RWTexture2D<float4> outNormalOct   = uavTab1_576;
++    RWTexture2D<float4> outLinearDepth = ResourceDescriptorHeap[min(tab1_512.x, NULL_VIEW_SLOT)];
++    RWTexture2D<float4> outMeta        = ResourceDescriptorHeap[min(tab1_512.y, NULL_VIEW_SLOT)];
++    RWTexture2D<float4> outNormalOct   = ResourceDescriptorHeap[min(tab1_512.z, NULL_VIEW_SLOT)];
+ 
+     outLinearDepth[pix] = select(hasSpec, -linearZ, linearZ).xxxx;
+     outNormalOct[pix]   = float4(encode_oct_unorm(N), 0.0f, 0.0f);
+@@ -457,19 +455,22 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     outMeta[pix] = asfloat(metaWord).xxxx;
+ 
+     // Lazily compute shared tonemap parameters and view-ray alignment only when needed.
+-    uint packSpecFlag = cbTonemap_d[42].x;
++    uint cbTonemapBase;
++    ByteAddressBuffer cbTonemap = open_cbv_word(table_word_at(t0Base, 3840u), cbTonemapBase);
++    uint packSpecFlag = cbTonemap.Load(min(cbTonemapBase + 672u, RAW_MAX_OFFSET));
+ 
+     float tonemapScale = 0.0f;
+     float viewAlign = 0.0f;
+     if (hasSpec | (hasTrans & (blendFactor > 0.0f)))
+     {
+-        tonemapScale = asfloat(cbTonemap_d[9].x) * expLutTex.Load(int3(0, 0, 0)).x;
++        Texture2D<float4> expLutTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 2560u), NULL_VIEW_SLOT)];
++        tonemapScale = asfloat(cbTonemap.Load(min(cbTonemapBase + 144u, RAW_MAX_OFFSET))) * expLutTex.Load(int3(0, 0, 0)).x;
+ 
+         if (blendFactor > 0.0f)
+         {
+-            float3 pr0 = asfloat(cbMain_d[21].xyz);
+-            float3 pr1 = asfloat(cbMain_d[22].xyz);
+-            float3 pr2 = asfloat(cbMain_d[23].xyz);
++            float3 pr0 = asfloat(cbMain.Load3(min(cbMainBase + 336u, RAW_MAX_OFFSET)));
++            float3 pr1 = asfloat(cbMain.Load3(min(cbMainBase + 352u, RAW_MAX_OFFSET)));
++            float3 pr2 = asfloat(cbMain.Load3(min(cbMainBase + 368u, RAW_MAX_OFFSET)));
+             float2 prevNdc = float2(mad(prevUV.x, 2.0f, -1.0f), mad(prevUV.y, -2.0f, 1.0f));
+             float3 prevRay = float3(
+                 mad(pr0.x, prevNdc.x, mad(pr0.y, prevNdc.y, pr0.z)),
+@@ -484,11 +485,13 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     // 7. Specular GI temporal accumulation.
+     if (hasSpec)
+     {
++        Texture2D<float4> curSpecTex = ResourceDescriptorHeap[min(tab1_256.w, NULL_VIEW_SLOT)];
+         float3 curSpec = curSpecTex.Load(int3(pix, 0)).xyz * expCur.x;
+         float3 tmSpec  = tonemap_fwd(curSpec, tonemapScale);
+ 
+         if (blendFactor > 0.0f)
+         {
++            Texture2D<float4> prevSpecTex = ResourceDescriptorHeap[min(tab1_128.y, NULL_VIEW_SLOT)];
+             float4 gSpecR = prevSpecTex.GatherRed(s1, gatherUV);
+             float4 gSpecG = prevSpecTex.GatherGreen(s1, gatherUV);
+             float4 gSpecB = prevSpecTex.GatherBlue(s1, gatherUV);
+@@ -501,16 +504,16 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+         if (packSpecFlag != 0u)
+         {
+-            RWTexture2D<float4> outSpec2P = uavTab1_608;
++            RWTexture2D<float4> outSpec2P = ResourceDescriptorHeap[min(tab1_512.w, NULL_VIEW_SLOT)];
+             outSpec2P[pix] = asfloat(pack_rgb9e5(specFinal)).xxxx;
+         }
+         else
+         {
+-            RWTexture2D<float4> outSpec2U = uavTab1_800;
++            RWTexture2D<float4> outSpec2U = ResourceDescriptorHeap[min(tab1_768.y, NULL_VIEW_SLOT)];
+             outSpec2U[pix] = float4(specFinal, 0.0f);
+         }
+ 
+-        RWTexture2D<float4> outSpecAlways = uavTab1_768;
++        RWTexture2D<float4> outSpecAlways = ResourceDescriptorHeap[min(tab1_768.x, NULL_VIEW_SLOT)];
+         outSpecAlways[pix] = float4(specFinal, 0.0f);
+     }
+ 
+@@ -518,10 +521,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     float3 transFinal = 0.0f;
+     if (hasTrans)
+     {
++        Texture2D<float4> curTransTex = ResourceDescriptorHeap[min(tab1_032.z, NULL_VIEW_SLOT)];
+         float3 transVal = curTransTex.Load(int3(pix, 0)).xyz * expCur.x;
+ 
+         if (blendFactor > 0.0f)
+         {
++            Texture2D<float4> prevTransTex = ResourceDescriptorHeap[min(tab1_384.y, NULL_VIEW_SLOT)];
+             float4 gTR = prevTransTex.GatherRed(s1, gatherUV);
+             float4 gTG = prevTransTex.GatherGreen(s1, gatherUV);
+             float4 gTB = prevTransTex.GatherBlue(s1, gatherUV);
+@@ -545,12 +550,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
+ 
+     if (packSpecFlag != 0u)
+     {
+-        RWTexture2D<float4> outSpecP = uavTab1_640;
++        RWTexture2D<float4> outSpecP = ResourceDescriptorHeap[min(tab1_640.x, NULL_VIEW_SLOT)];
+         outSpecP[pix] = select(hasTrans, asfloat(pack_rgb9e5(transFinal)).xxxx, 0.0f);
+     }
+     else
+     {
+-        RWTexture2D<float4> outSpecU = uavTab1_672;
++        RWTexture2D<float4> outSpecU = ResourceDescriptorHeap[min(tab1_640.y, NULL_VIEW_SLOT)];
+         outSpecU[pix] = float4(transFinal, 0.0f);
+     }
+ 
+@@ -558,6 +563,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+     if (((pix.x | pix.y) & 1u) == 0u)
+     {
+         uint2 halfPix = pix >> 1u;
++        Texture2D<float4> curHalfTex = ResourceDescriptorHeap[min(tab1_384.x, NULL_VIEW_SLOT)];
+         uint cur16 = asuint(curHalfTex.Load(int3(halfPix, 0)).x);
+         float3 c = float3(
+             saturate((float)(cur16 & 63u) * 0.0158730168f),
+@@ -567,6 +573,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+         if ((saturate(prevUV.x) == prevUV.x) & (saturate(prevUV.y) == prevUV.y))
+         {
+             uint2 prevHalfPix = uint2(round(prevPixF * 0.5f));
++            Texture2D<float4> prevHalfTex = ResourceDescriptorHeap[min(tab1_256.z, NULL_VIEW_SLOT)];
+             uint prev16 = asuint(prevHalfTex.Load(int3(prevHalfPix, 0)).x);
+             float3 p = float3(
+                 saturate((float)(prev16 & 63u) * 0.0158730168f),
+@@ -580,7 +587,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
+         uint p2 = (uint)(31.0f * saturate(c.z));
+         uint packed16 = p0 | (p1 << 6u) | (p2 << 11u);
+ 
+-        RWTexture2D<float4> outHalfTex = uavTab1_832;
++        RWTexture2D<float4> outHalfTex = ResourceDescriptorHeap[min(tab1_768.z, NULL_VIEW_SLOT)];
+         outHalfTex[halfPix] = asfloat(packed16).xxxx;
+     }
+ }
+diff --git a/shaders/replace/34fb51b8a0312e82.compute.srvs b/shaders/replace/34fb51b8a0312e82.compute.srvs
+deleted file mode 100644
+index 7949b5f..0000000
+--- a/shaders/replace/34fb51b8a0312e82.compute.srvs
++++ /dev/null
+@@ -1,5 +0,0 @@
+-# Native root SRVs for 34fb51b8a0312e82 (shift <ud_dword>, then <t_reg> <table_slot> <entry> <max_bytes>)
+-shift 7
+-128 1 0 96
+-129 0 23 16
+-130 0 38 16
+diff --git a/shaders/replace/34fb51b8a0312e82.compute.tsrvs b/shaders/replace/34fb51b8a0312e82.compute.tsrvs
+deleted file mode 100644
+index bae5068..0000000
+--- a/shaders/replace/34fb51b8a0312e82.compute.tsrvs
++++ /dev/null
+@@ -1,21 +0,0 @@
+-# Tier-3 1-DWORD descriptor-table SRVs for 34fb51b8a0312e82 (t_reg table_root_slot entry shape)
+-0 0 86 tex2d
+-1 0 56 tex2d
+-2 1 2 tex2d
+-3 1 6 tex2d
+-4 1 15 tex2d
+-5 0 58 tex2d
+-6 0 65 tex2d
+-7 1 1 tex2d
+-8 1 14 tex2d
+-9 1 4 tex2d
+-10 1 9 tex2d
+-11 1 7 tex2d
+-12 1 8 tex2d
+-13 0 80 tex2d
+-14 1 11 tex2d
+-15 1 5 tex2d
+-16 1 3 tex2d
+-17 1 13 tex2d
+-18 1 12 tex2d
+-19 1 10 tex2d
+diff --git a/shaders/replace/34fb51b8a0312e82.compute.tuavs b/shaders/replace/34fb51b8a0312e82.compute.tuavs
+deleted file mode 100644
+index 2e467f5..0000000
+--- a/shaders/replace/34fb51b8a0312e82.compute.tuavs
++++ /dev/null
+@@ -1,12 +0,0 @@
+-# 1-DWORD descriptor-table texture UAVs for 34fb51b8a0312e82 (u_reg table_root_slot entry shape)
+-0 1 16 tex2d
+-1 1 17 tex2d
+-2 1 18 tex2d
+-3 1 19 tex2d
+-4 1 20 tex2d
+-5 1 21 tex2d
+-6 1 22 tex2d
+-7 1 23 tex2d
+-8 1 24 tex2d
+-9 1 25 tex2d
+-10 1 26 tex2d

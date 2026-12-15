@@ -16,7 +16,9 @@ UPSTREAM_TREE = "acc102448c6d19978b8bbe59bc1d5e19260d6329"
 BASE_SOURCE_TREE = "7a92ef713ef1a1cd76cfab22a9f2e56e48b29374"
 MESH_SOURCE_TREE = "65070d9cf7ba9f37d5cd71a2b8f752b469ff3ee2"
 POLARIS_SOURCE_TREE = "d00c95925c452f24a2ec8186acb5df80b2abd255"
-SOURCE_TREE = "d5011951d97752988543c23e83c9fd362f10cd19"
+PAGER_SOURCE_TREE = "d5011951d97752988543c23e83c9fd362f10cd19"
+SOURCE_TREE = "8db72912c17bb12d4bc05696463120996224b439"
+RENDER_PATCH_SHA256 = "1f6270aab345198b279dd64cc96ff7e086dc77aa0a96b311712fd11d570fc88f"
 PAGER_PATCH_SHA256 = "8e97a133fd02a5fcfd84b5aabb5a01154ba818f377a9b7231ff7ad5894603869"
 POLARIS_PATCH_SHA256 = "be4121a1d607d32ea742e1c8f317fbe2bbc92099ebffaf0ca0bedae5fae64051"
 MESH_PATCH_SHA256 = "d43a4cebb51962855badf89c994559130c8ffccd84bfa60f3ffc5c5ec97e42ae"
@@ -82,13 +84,21 @@ def main():
             git(stage, "apply", "--check", pager_patch)
             git(stage, "apply", "--index", pager_patch)
             tree = git(stage, "write-tree", capture=True).strip()
+            if tree != PAGER_SOURCE_TREE:
+                raise RuntimeError(f"pager tree differs: {tree}, expected {PAGER_SOURCE_TREE}")
+            render_patch = HERE / "vodka072_candidate" / "rdna1-rendering-regression.patch"
+            if hashlib.sha256(render_patch.read_bytes()).hexdigest() != RENDER_PATCH_SHA256:
+                raise SystemExit("rendering regression patch digest mismatch")
+            git(stage, "apply", "--check", render_patch)
+            git(stage, "apply", "--index", render_patch)
+            tree = git(stage, "write-tree", capture=True).strip()
             if tree != SOURCE_TREE:
                 raise RuntimeError(f"release candidate tree differs: {tree}, expected {SOURCE_TREE}")
             names = [n for n in git(stage, "ls-files", "-z", capture=True).split("\0") if n]
             files = {n: hashlib.sha256((stage / n).read_bytes()).hexdigest() for n in names}
             shutil.copytree(stage, out, ignore=shutil.ignore_patterns(".git"))
             ledger.parent.mkdir(parents=True, exist_ok=True)
-            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM, vodka_release_commit=UPSTREAM, upstream_tree=UPSTREAM_TREE, base_source_tree=BASE_SOURCE_TREE, mesh_patch_sha256=MESH_PATCH_SHA256, mesh_source_tree=MESH_SOURCE_TREE, polaris_patch_sha256=POLARIS_PATCH_SHA256, polaris_source_tree=POLARIS_SOURCE_TREE, pager_patch_sha256=PAGER_PATCH_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.7", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
+            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM, vodka_release_commit=UPSTREAM, upstream_tree=UPSTREAM_TREE, base_source_tree=BASE_SOURCE_TREE, mesh_patch_sha256=MESH_PATCH_SHA256, mesh_source_tree=MESH_SOURCE_TREE, polaris_patch_sha256=POLARIS_PATCH_SHA256, polaris_source_tree=POLARIS_SOURCE_TREE, pager_patch_sha256=PAGER_PATCH_SHA256, pager_source_tree=PAGER_SOURCE_TREE, render_patch_sha256=RENDER_PATCH_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.7", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
             print(f"Vodka 0.7.2 Legacy candidate: {tree} ({len(names)} tracked source files)")
         finally:
             git(repo, "worktree", "remove", "--force", stage)
