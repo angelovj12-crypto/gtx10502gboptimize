@@ -1,0 +1,655 @@
+diff --git a/crates/larp-gpu/src/barriers/legacy.rs b/crates/larp-gpu/src/barriers/legacy.rs
+index e4d3cfd..6f8e252 100644
+--- a/crates/larp-gpu/src/barriers/legacy.rs
++++ b/crates/larp-gpu/src/barriers/legacy.rs
+@@ -126,12 +126,17 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, globals: &[Global], textu
+ #[derive(Default)]
+ pub(crate) struct Buffers {
+     states: HashMap<usize, (ID3D12Resource, Option<D3D12_RESOURCE_STATES>)>,
++    compute: Option<bool>,
+ }
+ 
+-fn buffer_state(who: Who) -> D3D12_RESOURCE_STATES {
++fn buffer_state(who: Who, compute: bool) -> D3D12_RESOURCE_STATES {
+     match who {
+         Who::RootUav | Who::TableUav => D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+         Who::CopyDest => D3D12_RESOURCE_STATE_COPY_DEST,
++        _ if compute => D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
++            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
++            | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
++            | D3D12_RESOURCE_STATE_COPY_SOURCE,
+         _ => D3D12_RESOURCE_STATE_GENERIC_READ,
+     }
+ }
+@@ -139,6 +144,7 @@ fn buffer_state(who: Who) -> D3D12_RESOURCE_STATES {
+ impl Buffers {
+     pub(crate) fn clear(&mut self) {
+         self.states.clear();
++        self.compute = None;
+     }
+ 
+     pub(crate) fn use_buffer(&mut self, list: &ID3D12GraphicsCommandList, buffer: &ID3D12Resource, who: Who) -> bool {
+@@ -151,7 +157,8 @@ impl Buffers {
+             (buffer.clone(), track.then_some(D3D12_RESOURCE_STATE_COMMON))
+         });
+         let Some(old) = *stored else { return false };
+-        let next = buffer_state(who);
++        let compute = *self.compute.get_or_insert_with(|| unsafe { list.GetType() } == D3D12_COMMAND_LIST_TYPE_COMPUTE);
++        let next = buffer_state(who, compute);
+         if old != next {
+             unsafe { list.ResourceBarrier(&[crate::host::transition(buffer, old, next)]); }
+             *stored = Some(next);
+@@ -283,8 +290,19 @@ mod tests {
+         assert_eq!(subresources([u32::MAX, 0, 0, 0, 0, 0], [4, 3, 2]), [u32::MAX]);
+         assert_eq!(subresources([1, 2, 1, 2, 1, 1], [4, 3, 2]), [17, 18, 21, 22]);
+         assert!(subresources([24, 0, 0, 0, 0, 0], [4, 3, 2]).is_empty());
+-        assert_eq!(buffer_state(Who::RootUav), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+-        assert_eq!(buffer_state(Who::CopyDest), D3D12_RESOURCE_STATE_COPY_DEST);
+-        assert_eq!(buffer_state(Who::Indirect), D3D12_RESOURCE_STATE_GENERIC_READ);
++        assert_eq!(buffer_state(Who::RootUav, false), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        assert_eq!(buffer_state(Who::CopyDest, false), D3D12_RESOURCE_STATE_COPY_DEST);
++        assert_eq!(buffer_state(Who::Indirect, false), D3D12_RESOURCE_STATE_GENERIC_READ);
+     }
+ }
++
++#[test]
++fn compat_legacy_compute_buffer_read_states_are_legal() {
++    let read = buffer_state(Who::Indirect, true);
++    assert_eq!(read, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
++        | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
++        | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
++        | D3D12_RESOURCE_STATE_COPY_SOURCE);
++    assert_eq!(buffer_state(Who::RootUav, true), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++    assert_eq!(buffer_state(Who::CopyDest, true), D3D12_RESOURCE_STATE_COPY_DEST);
++}
+diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
+index 01f77eb..d6af767 100644
+--- a/crates/larp-gpu/src/cardmem.rs
++++ b/crates/larp-gpu/src/cardmem.rs
+@@ -385,6 +385,11 @@ fn card_pressure_limit(f: Figures, pct: u64) -> u32 {
+ }
+ 
+ static PEER_WAIT_US: AtomicU64 = AtomicU64::new(0);
++static PEER_SHARED_LEVEL: AtomicU64 = AtomicU64::new(0);
++
++pub(crate) fn shared_pressure() -> u64 {
++    PEER_SHARED_LEVEL.load(Relaxed)
++}
+ 
+ fn shared_level(previous: u64, budget: u64, used: u64) -> u64 {
+     if budget == 0 { return 0; }
+@@ -395,10 +400,9 @@ fn shared_level(previous: u64, budget: u64, used: u64) -> u64 {
+ }
+ 
+ pub(crate) fn peer_shared_sample(budget: u64, used: u64) {
+-    static LEVEL: AtomicU64 = AtomicU64::new(0);
+-    let old = LEVEL.load(Relaxed);
++    let old = PEER_SHARED_LEVEL.load(Relaxed);
+     let next = shared_level(old, budget, used);
+-    if old != next && LEVEL.compare_exchange(old, next, Relaxed, Relaxed).is_ok() {
++    if old != next && PEER_SHARED_LEVEL.compare_exchange(old, next, Relaxed, Relaxed).is_ok() {
+         tracing::info!(level = next, previous = old, budget_mb = budget >> 20, used_mb = used >> 20,
+             "WDDM non-local memory pressure (0 normal, 1 high, 2 critical)");
+     }
+diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
+index d21e6b6..caefafe 100644
+--- a/crates/larp-gpu/src/dlssfg.rs
++++ b/crates/larp-gpu/src/dlssfg.rs
+@@ -1342,6 +1342,10 @@ fn frame_generation_backpressure_waits_only_at_capacity() {
+ 
+ impl Presenting {
+     fn wait_value(&self, target: u64) {
++        if self.completed() >= target {
++            return;
++        }
++        let _noted = crate::stall::doing(crate::stall::Doing::FrameGenWait, target);
+         let until = Instant::now() + Duration::from_secs(10);
+         while self.completed() < target {
+             if Instant::now() >= until {
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index f7404fd..bcc4115 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Direct3D12::*;
+ use windows::Win32::Graphics::Dxgi::Common::*;
+ use windows::Win32::Graphics::Dxgi::*;
+ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+-use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
++use windows::Win32::System::Threading::CreateEventW;
+ 
+ use windows::Win32::UI::WindowsAndMessaging::*;
+ use windows::core::{Interface, PCWSTR, w};
+@@ -734,22 +734,33 @@ mod host_ram_tests {
+ /// shadows), scaled down
+ /// when free physical RAM is low. Never returns less than 2,000 ms.
+ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
++    ram_idle_ms_for(avail_phys, crate::cardmem::shared_pressure())
++}
++
++fn ram_idle_ms_for(avail_phys: Option<u64>, shared: u64) -> u64 {
+     const GIB: u64 = 1024 * 1024 * 1024;
+     const NORMAL_MS: u64 = 10_000;
+     const MODERATE_MS: u64 = 5_000;
+     const HIGH_MS: u64 = 2_000;
+-    let Some(avail) = avail_phys else {
+-        return NORMAL_MS;
+-    };
+-    if avail < 2 * GIB {
++    if shared >= 1 || avail_phys.is_some_and(|avail| avail < 2 * GIB) {
+         HIGH_MS
+-    } else if avail < 4 * GIB {
++    } else if avail_phys.is_some_and(|avail| avail < 4 * GIB) {
+         MODERATE_MS
+     } else {
+         NORMAL_MS
+     }
+ }
+ 
++#[test]
++fn compat_shared_pressure_shortens_only_idle_window_grace() {
++    assert_eq!(ram_idle_ms_for(Some(8 << 30), 0), 10_000);
++    assert_eq!(ram_idle_ms_for(Some(3 << 30), 0), 5_000);
++    assert_eq!(ram_idle_ms_for(Some(1 << 30), 0), 2_000);
++    assert_eq!(ram_idle_ms_for(None, 0), 10_000);
++    assert_eq!(ram_idle_ms_for(Some(8 << 30), 1), 2_000);
++    assert_eq!(ram_idle_ms_for(None, 2), 2_000);
++}
++
+ /// How many references are held on a host object (its COM count): ours
+ /// all, since the host's views and commands hold none. A buffer or texture
+ /// with one is held by its owner alone: no descriptor slot keeps it
+@@ -825,17 +836,18 @@ fn peer_upload_bucket(bytes: u64) -> Option<u64> {
+     (bytes != 0 && bytes <= PEER_UPLOAD_MAX).then(|| bytes.max(4096).next_power_of_two())
+ }
+ 
+-fn peer_upload_headroom(physical: Option<u64>, commit: Option<u64>, pressure: u32) -> bool {
++fn peer_upload_headroom(physical: Option<u64>, commit: Option<u64>, pressure: u32, shared: u64) -> bool {
+     physical.is_some_and(|n| n >= 2 * 1024_u64.pow(3))
+         && commit.is_some_and(|n| n >= 2 * 1024_u64.pow(3))
+         && pressure < 2
++        && shared == 0
+ }
+ 
+ fn peer_upload_sweep(now: u64) {
+     if !peer_upload_enabled() {
+         return;
+     }
+-    let room = peer_upload_headroom(available_physical_ram(), available_commit_headroom(), crate::cardmem::pressure_level());
++    let room = peer_upload_headroom(available_physical_ram(), available_commit_headroom(), crate::cardmem::pressure_level(), crate::cardmem::shared_pressure());
+     PEER_UPLOAD_ROOM.store(room, Ordering::Relaxed);
+     let removed = PEER_UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).trim(now, room);
+     drop(removed);
+@@ -877,10 +889,12 @@ fn peer_upload_pool_reuses_bounds_and_trims() {
+     assert_eq!(peer_upload_bucket(4097), Some(8192));
+     assert_eq!(peer_upload_bucket(PEER_UPLOAD_MAX), Some(PEER_UPLOAD_MAX));
+     assert_eq!(peer_upload_bucket(PEER_UPLOAD_MAX + 1), None);
+-    assert!(peer_upload_headroom(Some(3 << 30), Some(3 << 30), 0));
+-    assert!(!peer_upload_headroom(Some(1 << 30), Some(3 << 30), 0));
+-    assert!(!peer_upload_headroom(Some(3 << 30), None, 0));
+-    assert!(!peer_upload_headroom(Some(3 << 30), Some(3 << 30), 2));
++    assert!(peer_upload_headroom(Some(3 << 30), Some(3 << 30), 0, 0));
++    assert!(!peer_upload_headroom(Some(1 << 30), Some(3 << 30), 0, 0));
++    assert!(!peer_upload_headroom(Some(3 << 30), None, 0, 0));
++    assert!(!peer_upload_headroom(Some(3 << 30), Some(3 << 30), 2, 0));
++    assert!(!peer_upload_headroom(Some(3 << 30), Some(3 << 30), 0, 1));
++    assert!(!peer_upload_headroom(Some(3 << 30), Some(3 << 30), 0, 2));
+     let mut pool = PeerUploadPool::new();
+     for n in 0..4 {
+         assert!(pool.give(n, PEER_UPLOAD_MAX, 0).is_none());
+@@ -910,13 +924,15 @@ fn sweep() {
+     {
+         return;
+     }
++    let card_pressure = crate::cardmem::figures().is_some_and(|f| f.used >= f.target());
++    let shared_pressure = crate::cardmem::shared_pressure() >= 2;
+     peer_upload_sweep(now);
+     crate::pipeline::save_lists_soon();
+     crate::drivercache::start();
+     crate::shadow::let_go_idle();
+-    crate::heaps::trim_idle(crate::cardmem::figures().is_some_and(|f| f.used >= f.target()), false, now);
++    crate::heaps::trim_idle(card_pressure, shared_pressure, now);
+     let finished = finished();
+-    crate::shadow::trim_uploads(finished, now, false);
++    crate::shadow::trim_uploads(finished, now, shared_pressure);
+     crate::heapfeed::trim_uploads(finished, now);
+ }
+ 
+@@ -1538,7 +1554,7 @@ fn card_clock_held(clock: &'static CardClock, queue: usize) {
+         // SAFETY: a plain query; the fence and this thread's event.
+         unsafe {
+             if crate::fence::host_completed(fence) < value && fence.SetEventOnCompletion(value, event).is_ok() {
+-                WaitForSingleObject(event, INFINITE);
++                cardwait::wait_unbounded(event, "card clock");
+             }
+         }
+     };
+@@ -1600,7 +1616,7 @@ fn card_clock_watch(clock: &'static CardClock, queue: usize) {
+         // SAFETY: the clock's fence and this thread's event.
+         unsafe {
+             if clock.fences[queue].SetEventOnCompletion(target, event).is_ok() {
+-                WaitForSingleObject(event, INFINITE);
++                cardwait::wait_unbounded(event, "card clock");
+             }
+         }
+         seen = target;
+@@ -12702,18 +12718,7 @@ impl Host {
+                                 }
+                             }
+                         };
+-                        if cardwait::mode() != cardwait::Mode::Off {
+-                            cardwait::wait(self.event, "a synchronous submission", on_slow);
+-                        } else {
+-                            #[cfg(feature = "diagnostics")]
+-                            if WaitForSingleObject(self.event, 5000) == windows::Win32::Foundation::WAIT_TIMEOUT {
+-                                on_slow();
+-                                wait_long(self.event, "a host submission");
+-                                tracing::warn!(ms = started.elapsed().as_millis(), submission = this_submission, "host submission: finished after all");
+-                            }
+-                            #[cfg(not(feature = "diagnostics"))]
+-                            WaitForSingleObject(self.event, INFINITE);
+-                        }
++                        cardwait::wait(self.event, "a synchronous submission", on_slow);
+                         stood(started);
+                         working(true);
+                     }
+@@ -16228,60 +16233,12 @@ fn unfinished_flights() {
+     say_flights(&flights, "unfinished", 1, false);
+ }
+ 
+-/// Diagnostics: the rest of a wait for the card that already took long, in
+-/// 1 s slices; a removed host device ends the run here. With vkd3d-proton's
+-/// fault report or breadcrumbs on (`VKD3D_CONFIG=fault`, `breadcrumbs`) a
+-/// removed device's fences stay where they were (its `command.c`,
+-/// `d3d12_device_removed_unblocks_fences`), so the wait would never end.
+-#[cfg(feature = "diagnostics")]
+-fn wait_long(event: HANDLE, what: &str) {
+-    loop {
+-        // SAFETY: an event of ours.
+-        if unsafe { WaitForSingleObject(event, 1000) } != windows::Win32::Foundation::WAIT_TIMEOUT {
+-            return;
+-        }
+-        // SAFETY: a plain query.
+-        if let Some(host) = host()
+-            && unsafe { host.device.GetDeviceRemovedReason() }.is_err()
+-        {
+-            fail(format_args!("host GPU device removed while {what} waited for the card"));
+-        }
+-    }
+-}
+-
+-/// Waits for `event`, which the card sets at a fence value. With the
+-/// debugging aids, a wait of more than 10 s is said (once per wait, and
+-/// again when it ends): a title that stops making frames with no other
+-/// line then shows whether the card is what it waits for (a shader that
+-/// does not end, a fence nothing signals) or not; a removed device found
+-/// after that ends the run ([`wait_long`]).
+ fn wait_card(event: HANDLE, what: &'static str) {
+     let _noted = crate::stall::doing(crate::stall::Doing::CardWait, 0);
+-    if cardwait::mode() != cardwait::Mode::Off {
+-        cardwait::wait(event, what, || {
+-            #[cfg(feature = "diagnostics")]
+-            unfinished_flights();
+-        });
+-        return;
+-    }
+-    #[cfg(feature = "diagnostics")]
+-    {
+-        let started = std::time::Instant::now();
+-        // SAFETY: an event of ours.
+-        if unsafe { WaitForSingleObject(event, 10_000) } != windows::Win32::Foundation::WAIT_TIMEOUT {
+-            return;
+-        }
+-        tracing::warn!(what, "card wait: not ended after 10 s");
++    cardwait::wait(event, what, || {
++        #[cfg(feature = "diagnostics")]
+         unfinished_flights();
+-        wait_long(event, what);
+-        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "card wait: ended after all");
+-    }
+-    #[cfg(not(feature = "diagnostics"))]
+-    {
+-        let _ = what;
+-        // SAFETY: an event of ours.
+-        unsafe { WaitForSingleObject(event, INFINITE) };
+-    }
++    });
+ }
+ 
+ /// Reads title memory at `src` into `dst`; false if a page of it is not
+diff --git a/crates/larp-gpu/src/host/cardwait.rs b/crates/larp-gpu/src/host/cardwait.rs
+index 41bc6ea..a075e1e 100644
+--- a/crates/larp-gpu/src/host/cardwait.rs
++++ b/crates/larp-gpu/src/host/cardwait.rs
+@@ -1,8 +1,8 @@
+ use std::sync::OnceLock;
+ use std::time::{Duration, Instant};
+ 
+-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+-use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
++use windows::Win32::Foundation::{HANDLE, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT};
++use windows::Win32::System::Threading::WaitForSingleObject;
+ 
+ #[derive(Clone, Copy, PartialEq, Eq)]
+ pub(super) enum Mode {
+@@ -33,57 +33,68 @@ fn bound() -> Option<Duration> {
+     (seconds != 0).then(|| Duration::from_secs(seconds))
+ }
+ 
+-/// Waits in one-second slices so removal and a stuck GPU are recognized
+-/// before the title's own watchdog times out.
++fn wait_signaled(result: WAIT_EVENT) -> Result<bool, u32> {
++    match result {
++        WAIT_OBJECT_0 => Ok(true),
++        WAIT_TIMEOUT => Ok(false),
++        other => Err(other.0),
++    }
++}
++
++fn check_device(what: &str) {
++    if let Some(host) = super::host_if_initialized()
++        && let Err(error) = unsafe { host.device.GetDeviceRemovedReason() }
++    {
++        super::fail(format_args!("host GPU device removed while waiting for {what}: {error}"));
++    }
++}
++
++pub(super) fn wait_unbounded(event: HANDLE, what: &str) {
++    wait_in_mode(event, what, Mode::Off, || {});
++}
++
+ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
+-    let mode = mode();
++    wait_in_mode(event, what, mode(), on_slow);
++}
++
++fn wait_in_mode(event: HANDLE, what: &str, mode: Mode, on_slow: impl FnOnce()) {
+     let start = Instant::now();
+-    let bound = bound();
++    let bound = if mode == Mode::Watchdog { bound() } else { None };
+     let mut on_slow = Some(on_slow);
+     loop {
+-        let slice = if mode == Mode::Watchdog {
+-            1000
+-        } else {
+-            INFINITE
+-        };
+-        // SAFETY: the caller owns this event for the duration of the wait.
+-        let result = unsafe { WaitForSingleObject(event, slice) };
+-        if result == WAIT_OBJECT_0 {
+-            let elapsed = start.elapsed();
+-            if elapsed >= Duration::from_secs(1) {
++        let result = unsafe { WaitForSingleObject(event, 1000) };
++        let signaled = wait_signaled(result).unwrap_or_else(|code| {
++            super::fail(format_args!("card wait for {what} failed ({code:#x})"));
++        });
++        check_device(what);
++        let elapsed = start.elapsed();
++        if signaled {
++            if mode != Mode::Off && elapsed >= Duration::from_secs(1) {
+                 tracing::warn!(what, ms = elapsed.as_millis() as u64, "card wait ended");
+             }
+             return;
+         }
+-        if result != WAIT_TIMEOUT {
+-            super::fail(format_args!(
+-                "card wait for {what} failed ({:#x})",
+-                result.0
+-            ));
+-        }
+-        // SAFETY: a plain query on the live device.
+-        if let Some(host) = super::host()
+-            && unsafe { host.device.GetDeviceRemovedReason() }.is_err()
+-        {
+-            super::fail(format_args!(
+-                "host GPU device removed while waiting for {what}"
+-            ));
+-        }
+-        let elapsed = start.elapsed();
+         if bound.is_some_and(|bound| elapsed >= bound) {
+             let context = format!(
+                 "card wait for {what} exceeded LARP_CARD_WAIT_BOUND_S after {} s, submissions started {}, finished {}",
+-                elapsed.as_secs(),
+-                super::started(),
+-                super::finished(),
++                elapsed.as_secs(), super::started(), super::finished(),
+             );
+             crate::stall::say(&context);
+             super::fail(format_args!("{context}"));
+         }
+-        if elapsed >= Duration::from_secs(5)
++        if mode != Mode::Off && elapsed >= Duration::from_secs(5)
+             && let Some(on_slow) = on_slow.take()
+         {
+             on_slow();
+         }
+     }
+ }
++
++#[test]
++fn compat_wait_only_object_signals_completion() {
++    use windows::Win32::Foundation::WAIT_FAILED;
++    assert_eq!(wait_signaled(WAIT_OBJECT_0), Ok(true));
++    assert_eq!(wait_signaled(WAIT_TIMEOUT), Ok(false));
++    assert_eq!(wait_signaled(WAIT_FAILED), Err(WAIT_FAILED.0));
++    assert_eq!(wait_signaled(WAIT_EVENT(0x80)), Err(0x80));
++}
+diff --git a/crates/larp-gpu/src/list.rs b/crates/larp-gpu/src/list.rs
+index e10e93e..41bd131 100644
+--- a/crates/larp-gpu/src/list.rs
++++ b/crates/larp-gpu/src/list.rs
+@@ -1943,6 +1943,35 @@ extern "system" fn copy_texture_region_x(
+     copy_texture_region(this, dst, x, y, z, src, source_box);
+ }
+ 
++fn resolve_extent(width: u64, height: u32, shape: [u32; 3], sub: u32) -> Option<[u32; 2]> {
++    let [mips, slices, planes] = shape;
++    if width == 0 || height == 0 || mips == 0 || sub >= mips.checked_mul(slices)?.checked_mul(planes)? {
++        return None;
++    }
++    let level = sub % mips;
++    let width = u32::try_from(width.checked_shr(level).unwrap_or(0).max(1)).ok()?;
++    let height = height.checked_shr(level).unwrap_or(0).max(1);
++    (width <= i32::MAX as u32 && height <= i32::MAX as u32).then_some([width, height])
++}
++
++fn resolve_samples(dst: u32, src: u32) -> bool {
++    dst == 1 && src > 1
++}
++
++#[test]
++fn compat_resolve_uses_actual_mip_and_rejects_invalid_subresources() {
++    assert_eq!(resolve_extent(1024, 512, [5, 3, 1], 0), Some([1024, 512]));
++    assert_eq!(resolve_extent(1024, 512, [5, 3, 1], 7), Some([256, 128]));
++    assert_eq!(resolve_extent(1024, 512, [5, 3, 1], 14), Some([64, 32]));
++    assert_eq!(resolve_extent(1024, 512, [5, 3, 1], 15), None);
++    assert_eq!(resolve_extent(1, 1, [0, 3, 1], 0), None);
++    assert_eq!(resolve_extent(1, 1, [2, 1, 1], 1), Some([1, 1]));
++    assert_eq!(resolve_extent(u64::MAX, 1, [1, 1, 1], 0), None);
++    assert!(resolve_samples(1, 4));
++    assert!(!resolve_samples(1, 1));
++    assert!(!resolve_samples(4, 4));
++}
++
+ extern "system" fn resolve(
+     this: This,
+     dst: This,
+@@ -1954,13 +1983,13 @@ extern "system" fn resolve(
+     let _zone = larp_tracy::zone_fine!("list: resolve");
+     if let Some(list) = recording_host(this)
+         && let (Some(to), Some(from)) = (
+-            crate::resource::host_resource(dst),
+-            crate::resource::host_resource(src),
++            crate::resource::host_copy(dst),
++            crate::resource::host_copy(src),
+         )
+     {
+         use windows::Win32::Foundation::RECT;
+         use windows::Win32::Graphics::Direct3D12::{
+-            D3D12_RESOLVE_MODE_AVERAGE, ID3D12GraphicsCommandList1,
++            D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOLVE_MODE_AVERAGE, ID3D12GraphicsCommandList1,
+         };
+         use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+         use windows::core::Interface;
+@@ -1969,39 +1998,57 @@ extern "system" fn resolve(
+         if unlike(dst, src) {
+             return;
+         }
++        let (a, b) = unsafe { (to.texture.GetDesc(), from.texture.GetDesc()) };
++        let extents = resolve_extent(a.Width, a.Height, to.shape(), dst_sub)
++            .zip(resolve_extent(b.Width, b.Height, from.shape(), src_sub));
++        let Some((to_extent, from_extent)) = extents.filter(|_| {
++            a.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
++                && b.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
++                && resolve_samples(a.SampleDesc.Count, b.SampleDesc.Count)
++                && to.texture.as_raw() != from.texture.as_raw()
++        }) else {
++            static WARNED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++            if WARNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 8 {
++                tracing::warn!(?dst, ?src, dst_sub, src_sub,
++                    dst_samples = a.SampleDesc.Count, src_samples = b.SampleDesc.Count,
++                    dst_shape = ?to.shape(), src_shape = ?from.shape(),
++                    "resolve: invalid host resolve omitted");
++            }
++            return;
++        };
++        let list1 = if to_extent != from_extent {
++            match list.list.cast::<ID3D12GraphicsCommandList1>() {
++                Ok(list1) => Some(list1),
++                Err(e) => {
++                    tracing::warn!(%e, "resolve: host cannot resolve a clipped region");
++                    return;
++                }
++            }
++        } else {
++            None
++        };
++        let format = if crate::resource::stands_in(dst) { a.Format } else { DXGI_FORMAT(format as i32) };
+         uses(list, dst, RESOLVE_DEST);
+         uses(list, src, RESOLVE_SOURCE);
+         crate::texture::host_written(dst);
+         #[cfg(feature = "diagnostics")]
+-        list.note_op(|| format!("resolve {src:?} to {dst:?} format {format}"));
++        list.note_op(|| format!("resolve {src:?} to {dst:?} format {format:?}"));
+         list.note_gpu_work();
+         list.bump_indirect_epoch();
+-        // SAFETY: an open list and live textures; the region is inside both.
+         unsafe {
+-            let (a, b) = (to.GetDesc(), from.GetDesc());
+-            let format = if crate::resource::stands_in(dst) { a.Format } else { DXGI_FORMAT(format as i32) };
+-            if (a.Width, a.Height) == (b.Width, b.Height) {
+-                list.list
+-                    .ResolveSubresource(to, dst_sub, from, src_sub, format);
+-            } else if let Ok(list1) = list.list.cast::<ID3D12GraphicsCommandList1>() {
+-                // The console clips a larger source to the destination.
++            if let Some(list1) = list1 {
+                 let rect = RECT {
+                     left: 0,
+                     top: 0,
+-                    right: a.Width.min(b.Width) as i32,
+-                    bottom: a.Height.min(b.Height) as i32,
++                    right: to_extent[0].min(from_extent[0]) as i32,
++                    bottom: to_extent[1].min(from_extent[1]) as i32,
+                 };
+                 list1.ResolveSubresourceRegion(
+-                    to,
+-                    dst_sub,
+-                    0,
+-                    0,
+-                    from,
+-                    src_sub,
+-                    Some(&rect),
+-                    format,
+-                    D3D12_RESOLVE_MODE_AVERAGE,
++                    &to.texture, dst_sub, 0, 0, &from.texture, src_sub,
++                    Some(&rect), format, D3D12_RESOLVE_MODE_AVERAGE,
+                 );
++            } else {
++                list.list.ResolveSubresource(&to.texture, dst_sub, &from.texture, src_sub, format);
+             }
+         }
+     }
+diff --git a/crates/larp-gpu/src/list/thin.rs b/crates/larp-gpu/src/list/thin.rs
+index 193814c..09b02cc 100644
+--- a/crates/larp-gpu/src/list/thin.rs
++++ b/crates/larp-gpu/src/list/thin.rs
+@@ -1070,6 +1070,7 @@ impl Recording {
+             inner.progress_waiters += 1;
+         }
+         self.waiters.fetch_add(1, AcqRel);
++        let _noted = crate::stall::doing(crate::stall::Doing::ThinWait, 0);
+         let (mut inner, result) = self.moved.wait_timeout(inner, timeout).unwrap_or_else(|e| e.into_inner());
+         self.waiters.fetch_sub(1, Release);
+         if !whole {
+diff --git a/crates/larp-gpu/src/stall.rs b/crates/larp-gpu/src/stall.rs
+index b3a0714..d333af0 100644
+--- a/crates/larp-gpu/src/stall.rs
++++ b/crates/larp-gpu/src/stall.rs
+@@ -52,11 +52,13 @@ pub(crate) enum Doing {
+     PipelineWait,
+     /// Making a pipeline on this thread (a draw or dispatch waits for it).
+     PipelineMake,
++    ThinWait,
++    FrameGenWait,
+ }
+ 
+ impl Doing {
+     fn from(n: u32) -> Doing {
+-        const ALL: [Doing; 12] = [
++        const ALL: [Doing; 14] = [
+             Doing::Nothing,
+             Doing::Idle,
+             Doing::GuardsLock,
+@@ -69,6 +71,8 @@ impl Doing {
+             Doing::WideWait,
+             Doing::PipelineWait,
+             Doing::PipelineMake,
++            Doing::ThinWait,
++            Doing::FrameGenWait,
+         ];
+         ALL.get(n as usize).copied().unwrap_or(Doing::Nothing)
+     }
+@@ -177,6 +181,8 @@ fn zone(what: Doing) -> larp_tracy::Zone {
+         Doing::WideWait => at!("wait: the other threads' refresh jobs"),
+         Doing::PipelineWait => at!("pipeline: wait for another thread's"),
+         Doing::PipelineMake => at!("pipeline: make here"),
++        Doing::ThinWait => at!("wait: thin list translation"),
++        Doing::FrameGenWait => at!("wait: frame generation fence"),
+     })
+ }
+ 
+diff --git a/crates/larp-gpu/src/submitahead.rs b/crates/larp-gpu/src/submitahead.rs
+index 893d50f..d74564e 100644
+--- a/crates/larp-gpu/src/submitahead.rs
++++ b/crates/larp-gpu/src/submitahead.rs
+@@ -228,15 +228,28 @@ fn run(work: Work) {
+     }
+ }
+ 
++fn compat_submit_priority(logical: usize) -> i32 {
++    if logical <= 8 { 0 } else { 2 }
++}
++
++#[test]
++fn compat_submit_priority_avoids_starving_small_cpus() {
++    assert_eq!(compat_submit_priority(4), 0);
++    assert_eq!(compat_submit_priority(6), 0);
++    assert_eq!(compat_submit_priority(8), 0);
++    assert_eq!(compat_submit_priority(12), 2);
++}
++
+ /// Worker loop for `larp-submit-ahead`: executes queued calls in strict FIFO order.
+ fn worker() {
+     WORKER.set(true);
+     crate::host::frame_thread();
+-    // Match the title's submit thread priority so queued submissions are not delayed behind bulk workers.
+-    // SAFETY: GetCurrentThread returns a valid pseudo-handle for this thread.
++    let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
++    let priority = compat_submit_priority(logical);
+     unsafe {
+         use windows::Win32::System::Threading::*;
+-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
++        let level = if priority == 0 { THREAD_PRIORITY_NORMAL } else { THREAD_PRIORITY_HIGHEST };
++        let _ = SetThreadPriority(GetCurrentThread(), level);
+     }
+     loop {
+         let (work, at) = {

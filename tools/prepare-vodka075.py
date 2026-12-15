@@ -15,7 +15,9 @@ UPSTREAM = "926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf"
 UPSTREAM_TREE = "c7d1d185c47afc94601d5f23bf6a6912ceb64547"
 FIRST_SOURCE_TREE = "3c6343dbd3201cce9c3aa887fb53ac9f55be388b"
 CORE_SOURCE_TREE = "861589d6715d2fd7afb4ef7092015aafe98a5cee"
-SOURCE_TREE = "61047aef1eb4e3206f2894edab2e2f0ea10e7c72"
+PEER_SOURCE_TREE = "61047aef1eb4e3206f2894edab2e2f0ea10e7c72"
+SOURCE_TREE = "bfd78899020e3b4b88e103a49b2f33d49bdcf271"
+COMPAT_PATCH_SHA256 = "a712673d6b15045a7c96417391bdb07d4d7bee4cc1fce5764763bd91c17125d4"
 PEER_PATCH_SHA256 = "269ce6c82ee6eaa03549b8344dca7201a6ddb7eba290fa9168558f7bd9383e6f"
 CORE_PATCH_SHA256 = "cc98807d3c7a38164e84c4ef040c8929c7cb1950a04bfc50290563aaa1888fb6"
 CORE_PARTS = 3
@@ -45,6 +47,9 @@ def main():
     peer_patch = HERE / "vodka075_candidate" / "peer-diagnostics.patch"
     if hashlib.sha256(peer_patch.read_bytes()).hexdigest() != PEER_PATCH_SHA256:
         raise SystemExit("peer diagnostic patch digest mismatch")
+    compat_patch = HERE / "vodka075_candidate" / "compat-followup.patch"
+    if hashlib.sha256(compat_patch.read_bytes()).hexdigest() != COMPAT_PATCH_SHA256:
+        raise SystemExit("compatibility patch digest mismatch")
     with tempfile.TemporaryDirectory(prefix="vodka075-") as directory:
         stage = Path(directory) / "source"
         patch = Path(directory) / "legacy.patch"
@@ -73,13 +78,19 @@ def main():
             git(stage, "apply", peer_patch)
             git(stage, "add", "-A")
             tree = git(stage, "write-tree", capture=True).strip()
+            if tree != PEER_SOURCE_TREE:
+                raise RuntimeError(f"peer source tree differs: {tree}, expected {PEER_SOURCE_TREE}")
+            git(stage, "apply", "--check", compat_patch)
+            git(stage, "apply", compat_patch)
+            git(stage, "add", "-A")
+            tree = git(stage, "write-tree", capture=True).strip()
             if tree != SOURCE_TREE:
                 raise RuntimeError(f"release candidate tree differs: {tree}, expected {SOURCE_TREE}")
             names = [n for n in git(stage, "ls-files", "-z", capture=True).split("\0") if n]
             files = {n: hashlib.sha256((stage / n).read_bytes()).hexdigest() for n in names}
             shutil.copytree(stage, out, ignore=shutil.ignore_patterns(".git"))
             ledger.parent.mkdir(parents=True, exist_ok=True)
-            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM, vodka_release_commit=UPSTREAM, upstream_tree=UPSTREAM_TREE, legacy_base_commit="a6bac01298f471f584032acf21d64d14b9f74701", integration_patch_sha256=PATCH_SHA256, first_source_tree=FIRST_SOURCE_TREE, core_patch_sha256=CORE_PATCH_SHA256, core_source_tree=CORE_SOURCE_TREE, peer_patch_sha256=PEER_PATCH_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.7", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
+            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM, vodka_release_commit=UPSTREAM, upstream_tree=UPSTREAM_TREE, legacy_base_commit="a6bac01298f471f584032acf21d64d14b9f74701", integration_patch_sha256=PATCH_SHA256, first_source_tree=FIRST_SOURCE_TREE, core_patch_sha256=CORE_PATCH_SHA256, core_source_tree=CORE_SOURCE_TREE, peer_patch_sha256=PEER_PATCH_SHA256, peer_source_tree=PEER_SOURCE_TREE, compat_patch_sha256=COMPAT_PATCH_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.7", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
             print(f"Vodka 0.7.5 Legacy sync candidate: {tree} ({len(names)} tracked source files)")
         finally:
             git(repo, "worktree", "remove", "--force", stage)

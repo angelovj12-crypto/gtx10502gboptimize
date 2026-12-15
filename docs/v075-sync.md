@@ -1,6 +1,6 @@
 # Vodka 0.7.5 synchronization candidate
 
-This independent branch is based on Legacy candidate `a6bac01` and stock Vodka `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf` (0.7.5, 21 commits since 0.7.2). It does not advance `perf-comprehensive-dev` or the public release branch. The core integration tree is `861589d6715d2fd7afb4ef7092015aafe98a5cee` (1367 files). The community follow-up tree is `61047aef1eb4e3206f2894edab2e2f0ea10e7c72` (1368 files).
+This independent branch is based on Legacy candidate `a6bac01` and stock Vodka `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf` (0.7.5, 21 commits since 0.7.2). It does not advance `perf-comprehensive-dev` or the public release branch. The core integration tree is `861589d6715d2fd7afb4ef7092015aafe98a5cee` (1367 files). The community follow-up tree is `61047aef1eb4e3206f2894edab2e2f0ea10e7c72` (1368 files). The compatibility follow-up tree is `bfd78899020e3b4b88e103a49b2f33d49bdcf271` (1368 files).
 
 ## Synchronized
 
@@ -31,7 +31,7 @@ cd vodka-legacy
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
 python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate075.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 61047aef1eb4e3206f2894edab2e2f0ea10e7c72
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree bfd78899020e3b4b88e103a49b2f33d49bdcf271
 ```
 
 Compare against the validated 0.7.2 Legacy candidate `a6bac01` before switching hardware testing over. In particular, check the Issue #128 day/night and vehicle geometry, shader-cache warm and cold behavior, long driving, pressure and frame-time pacing. The branch contains source integration and a CI gate, not a tested public build.
@@ -46,3 +46,21 @@ Credit: [@65tiankehan](https://github.com/65tiankehan), [larp-gtx10xx source and
 - Software BVH traversal (3e0212b) is not enabled: bypassing all recognized ray sites on the newer architecture can change non-RT replacement/AS behavior. Dual heaps (5a–5e) crashed on the peer’s actual GTX 1060. The paging dry run is not actual paging; these experimental paths are not merged.
 
 The peer follow-up contains no shader source edits and changes neither default rendering nor heap reservations. Rebuilding the executable can change the existing warm-manifest executable identity. Its new Rust tests and the compact generator are included in native CI. Actual GPU validation is still required.
+
+
+## Compatibility follow-up: community comparisons
+
+No public release was created. The following are independently adapted changes, not cherry-picks. All cited compatibility forks are GPL-3.0-compatible:
+
+| Reference | Finding and decision |
+|---|---|
+| [vix0e0e/VIctory-LITE](https://github.com/vix0e0e/VIctory-LITE), [issue #4](https://github.com/vix0e0e/VIctory-LITE/issues/4) | Their post-scene OOM investigation uses WDDM non-local pressure and idle window reclamation. Legacy already normalizes placed SRV/UAV and resource description padding and already samples non-local pressure (80/88% with hysteresis), but the latter previously only logged. Connect it to idle upload pools and loose shadow windows; at critical pressure also trim empty host heaps and completed staging arenas. Existing reference/fence/idle checks remain required. Do not lower live texture resolution or shrink the title's descriptor capacity as part of this change. |
+| [bymsec/victory-rx580 technical notes](https://github.com/bymsec/victory-rx580/blob/main/rx580/NOTES.md), [RX5700XT-Larp's comparison](https://github.com/ahmedahah4/RX5700XT-Larp/blob/main/docs/oldwolf-v0.3.3-review.md) | On six-thread CPUs overly aggressive scheduling and undersized mesh output slots caused periodic missing geometry and stalls. Legacy already splits oversized emulated mesh dispatches and caps title priority on small CPUs. Its opt-in submit-ahead worker still used HIGHEST unconditionally; use NORMAL with at most eight available logical processors, retaining the former priority on larger pools. Do not adopt half-rate shadows, unverified skip lists or incompatible shader replacement descriptor layouts. |
+| [gabztoo/LumeGX-RDNA1](https://github.com/gabztoo/LumeGX-RDNA1), [ahmedahah4/RX5700XT-Larp](https://github.com/ahmedahah4/RX5700XT-Larp) | Measured RDNA1 nonuniform heap index hang. The existing AMD first-lane/no-live-quads defaults and guarded non-RT lighting are retained. No interior stencil-mask port yet: the peer's own tests did not establish the interior bit on character faces. |
+| [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) | Linux/Proton translation context: keep removal detection separate from successful fence completion. Legacy had unchecked fallback Win32 event waits. All host card waits now require WAIT_OBJECT_0; device removal is checked even in report/off modes. No new time limit is imposed in those modes. |
+
+Additional local defects addressed: the legacy buffer read state is restricted to compute-legal bits on compute lists; resolve validates host sample counts/subresource ranges and uses actual mip extents rather than base dimensions before recording (invalid host resolves are logged and omitted). Thin-list and frame-generation fence waits now report their own stall categories. The resolve guard can leave a destination unchanged when the title sends an invalid host resolve; the warning identifies the case for follow-up rather than claiming the image is correct.
+
+**Still open:** the exact cause of the Vega invalid command-list close (#142/#152), GTX 1070M stalls/removal (#137), RDNA1 descriptor overflow/lighting (#154), and night/geometry flicker (#158). Neither the 1M host heap nor its compact experimental layout covers every declared title slot; actual descriptor paging/binding coverage requires hardware validation and matching shader ABI. Do not increase the driver heap limit, disable the AMD pixel-shader workarounds, or change exposure defaults to mask these issues without measurements.
+
+Source replay/ledger verification succeeded locally for all 1368 files; memory lifecycle (8) and compact layout generator (2) tests passed. This environment does not contain Rust/MSVC or a physical GPU. Native Windows CI now includes the new `compat_` tests and the modified upload pool test, but those tests and actual GPU playback of this follow-up are not yet verified.
