@@ -16,7 +16,8 @@ Vodka Legacy translates mesh shader work into compute and raster passes for Dire
 ## Development branches
 
 - [`vodka-patch`](https://github.com/cgz12345/vodka-legacy/tree/vodka-patch) — public/default branch for release documentation and the historical replay path.
-- [`vodka-075-sync`](https://github.com/cgz12345/vodka-legacy/tree/vodka-075-sync) — **the only maintained development branch**, currently integrating upstream Vodka 0.7.5. Target new development PRs here; this is not the published v0.8.7 build.
+- [`vodka-075-sync`](https://github.com/cgz12345/vodka-legacy/tree/vodka-075-sync) — **the only active Vodka development branch**, currently integrating upstream Vodka 0.7.5. Target new Vodka development PRs here; this is not the published v0.8.7 build.
+- [`larp-patch`](https://github.com/cgz12345/vodka-legacy/tree/larp-patch) — preserved final LARP-based source, separate from ongoing Vodka work.
 
 [Archived branches and exact commit history](https://github.com/cgz12345/vodka-legacy/blob/vodka-075-sync/docs/branch-archive-20261216.md). Use release tags for reproducible builds.
 
@@ -172,7 +173,7 @@ The archived LARP and Vodka histories share [fd650bb](https://github.com/cgz1234
 | XeSS history | Vodka checks the input epoch, dimensions and flags. LARP also compares successive camera views and explicitly pauses FG on bypassed presents. |
 | Experimental features | LARP’s `LARP_FOCUS_MASK_CLEAR` switch has no corresponding Vodka implementation in this snapshot. |
 
-This comparison covers [Vodka 89c42a0](https://github.com/cgz12345/vodka-legacy/tree/89c42a0f62caa8344e1198f1013e0280325234fe) and [LARP 5c6e555](https://github.com/cgz12345/vodka-legacy/tree/5c6e555727f5498162c2dcab062aa4115c869f1c). The archived LARP branch includes development work beyond the v0.7.0 download.
+This comparison covers [Vodka 89c42a0](https://github.com/cgz12345/vodka-legacy/tree/89c42a0f62caa8344e1198f1013e0280325234fe) and [LARP 5c6e555](https://github.com/cgz12345/vodka-legacy/tree/5c6e555727f5498162c2dcab062aa4115c869f1c). The preserved LARP branch includes development work beyond the v0.7.0 download.
 
 ### Build from source
 
