@@ -7,6 +7,8 @@ on:
       - 'tools/prepare-vodka075.py'
       - 'tools/vodka075_candidate/**'
       - '.github/workflows/vodka-075-sync.yml'
+      - 'tools/build-compact-views.py'
+      - 'tools/test-build-compact-views.py'
       - 'tools/memory-lifecycle.py'
       - 'tools/test-memory-lifecycle.py'
       - 'tools/verify-vodka071-deployment.py'
@@ -34,9 +36,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate075.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 861589d6715d2fd7afb4ef7092015aafe98a5cee
-      - name: Memory lifecycle tests
-        run: python tools/test-memory-lifecycle.py
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 61047aef1eb4e3206f2894edab2e2f0ea10e7c72
+      - name: Memory lifecycle and compact layout generator tests
+        run: |
+          python tools/test-memory-lifecycle.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test-build-compact-views.py
       - name: Fetch SDK
         working-directory: vodka-candidate
         run: ./tools/fetch-ffx.ps1
@@ -92,6 +97,12 @@ jobs:
           cargo test --locked -p larp-gpu --lib host::group_plan_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib write_ranges::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib descriptor::demand::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pipeline::manifest::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib compact_view_layout_keeps_distinct_null_and_dynamic_regions
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib polaris_
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

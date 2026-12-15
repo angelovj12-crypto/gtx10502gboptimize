@@ -1,6 +1,6 @@
 # Vodka 0.7.5 synchronization candidate
 
-This independent branch is based on Legacy candidate `a6bac01` and stock Vodka `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf` (0.7.5, 21 commits since 0.7.2). It does not advance `perf-comprehensive-dev` or the public release branch. The integrated source tree is `861589d6715d2fd7afb4ef7092015aafe98a5cee`, with 1367 tracked files.
+This independent branch is based on Legacy candidate `a6bac01` and stock Vodka `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf` (0.7.5, 21 commits since 0.7.2). It does not advance `perf-comprehensive-dev` or the public release branch. The core integration tree is `861589d6715d2fd7afb4ef7092015aafe98a5cee` (1367 files). The community follow-up tree is `61047aef1eb4e3206f2894edab2e2f0ea10e7c72` (1368 files).
 
 ## Synchronized
 
@@ -31,7 +31,18 @@ cd vodka-legacy
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
 python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate075.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 861589d6715d2fd7afb4ef7092015aafe98a5cee
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 61047aef1eb4e3206f2894edab2e2f0ea10e7c72
 ```
 
 Compare against the validated 0.7.2 Legacy candidate `a6bac01` before switching hardware testing over. In particular, check the Issue #128 day/night and vehicle geometry, shader-cache warm and cold behavior, long driving, pressure and frame-time pacing. The branch contains source integration and a CI gate, not a tested public build.
+
+## Community contribution follow-up
+
+Credit: [@65tiankehan](https://github.com/65tiankehan), [larp-gtx10xx source and documented measurements at 47d541b](https://github.com/65tiankehan/larp-gtx10xx/blob/47d541b639d08ba740ecf2a35d1fb1156bb87a67/docs/fork.md), GPL-3.0-or-later.
+
+- [Warm manifest checkpoint (477d4fe)](https://github.com/65tiankehan/larp-gtx10xx/commit/477d4fe): keep Legacy's existing asynchronous startup and render-phase checkpoint; incorporate explicit disk-cache-disabled and missing-host messages. This avoids adding synchronous I/O.
+- [Descriptor reservations (d7c6288)](https://github.com/65tiankehan/larp-gtx10xx/commit/d7c6288): the fixed experimental 1M-slot compact profile already enlarges title capacity from 606,782 to 901,694 slots; preserve separate matching shader packs. It remains opt-in; no arbitrary reservation values or heap-limit override.
+- [Descriptor table demand (f40fe1c)](https://github.com/65tiankehan/larp-gtx10xx/commit/f40fe1c): adapt the peer's counters to the shared direct/thin state application point. Set `LARP_DESC_STATS=1` for a diagnostic run; normal frame reports log interval request counts, same-slot repeats without a refill, and distinct title base handles. The set is bounded to 65,536 distinct handles; `truncated=true` means a lower bound, not a precise working-set size. No raw addresses are written and the diagnostic does not change cache identity, heap layout, or bindings. Turn it off for performance benchmarks.
+- Software BVH traversal (3e0212b) is not enabled: bypassing all recognized ray sites on the newer architecture can change non-RT replacement/AS behavior. Dual heaps (5a–5e) crashed on the peer’s actual GTX 1060. The paging dry run is not actual paging; these experimental paths are not merged.
+
+The peer follow-up contains no shader source edits and changes neither default rendering nor heap reservations. Rebuilding the executable can change the existing warm-manifest executable identity. Its new Rust tests and the compact generator are included in native CI. Actual GPU validation is still required.

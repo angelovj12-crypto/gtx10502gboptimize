@@ -1,0 +1,194 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b55ff42..4a3abd2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -7,6 +7,7 @@
+ - Reduce redundant NoMesh root binding writes without changing dispatches.
+ - Adapt lucabae's PR #144 for Polaris graphics PSO compatibility; retain valid states and separate changed PSO cache keys.
+ - Preserve rafabots' PR #126 memory-log analysis improvements.
++- Adapt 65tiankehan's descriptor table demand instrumentation (opt-in) and warm-cache diagnostics; preserve the existing async checkpoint and experimental compact layout.
+ - Native build and real-card validation are required before publishing.
+ 
+ ## 0.8.6 - NoMesh integration of Vodka 0.7.1
+diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
+index c93af61..ef45975 100644
+--- a/crates/larp-gpu/src/descriptor.rs
++++ b/crates/larp-gpu/src/descriptor.rs
+@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
+ use crate::object::{self, DESCRIPTOR_HEAP, E_INVALIDARG, HRESULT, Iid, Object, Table, This, guid};
+ use crate::resource::{Memory, PAGEABLE_IIDS};
+ 
++pub(crate) mod demand;
+ mod entries;
+ pub(crate) mod host;
+ mod setnames;
+diff --git a/crates/larp-gpu/src/descriptor/demand.rs b/crates/larp-gpu/src/descriptor/demand.rs
+new file mode 100644
+index 0000000..c15983b
+--- /dev/null
++++ b/crates/larp-gpu/src/descriptor/demand.rs
+@@ -0,0 +1,98 @@
++use std::collections::HashSet;
++use std::sync::{Mutex, OnceLock};
++
++const MAX_DISTINCT: usize = 65_536;
++
++#[derive(Default)]
++struct Demand {
++    requests: u64,
++    repeats: u64,
++    handles: HashSet<u64>,
++    truncated: bool,
++}
++
++impl Demand {
++    fn observe(&mut self, handle: u64, repeated: bool, cap: usize) {
++        self.requests = self.requests.saturating_add(1);
++        self.repeats = self.repeats.saturating_add(u64::from(repeated));
++        if self.handles.len() < cap {
++            self.handles.insert(handle);
++        } else if !self.handles.contains(&handle) {
++            self.truncated = true;
++        }
++    }
++
++    fn drain(&mut self) -> (u64, u64, usize, bool) {
++        let snapshot = (self.requests, self.repeats, self.handles.len(), self.truncated);
++        self.requests = 0;
++        self.repeats = 0;
++        self.handles.clear();
++        self.truncated = false;
++        snapshot
++    }
++}
++
++fn enabled_for(value: Option<&str>) -> bool {
++    value.is_some_and(|value| value.trim() == "1")
++}
++
++fn enabled() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| enabled_for(std::env::var("LARP_DESC_STATS").ok().as_deref()))
++}
++
++fn stats() -> &'static Mutex<Demand> {
++    static STATS: OnceLock<Mutex<Demand>> = OnceLock::new();
++    STATS.get_or_init(|| Mutex::new(Demand::default()))
++}
++
++pub(crate) fn observe(handle: u64, repeated: bool) {
++    if enabled() {
++        stats().lock().unwrap_or_else(|e| e.into_inner()).observe(handle, repeated, MAX_DISTINCT);
++    }
++}
++
++pub(crate) fn report(frames: f64) {
++    if !enabled() {
++        return;
++    }
++    let (requests, repeated_without_refill, distinct_bases, truncated) =
++        stats().lock().unwrap_or_else(|e| e.into_inner()).drain();
++    tracing::info!(
++        frames,
++        requests,
++        repeated_without_refill,
++        distinct_bases,
++        truncated,
++        "title descriptor table demand (LARP_DESC_STATS)"
++    );
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn demand_is_bounded_and_intervals_do_not_mix() {
++        let mut d = Demand::default();
++        d.observe(10, false, 2);
++        d.observe(10, true, 2);
++        d.observe(20, false, 2);
++        d.observe(20, true, 2);
++        assert_eq!(d.handles.len(), 2);
++        assert!(!d.truncated);
++        d.observe(30, false, 2);
++        assert_eq!(d.drain(), (5, 2, 2, true));
++        assert_eq!(d.drain(), (0, 0, 0, false));
++        d.observe(30, false, 2);
++        assert_eq!(d.drain(), (1, 0, 1, false));
++    }
++
++    #[test]
++    fn demand_is_explicit_opt_in() {
++        for value in [None, Some(""), Some("0"), Some("on"), Some("garbage")] {
++            assert!(!enabled_for(value));
++        }
++        assert!(enabled_for(Some("1")));
++    }
++}
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index dc4785c..f6a7b16 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -4725,6 +4725,7 @@ impl State {
+             slots.resize_with(s + 1, SlotTable::default);
+         }
+         let at = &mut slots[s];
++        crate::descriptor::demand::observe(handle, at.used && at.table == handle && noted.is_none());
+         at.used = true;
+         if let Some(layout) = noted {
+             // Preserve an existing standing/prior transient list across
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 1a7a2ec..f7404fd 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -17257,6 +17257,7 @@ impl Meter {
+                 making = crate::pipeline::making(),
+             );
+             crate::cardzones::report();
++            crate::descriptor::demand::report(frames);
+             if let Some(report) = ON_EVERY_REPORT.get() {
+                 report();
+             }
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+index 7d4d261..90a1144 100644
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -175,6 +175,7 @@ const RUNTIME_ONLY: &[&str] = &[
+     "LARP_MESH_INDIRECT_SPLIT",
+     "LARP_BENCH_CSV",
+     "LARP_BENCH_CPU",
++    "LARP_DESC_STATS",
+     "LARP_CARD_MESH_PIPELINES",
+     "LARP_MESH_SCOPED_BARRIERS",
+     "LARP_MESH_ROOT_DELTA",
+@@ -372,7 +373,7 @@ pub(crate) fn load() {
+         return;
+     }
+     let Some(dir) = super::blobs::entries_dir() else {
+-        tracing::debug!("pipeline warm manifest: off, the pipelines' blobs are not kept on disk");
++        tracing::info!("pipeline warm manifest: off, the pipelines' blobs are not kept on disk");
+         return;
+     };
+     let began = std::time::Instant::now();
+@@ -746,7 +747,10 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
+     };
+     // Key the same active shadow variant as the pipeline workers. Without a
+     // selected adapter there is no reliable replacement identity to reuse.
+-    crate::host::host()?;
++    if crate::host::host().is_none() {
++        tracing::warn!("pipeline warm manifest: off, no selected host adapter");
++        return None;
++    }
+     let parts = Parts {
+         dir: dir.as_os_str().as_encoded_bytes().to_vec(),
+         exe,
+@@ -950,7 +954,7 @@ mod tests {
+             decode(&bytes, &changed.identity())
+         };
+         for key in [
+-            "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
++            "LARP_DESC_STATS", "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
+             "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
+             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
+             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
