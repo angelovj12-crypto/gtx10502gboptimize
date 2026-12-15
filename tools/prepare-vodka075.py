@@ -1,0 +1,63 @@
+import argparse
+import gzip
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from prepare_vodka_shaders import prepare
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+UPSTREAM = "926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf"
+UPSTREAM_TREE = "c7d1d185c47afc94601d5f23bf6a6912ceb64547"
+SOURCE_TREE = "3c6343dbd3201cce9c3aa887fb53ac9f55be388b"
+PATCH_SHA256 = "67d3746d9ce0372aa3eecf626aa0c086805cf04cc7e55194c4528d0c7e407c09"
+PARTS = 12
+
+def git(repo, *args, capture=False):
+    return subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-C", str(repo), *map(str, args)], check=True, stdout=subprocess.PIPE if capture else None, text=True, encoding="utf-8").stdout
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--vodka", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--ledger", type=Path, required=True)
+    args = parser.parse_args()
+    repo, out, ledger = map(Path.resolve, (args.vodka, args.out, args.ledger))
+    if out.exists():
+        raise SystemExit(f"destination already exists: {out}")
+    if git(repo, "rev-parse", f"{UPSTREAM}^{{tree}}", capture=True).strip() != UPSTREAM_TREE:
+        raise SystemExit("pinned upstream 0.7.5 tree mismatch")
+    packed = b"".join((HERE / "vodka075_candidate" / f"legacy.patch.gz.{i:02d}").read_bytes() for i in range(PARTS))
+    if hashlib.sha256(packed).hexdigest() != PATCH_SHA256:
+        raise SystemExit("candidate integration patch digest mismatch")
+    with tempfile.TemporaryDirectory(prefix="vodka075-") as directory:
+        stage = Path(directory) / "source"
+        patch = Path(directory) / "legacy.patch"
+        patch.write_bytes(gzip.decompress(packed))
+        git(repo, "worktree", "add", "--detach", stage, UPSTREAM)
+        try:
+            git(stage, "apply", "--check", patch)
+            git(stage, "apply", patch)
+            variants = stage / "shaders" / "nomesh-variants"
+            if variants.exists():
+                shutil.rmtree(variants)
+            prepare(stage, ROOT / "larp" / "shaders" / "replace")
+            git(stage, "add", "-A")
+            tree = git(stage, "write-tree", capture=True).strip()
+            if tree != SOURCE_TREE:
+                raise RuntimeError(f"release candidate tree differs: {tree}, expected {SOURCE_TREE}")
+            names = [n for n in git(stage, "ls-files", "-z", capture=True).split("\0") if n]
+            files = {n: hashlib.sha256((stage / n).read_bytes()).hexdigest() for n in names}
+            shutil.copytree(stage, out, ignore=shutil.ignore_patterns(".git"))
+            ledger.parent.mkdir(parents=True, exist_ok=True)
+            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM, vodka_release_commit=UPSTREAM, upstream_tree=UPSTREAM_TREE, legacy_base_commit="a6bac01298f471f584032acf21d64d14b9f74701", integration_patch_sha256=PATCH_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.7", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
+            print(f"Vodka 0.7.5 Legacy sync candidate: {tree} ({len(names)} tracked source files)")
+        finally:
+            git(repo, "worktree", "remove", "--force", stage)
+
+if __name__ == "__main__":
+    main()
