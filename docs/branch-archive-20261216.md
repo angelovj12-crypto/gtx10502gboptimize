@@ -1,8 +1,8 @@
 # Branch archive — 2026-12-16
 
-The repository has one maintained development branch, [`vodka-075-sync`](https://github.com/cgz12345/vodka-legacy/tree/vodka-075-sync), and one public/default branch, [`vodka-patch`](https://github.com/cgz12345/vodka-legacy/tree/vodka-patch). Submit new development PRs against `vodka-075-sync`. Use version tags to reproduce release builds. Do not recreate retired long-lived branches for normal work.
+The repository has one active Vodka development branch, [`vodka-075-sync`](https://github.com/cgz12345/vodka-legacy/tree/vodka-075-sync), one public/default branch, [`vodka-patch`](https://github.com/cgz12345/vodka-legacy/tree/vodka-patch). The final LARP source remains on [`larp-patch`](https://github.com/cgz12345/vodka-legacy/tree/larp-patch), restored to its exact archived commit at the maintainer's request. Submit new Vodka development PRs against `vodka-075-sync`. Use version tags to reproduce release builds. Do not recreate retired long-lived branches for normal work.
 
-The former branches below were archived at their exact final commits before deletion. Each lightweight tag preserves the original commit history and author attribution; no experimental commits were indiscriminately merged into the active codebase. Historical work may be inspected or selectively ported after review.
+The branches below were archived at their exact final commits before deletion. The `larp-patch` branch has since been restored unchanged; its archive tag remains available. Each lightweight tag preserves the original commit history and author attribution; no experimental commits were indiscriminately merged into the active codebase. Historical work may be inspected or selectively ported after review.
 
 | Former branch | Archive tag | Final commit |
 | --- | --- | --- |
