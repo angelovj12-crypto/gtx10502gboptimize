@@ -14,7 +14,9 @@ ROOT = HERE.parent
 UPSTREAM = "eeb86aeed707beb080e1be68b2aec411ac8d9cbd"
 UPSTREAM_TREE = "acc102448c6d19978b8bbe59bc1d5e19260d6329"
 BASE_SOURCE_TREE = "7a92ef713ef1a1cd76cfab22a9f2e56e48b29374"
-SOURCE_TREE = "65070d9cf7ba9f37d5cd71a2b8f752b469ff3ee2"
+MESH_SOURCE_TREE = "65070d9cf7ba9f37d5cd71a2b8f752b469ff3ee2"
+SOURCE_TREE = "876151704816b1a49e1d1b4c45e6a9fb8bfb2f31"
+POLARIS_PATCH_SHA256 = "ca71ce15dd38b7b831b6c2fca52a7100a9340bcb549861f814f774bf616c6d7a"
 MESH_PATCH_SHA256 = "d43a4cebb51962855badf89c994559130c8ffccd84bfa60f3ffc5c5ec97e42ae"
 PATCH_SHA256 = "b29d95b058b37828a8ba01430203d09b17980661c9dcf323635e8ac4003b7189"
 PARTS = 10
@@ -39,6 +41,9 @@ def main():
     mesh_packed = (HERE / "vodka072_candidate" / "mesh-recording-opt.patch.gz").read_bytes()
     if hashlib.sha256(mesh_packed).hexdigest() != MESH_PATCH_SHA256:
         raise SystemExit("mesh recording optimization patch digest mismatch")
+    polaris_packed = (HERE / "vodka072_candidate" / "polaris-pso-cache-fix.patch.gz").read_bytes()
+    if hashlib.sha256(polaris_packed).hexdigest() != POLARIS_PATCH_SHA256:
+        raise SystemExit("Polaris compatibility patch digest mismatch")
     with tempfile.TemporaryDirectory(prefix="vodka072-") as directory:
         stage = Path(directory) / "source"
         patch = Path(directory) / "legacy.patch"
@@ -60,13 +65,20 @@ def main():
             git(stage, "apply", "--check", mesh_patch)
             git(stage, "apply", "--index", mesh_patch)
             tree = git(stage, "write-tree", capture=True).strip()
+            if tree != MESH_SOURCE_TREE:
+                raise RuntimeError(f"optimized tree differs: {tree}, expected {MESH_SOURCE_TREE}")
+            polaris_patch = Path(directory) / "polaris-pso-cache-fix.patch"
+            polaris_patch.write_bytes(gzip.decompress(polaris_packed))
+            git(stage, "apply", "--check", polaris_patch)
+            git(stage, "apply", "--index", polaris_patch)
+            tree = git(stage, "write-tree", capture=True).strip()
             if tree != SOURCE_TREE:
-                raise RuntimeError(f"optimized tree differs: {tree}, expected {SOURCE_TREE}")
+                raise RuntimeError(f"release candidate tree differs: {tree}, expected {SOURCE_TREE}")
             names = [n for n in git(stage, "ls-files", "-z", capture=True).split("\0") if n]
             files = {n: hashlib.sha256((stage / n).read_bytes()).hexdigest() for n in names}
             shutil.copytree(stage, out, ignore=shutil.ignore_patterns(".git"))
             ledger.parent.mkdir(parents=True, exist_ok=True)
-            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM, vodka_release_commit=UPSTREAM, upstream_tree=UPSTREAM_TREE, base_source_tree=BASE_SOURCE_TREE, mesh_patch_sha256=MESH_PATCH_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.6", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
+            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM, vodka_release_commit=UPSTREAM, upstream_tree=UPSTREAM_TREE, base_source_tree=BASE_SOURCE_TREE, mesh_patch_sha256=MESH_PATCH_SHA256, mesh_source_tree=MESH_SOURCE_TREE, polaris_patch_sha256=POLARIS_PATCH_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.7", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
             print(f"Vodka 0.7.2 Legacy candidate: {tree} ({len(names)} tracked source files)")
         finally:
             git(repo, "worktree", "remove", "--force", stage)

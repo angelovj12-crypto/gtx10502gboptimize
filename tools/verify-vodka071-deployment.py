@@ -3,7 +3,7 @@ import hashlib
 import re
 from pathlib import Path
 
-SHADER = re.compile(r"[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(hlsl|views|interface)")
+SHADER = re.compile(r"[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(hlsl|views|interface|cbvs|srvs|tsrvs|tuavs)")
 SHADOW = "191ecaed66eea3b1.compute"
 VARIANTS = ("heap-2097152", "no-ray", "no-ray/heap-2097152")
 
@@ -49,7 +49,7 @@ def verify(source, deployment, compiled=None):
             if not reference.is_file() or digest(path) != digest(reference):
                 errors.append(f"differs from fresh build {name}")
     for path in deployment.rglob("*"):
-        if path.is_file() and path.suffix in (".dxil", ".views", ".interface"):
+        if path.is_file() and path.suffix in (".dxil", ".views", ".interface", ".cbvs", ".srvs", ".tsrvs", ".tuavs"):
             relative = path.relative_to(deployment).as_posix()
             if relative not in entries:
                 errors.append(f"unexpected {relative}")
@@ -69,3 +69,4 @@ if __name__ == "__main__":
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Shader deployment verification failed:\n{error}\n")
     print(f"Verified {total} shader files, {dxil} DXIL containers")
+

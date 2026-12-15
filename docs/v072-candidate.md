@@ -1,6 +1,6 @@
 # Vodka 0.7.2 Legacy integration candidate
 
-This is a development-only source candidate pinned to upstream Vodka 0.7.2 (`eeb86aeed707beb080e1be68b2aec411ac8d9cbd`). It is not a release and does not replace the existing 0.7.1-based stability build or change the Legacy version (0.8.6).
+This is a development-only source candidate pinned to upstream Vodka 0.7.2 (`eeb86aeed707beb080e1be68b2aec411ac8d9cbd`). It is not a release and does not replace the existing 0.7.1-based stability build or publish 0.8.7. The candidate launcher is versioned 0.8.7, but the public release remains 0.8.6.
 
 ## Reproduce
 
@@ -8,10 +8,10 @@ This is a development-only source candidate pinned to upstream Vodka 0.7.2 (`eeb
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git eeb86aeed707beb080e1be68b2aec411ac8d9cbd:refs/heads/vodka072
 python tools/prepare-vodka072.py --vodka vodka-base --out vodka-candidate --ledger candidate072.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree 65070d9cf7ba9f37d5cd71a2b8f752b469ff3ee2
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate072.json --expected-tree 876151704816b1a49e1d1b4c45e6a9fb8bfb2f31
 ```
 
-The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, pins the final Git tree, and writes hashes of all 1362 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
+The generator checks the upstream tree and compressed patch digest, regenerates the wide/no-ray compatibility variants, checks the base integration tree, applies the separately hashed mesh recording optimization patch, applies the hashed Polaris compatibility patch, pins the final Git tree, and writes hashes of all 1362 tracked files. Only source integration patches are stored; no executable, driver, SDK, shader binary or game dump is distributed.
 
 ## Integration decisions
 
@@ -35,3 +35,15 @@ The generator checks the upstream tree and compressed patch digest, regenerates 
 - No actual GTX 1070M, RX 5700 XT, Tesla V100, or Windows gameplay soak has been performed for this candidate. Neither issue #135 nor #137 is claimed resolved. Shader heap request values still cannot prove driver-effective heap size.
 
 See [memory stability](v072-memory-stability.md) for the separately verified targeted backport.
+
+
+## 0.8.7 preparation: PR integration
+
+- [PR #144](https://github.com/cgz12345/vodka-legacy/pull/144) by lucabae: ported the PSO compatibility fix to 0.7.2 instead of merging the older branch. Only reject confirmed unsupported conservative raster/blend states; keep legal forced sample counts with single-sample color targets. Preserve unknown feature queries, limit sampler changes to AMD (with a legacy-tier fallback for older runtimes), key caches by the precise changed target mask, and support depth bounds in all emulated mesh graphics PSO variants. The extra experimental PSO probes from the original PR are not used; bounded state diagnostics avoid redundant driver compilation.
+- [PR #126](https://github.com/cgz12345/vodka-legacy/pull/126) by rafabots: the session parser and tests were already incorporated into the newer memory-lifecycle tool; keep the newer code rather than overwrite it.
+- Fix stale VSH5 test assertion (the cache remains VSH6), remove a duplicate test attribute, and use the checked-in pnpm lockfile in candidate CI.
+- Set all four launcher package versions to 0.8.7. This is a candidate artifact, not automatic release.
+- Windows-target GPU diagnostics and test code type check passed with the same isolated native/SDK build stubs, and all 8 memory-lifecycle Python tests passed. The updated candidate still requires native Windows CI and real gameplay; the PR author's RX 580 2048SP tests were on the earlier branch, not this exact source tree.
+- Final source tree: `876151704816b1a49e1d1b4c45e6a9fb8bfb2f31`.
+
+Native validation also builds matching driver runtime and launcher executables, verifies build IDs, checks all 294 deployed shader files (208 DXIL containers and 16 promoted-binding sidecars), and creates an Actions artifact with a ZIP checksum. No release or tag is created. The deployment check and all source hashes were reproduced locally using the exact pinned upstream tree.
