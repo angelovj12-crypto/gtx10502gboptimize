@@ -1,0 +1,132 @@
+name: Publish verified Vodka Legacy v0.8.8
+on:
+  push:
+    branches: [vodka-dev]
+    paths: ['.github/workflows/publish-v088-2739c1f.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: legacy-v088-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: 2739c1f96376c682aea6814d178b7a285cce7163
+      RUN_ID: '49813440001'
+      ARTIFACT_ID: '17008543660'
+      ARTIFACT_NAME: vodka-nomesh-v0.8.8-v076-sync-win64
+      ARTIFACT_DIGEST: sha256:b902d9d36bfeedf6cfadf02a57a00436f21e55584cffb1bf3b11ab54d4b6c4d1
+      SOURCE_TREE: afb2758358de1e55bb12284484bfd3d0a811c8c9
+      UPSTREAM: 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc
+    steps:
+      - name: Confirm successful CI and pinned artifact
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = cgz12345/vodka-legacy
+          test "$GITHUB_REF" = refs/heads/vodka-dev
+          if gh release view v0.8.8 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'v0.8.8 already exists; refusing to overwrite'
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          python - <<'PY'
+          import json, os
+          r = json.load(open("run.json"))
+          a = json.load(open("artifact.json"))
+          assert r["id"] == int(os.environ["RUN_ID"])
+          assert r["head_sha"] == os.environ["TARGET"]
+          assert r["status"] == "completed" and r["conclusion"] == "success"
+          assert a["id"] == int(os.environ["ARTIFACT_ID"])
+          assert a["name"] == os.environ["ARTIFACT_NAME"] and not a["expired"]
+          assert a["digest"] == os.environ["ARTIFACT_DIGEST"]
+          assert a["workflow_run"]["id"] == r["id"]
+          assert a["workflow_run"]["head_sha"] == os.environ["TARGET"]
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          printf '%s  artifact.zip\n' "${ARTIFACT_DIGEST#sha256:}" | sha256sum -c -
+          mkdir original
+          unzip -q artifact.zip -d original
+      - name: Validate and stage exact candidate
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re, shutil, zipfile
+          src = pathlib.Path("original")
+          old = "vodka-nomesh-v0.8.8-v076-sync-win64.zip"
+          new = "vodka-nomesh-v0.8.8-win64.zip"
+          assert {p.name for p in src.iterdir()} == {old, "SHA256SUMS.txt"}
+          match = re.fullmatch(r"([0-9a-f]{64})\s+" + re.escape(old), (src/"SHA256SUMS.txt").read_text(encoding="utf-8-sig").strip())
+          assert match
+          with (src/old).open("rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest() == match.group(1)
+          with zipfile.ZipFile(src/old) as z:
+              assert z.testzip() is None
+              def read(n):
+                  return z.read(n).decode("utf-8-sig").strip()
+              assert read("BUILD-COMMIT.txt") == os.environ["TARGET"]
+              build_id = read("BUILD-ID.txt")
+              assert re.fullmatch(os.environ["TARGET"][:12] + r"-\d{14}", build_id)
+              assert read("VERSION.txt") == "0.8.8-vodka076-sync"
+              ledger = json.loads(read("SOURCE-LEDGER.json"))
+              assert ledger["source_tree"] == os.environ["SOURCE_TREE"]
+              assert ledger["vodka_commit"] == os.environ["UPSTREAM"]
+              assert ledger["release_version"] == "0.8.8"
+              assert ledger["candidate"] is True and ledger["production_ready"] is False
+              for n in ("vodka.exe","vodka-launcher.exe"):
+                  ids = set(re.findall(rb"VODKA-BUILD-ID:([0-9a-f]{12}-\d{14});", z.read(n)))
+                  assert ids == {build_id.encode()}, (n, ids)
+              for n in ("D3D12/D3D12Core.dll","xess/libxess.dll","xess/libxess_fg.dll","fsr/amd_fidelityfx_loader_dx12.dll","fsr/amd_fidelityfx_framegeneration_dx12.dll","SDL3.dll"):
+                  assert n in z.namelist(), n
+          out=pathlib.Path("dist")
+          out.mkdir()
+          shutil.copyfile(src/old,out/new)
+          with (out/new).open("rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest() == match.group(1)
+          (out/"SHA256SUMS.txt").write_text(f"{match.group(1)}  {new}\n")
+          print("Verified build",build_id,"SHA-256",match.group(1))
+          PY
+      - name: Create release draft, verify assets, then publish
+        run: |
+          set -euo pipefail
+          cat > RELEASE-NOTES.md <<'EOF'
+          ## Vodka Legacy v0.8.8 — Vodka 0.7.6 integration
+          
+          This is the exact verified Windows x64 build from [2739c1f](https://github.com/cgz12345/vodka-legacy/commit/2739c1f96376c682aea6814d178b7a285cce7163), with [successful Windows CI](https://github.com/cgz12345/vodka-legacy/actions/runs/49813440001). The release is independent of stock Vodka.
+          
+          ### Changes
+          - Synchronized upstream Vodka 0.7.3–0.7.6, including CPU preparation, frame pacing, streaming, pipeline/driver caching, input, audio, HDR and launcher improvements.
+          - Retained Legacy Mesh emulation, non-RT and no-barycentrics compatibility, cross-queue safeguards, and older-GPU shader paths.
+          - Added narrow AMD non-DXR ScreenProbes binding compatibility and targeted sun/terrain math and shoreline alias handling. Improved memory pressure, idle resource reclamation and XeSS FG budget accounting.
+          - Fixed Legacy buffer-copy state transitions, scratch selection by actual resource identity and indexed-buffer state tracking. Expanded WARP and runtime checks.
+          - Updated the launcher and its dependency lock, improved GPU detection and configuration-fit guidance.
+          
+          ### Status and known issues
+          - Native Windows shader/runtime regression tests, launcher checks, release builds and package integrity passed.
+          - A [preliminary RX 5700 XT report on this exact commit](https://github.com/cgz12345/vodka-legacy/issues/101) found no clear severe persistent FPS degradation in a short warm-cache session; it does not establish a long-session fix.
+          - Long-session performance, stuttering, crashes, indoor overexposure, chrome/light flickering, terrain, phone/UI, and some frame-generation artifacts may still occur. AMD/Vega/Polaris and low-VRAM GPUs remain work in progress.
+          - Please use whichever version works best for your hardware. There is no need to repeat tests, reproduce crashes, rebuild shaders repeatedly, or spend your time collecting additional logs on our behalf. Existing reports are valuable; we will investigate them on the development side as time permits.
+          
+          Thank you to all contributors and testers, including @azazellovip, @lucabae, @rafabots, @65tiankehan and everyone who shared logs or code. Extract the ZIP to a separate directory, keep your previous working build/saves, and do not mix executables and shader packs. Keep AMD defaults. A fresh shader cache may initially cause stuttering.
+          
+          Build source and additional technical notes: [vodka-dev](https://github.com/cgz12345/vodka-legacy/tree/vodka-dev) · [integration notes](https://github.com/cgz12345/vodka-legacy/blob/2739c1f96376c682aea6814d178b7a285cce7163/docs/v075-sync.md).
+          EOF
+          gh release create v0.8.8 --repo "$GITHUB_REPOSITORY" --target "$TARGET" --draft --prerelease --latest=false --title "Vodka Legacy v0.8.8 — Vodka 0.7.6 integration" --notes-file RELEASE-NOTES.md dist/vodka-nomesh-v0.8.8-win64.zip dist/SHA256SUMS.txt
+          gh release view v0.8.8 --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease,targetCommitish,tagName > draft.json
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          j=json.load(open("draft.json"))
+          assert j["isDraft"] and j["isPrerelease"] and j["tagName"]=="v0.8.8"
+          assert j["targetCommitish"]==os.environ["TARGET"]
+          assets={a["name"]:a for a in j["assets"]}
+          assert set(assets)=={"vodka-nomesh-v0.8.8-win64.zip","SHA256SUMS.txt"}
+          for n,a in assets.items():
+              p=pathlib.Path("dist")/n
+              assert a["size"]==p.stat().st_size
+          PY
+          gh release edit v0.8.8 --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view v0.8.8 --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease,tagName
