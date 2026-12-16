@@ -32,7 +32,7 @@ git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc:refs/heads/vodka076
 python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate076.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree 8f9775c975c061a0b8cc63c0181826f417ff1d4f
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree 04c841bc9462eb133e8b15f70896f915d4a452c8
 ```
 
 Compare against the validated 0.7.2 Legacy candidate `a6bac01` before switching hardware testing over. In particular, check the Issue #128 day/night and vehicle geometry, shader-cache warm and cold behavior, long driving, pressure and frame-time pacing. The branch contains source integration and a CI gate, not a tested public build.
@@ -97,3 +97,8 @@ Native CI includes the new exact compute guard, shoreline alias, XeSS budget and
 - Standard `LARP_CARD_TIMES=1` now also reports RT update decisions separately (compatible, ordinarily incompatible, rebuilt by experiment, retained because capacity was insufficient), before final recording checks. Compare actual GPU timings and refusal counters too. No diagnostic build is necessary for these additional decision counts.
 - Test on RX 5600 XT: same save, 720p FSR Balanced, no FG, uniform warm cache, compare candidate default versus `LARP_SCREEN_PROBE_LEAN=0`, at least 3 starts each. Check isolated direct/indirect GPU time, dispatch groups, FPS, light quality, missing descriptors and resource pressure. RX 6600 XT: replay 3+ fast and slow sessions, then repeat with `LARP_AMD_RT_REBUILD=1` and check refusal counts, selected rebuilds, RT build time and isolated compute cost. Do not infer success from a single fast session.
 - Source tree after the follow-up: `8f9775c975c061a0b8cc63c0181826f417ff1d4f`. Isolated Windows-target Rust type checking (including diagnostics/replay; native build/link scripts stubbed only in the local checking copy) and three extracted pure policy tests passed. CI runs the actual Rust unit tests. Neither AMD hardware nor GPU performance recovery has been verified.
+
+
+## Launcher lock correction
+
+Windows CI [run 49710187112](https://github.com/cgz12345/vodka-legacy/actions/runs/49710187112) passed shader tests, runtime checks, runtime regressions, all 205 launcher JS tests and frontend build, then failed Rust dependency resolution: the version-label update inadvertently changed the unrelated `core-foundation-sys` entry from 0.8.7 to unavailable 0.8.8 while leaving its 0.8.7 checksum. Restore the upstream 0.7.6 lock entry, preserve our launcher version 0.8.8, and check the full launcher lock is identical to upstream except the local package version. No runtime code changes. Final source tree `04c841bc9462eb133e8b15f70896f915d4a452c8`. Windows build and GPU testing remain required before release.
