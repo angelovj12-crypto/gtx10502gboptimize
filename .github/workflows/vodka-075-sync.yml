@@ -38,7 +38,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate076.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree 04c841bc9462eb133e8b15f70896f915d4a452c8
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree afb2758358de1e55bb12284484bfd3d0a811c8c9
       - name: Memory lifecycle and compact layout generator tests
         run: |
           python tools/test-memory-lifecycle.py
@@ -85,6 +85,8 @@ jobs:
             exit $pagerExit
           }
           cargo test --locked -p larp-gpu --lib overlap_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib owned_copy_scratch_is_required_only_for_same_buffer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib barriers::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

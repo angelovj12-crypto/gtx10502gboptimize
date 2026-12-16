@@ -32,7 +32,7 @@ git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc:refs/heads/vodka076
 python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate076.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree 04c841bc9462eb133e8b15f70896f915d4a452c8
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree afb2758358de1e55bb12284484bfd3d0a811c8c9
 ```
 
 Compare against the validated 0.7.2 Legacy candidate `a6bac01` before switching hardware testing over. In particular, check the Issue #128 day/night and vehicle geometry, shader-cache warm and cold behavior, long driving, pressure and frame-time pacing. The branch contains source integration and a CI gate, not a tested public build.
@@ -102,3 +102,25 @@ Native CI includes the new exact compute guard, shoreline alias, XeSS budget and
 ## Launcher lock correction
 
 Windows CI [run 49710187112](https://github.com/cgz12345/vodka-legacy/actions/runs/49710187112) passed shader tests, runtime checks, runtime regressions, all 205 launcher JS tests and frontend build, then failed Rust dependency resolution: the version-label update inadvertently changed the unrelated `core-foundation-sys` entry from 0.8.7 to unavailable 0.8.8 while leaving its 0.8.7 checksum. Restore the upstream 0.7.6 lock entry, preserve our launcher version 0.8.8, and check the full launcher lock is identical to upstream except the local package version. No runtime code changes. Final source tree `04c841bc9462eb133e8b15f70896f915d4a452c8`. Windows build and GPU testing remain required before release.
+
+
+## December 16 issue triage and legacy copy state follow-up
+
+The prior candidate `30f069f` passed the full native Windows gate and produced [an unpublished executable/launcher package](https://github.com/cgz12345/vodka-legacy/actions/runs/49713409371/artifacts/16962342926). Latest stock remains 0.7.6 (`0f331e0`). This follow-up leaves stock, shaders, cache settings, and release version pinned.
+
+- Fix the Legacy path for a required GPU-side buffer copy: explicitly select the source and destination states for distinct host buffers (including mirrors that deferred refresh), decide whether a scratch copy is required by actual host resource identity rather than shadow object identity, and let the legacy state tracker own both scratch transitions. The existing enhanced path and its copy barriers stay unchanged. Expand the WARP test to round-trip through a scratch buffer with validation and byte readback.
+- The indexed-view batch fast path for ordinary GPU-owned buffers had bypassed their Legacy state tracking when diagnostics were off. Use the existing owned-use path on Legacy adapters as well. Do not change enhanced adapters or enlarge descriptor capacity.
+- #177 exhibits device removal detected by an eight-byte required copy at the end of two otherwise long Pascal sessions. That message is a detection site, not proof that the allocation caused the hang. The copy state defects are relevant to old GPUs, especially the Vega/Polaris legacy command-list problems (#37/#97/#113/#131/#142/#152/#167), but hardware causation remains unverified. No timeout/queue-depth changes and no suppression of required GPU copies.
+
+| Issue cluster | Candidate work and validation status |
+|---|---|
+| #6/#35/#42/#52/#100/#101/#108/#124/#132/#143/#150/#170/#171/#172/#173/#175, sustained performance and frame pacing | 0.7.6 frame-prep, pool/pressure/reclamation changes and exact ScreenProbes binding candidate already integrated; A/B native FPS and 1% low, at baseline and 20–30 minutes. No measured recovery yet. |
+| #3/#11/#13/#19/#21/#29/#31/#34/#35/#36/#48/#57/#58/#61/#63/#65/#66/#67/#68/#69/#70/#72/#89/#92/#94/#95/#105/#113/#114/#131/#135/#137/#142/#148/#152/#167/#177, startup/compilation and device hangs | existing compatibility fixes plus this copy state follow-up; retry controlled device/driver and DRED capture. Never deliberately reproduce whole-system TDR. |
+| #146/#153/#155/#159/#161/#170/#176, beach/forest terrain and spikes | targeted sun-tile, terrain math and shoreline alias fixes; stock also exhibits this. A/B beach/mud; not confirmed resolved. |
+| #8/#10/#12/#15/#16/#18/#39/#42/#44/#45/#48/#53/#55/#60/#64/#71/#73/#75/#76/#78/#81/#82/#88/#91/#98/#99/#106/#109/#117/#121/#125/#128/#133/#154/#158/#164/#175, lighting, reflection, texture/phone/map/metallic flicker | prior ambient ABI repair and guarded replacement integration; no unverified global reflection/exposure change. Check indoors, night, chrome/water/camera and phone/map. No blanket visual fix claim. |
+| #30/#46/#47/#49/#56/#79/#85/#87/#103/#107/#116/#130/#134/#147/#160/#162/#165/#166, memory, loading, performance and old adapters | upstream streaming/PSO and launcher fit work, existing budget/pager policies. Validate low-memory hardware separately; HDD throughput remains hardware limited. |
+| #24/#38/#141/#151, Polaris | prior PSO compatibility and Wave64 fixes; verify complete geometry with defaults. |
+| #4/#5/#7/#10/#96/#104/#149/#154, configuration, startup, input | existing launch/config compatibility plus latest upstream input and launcher; repeat save/reload and keyboard QTE test. #42/#48 reported audio anomalies; upstream XMA/audio updates are integrated, but phone audio and crackles still need testing. |
+| #25/#32/#157/#156, questions/progress and positive test/contribution | not defects; no code changes. |
+
+Tests: source patch replay, pinned tree/digest and entire source ledger verification; native Windows CI runs the modified WARP test and copy policy test. The candidate is not a release. GPU hardware evidence is required for all visual and performance claims.

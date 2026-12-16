@@ -1,0 +1,75 @@
+diff --git a/crates/larp-gpu/src/barriers/legacy.rs b/crates/larp-gpu/src/barriers/legacy.rs
+index 6f8e252..7042cd9 100644
+--- a/crates/larp-gpu/src/barriers/legacy.rs
++++ b/crates/larp-gpu/src/barriers/legacy.rs
+@@ -227,6 +227,13 @@ mod tests {
+             let mut tracked = Buffers::default();
+             tracked.use_buffer(&list, &card, Who::CopyDest);
+             list.CopyBufferRegion(&card, 0, &upload, 0, 256);
++            let scratch = make(&card_desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON);
++            tracked.use_buffer(&list, &card, Who::CopySource);
++            tracked.use_buffer(&list, &scratch, Who::CopyDest);
++            list.CopyBufferRegion(&scratch, 0, &card, 0, 256);
++            tracked.use_buffer(&list, &scratch, Who::CopySource);
++            tracked.use_buffer(&list, &card, Who::CopyDest);
++            list.CopyBufferRegion(&card, 0, &scratch, 0, 256);
+             tracked.use_buffer(&list, &card, Who::CopySource);
+             list.CopyBufferRegion(&back, 0, &card, 0, 256);
+             tracked.finish(&list);
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index ea66b13..27d355c 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -6860,7 +6860,7 @@ impl State {
+         // memory, which must be refreshed every frame so streamed geometry is
+         // never drawn from stale buffers).
+         let needs_owned_use = |shadow: &crate::shadow::Shadow| {
+-            cfg!(feature = "diagnostics") || shadow.fed() || shadow.has_uploaded()
++            cfg!(feature = "diagnostics") || crate::barriers::legacy::enabled() || shadow.fed() || shadow.has_uploaded()
+         };
+         let mut held_fallback = false;
+         list.defer_refresh_batch(|batch| {
+diff --git a/crates/larp-gpu/src/list.rs b/crates/larp-gpu/src/list.rs
+index 59d6a64..71c0967 100644
+--- a/crates/larp-gpu/src/list.rs
++++ b/crates/larp-gpu/src/list.rs
+@@ -1363,7 +1363,8 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
+         crate::regions::refused(crate::regions::Refused::Copy, dst as usize, n);
+         return true;
+     }
+-    let through = match copy_scratch(std::sync::Arc::ptr_eq(&from, &to), || {
++    use windows::core::Interface;
++    let through = match copy_scratch(from.buffer.as_raw() == to.buffer.as_raw(), || {
+         host.uav_buffer(crate::hostmem::Pool::Bind, len)
+     }) {
+         Ok(buffer) => buffer,
+@@ -1396,17 +1397,24 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
+             // One buffer: through one of the list's own.
+             use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+             list.legacy_buffer_use(&from.buffer, crate::askwhy::Who::CopySource);
++            list.legacy_buffer_use(&through, crate::askwhy::Who::CopyDest);
+             list.list.CopyBufferRegion(&through, 0, &from.buffer, at, len);
+-            list.list.ResourceBarrier(&[crate::host::transition(
+-                &through,
+-                D3D12_RESOURCE_STATE_COPY_DEST,
+-                D3D12_RESOURCE_STATE_COPY_SOURCE,
+-            )]);
++            if crate::barriers::legacy::enabled() {
++                list.legacy_buffer_use(&through, crate::askwhy::Who::CopySource);
++            } else {
++                list.list.ResourceBarrier(&[crate::host::transition(
++                    &through,
++                    D3D12_RESOURCE_STATE_COPY_DEST,
++                    D3D12_RESOURCE_STATE_COPY_SOURCE,
++                )]);
++            }
+             crate::barriers::wait(list, crate::barriers::Wait::CopyBetween);
+             list.legacy_buffer_use(&to.buffer, crate::askwhy::Who::CopyDest);
+             list.list.CopyBufferRegion(&to.buffer, into, &through, 0, len);
+             list.keep(&through);
+         } else {
++            list.legacy_buffer_use(&from.buffer, crate::askwhy::Who::CopySource);
++            list.legacy_buffer_use(&to.buffer, crate::askwhy::Who::CopyDest);
+             list.list.CopyBufferRegion(&to.buffer, into, &from.buffer, at, len);
+         }
+     }
