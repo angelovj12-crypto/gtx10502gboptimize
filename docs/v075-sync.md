@@ -1,4 +1,4 @@
-# Vodka 0.7.5 synchronization candidate (Legacy 0.8.8)
+# Vodka 0.7.6 synchronization candidate (Legacy 0.8.8)
 
 The development branch is based on Legacy candidate `a6bac01` and stock Vodka `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf` (0.7.5, 21 commits since 0.7.2). It does not advance the public release branch. The core integration tree is `861589d6715d2fd7afb4ef7092015aafe98a5cee` (1367 files). The community follow-up tree is `61047aef1eb4e3206f2894edab2e2f0ea10e7c72` (1368 files). The compatibility follow-up tree is `bfd78899020e3b4b88e103a49b2f33d49bdcf271` (1368 files).
 
@@ -30,8 +30,9 @@ git clone --branch vodka-dev https://github.com/cgz12345/vodka-legacy.git
 cd vodka-legacy
 git init vodka-base
 git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
-python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate075.json
-python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate075.json --expected-tree 5b8797af2395ada500cfc6059fd26183bd66673d
+git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc:refs/heads/vodka076
+python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate076.json
+python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree 995bae454d67e9fcc123f8dacec1743bd8ad1695
 ```
 
 Compare against the validated 0.7.2 Legacy candidate `a6bac01` before switching hardware testing over. In particular, check the Issue #128 day/night and vehicle geometry, shader-cache warm and cold behavior, long driving, pressure and frame-time pacing. The branch contains source integration and a CI gate, not a tested public build.
@@ -76,3 +77,13 @@ Final candidate tree: `5b8797af2395ada500cfc6059fd26183bd66673d` (1368 tracked s
 - The packed fog/water coordinate UINT view transport from #1910 requires matching producer/consumer descriptors, host binding and cache serialization changes. It is not ported in this follow-up. The original terrain disappearance reported by Legacy #146/#153/#155/#159 and stock Vodka #2058/#2369/#2839 cannot yet be marked fixed. In particular, the sun guard was introduced after the initial 0.7.1 regression.
 
 Native CI includes the new exact compute guard, shoreline alias, XeSS budget and per-shader selection tests. Test the same beach/mud/forest and indoor scenes with 0.8.5, 0.8.7 and this 0.8.8 candidate, cold and warm cache; then compare `LARP_SHORE_MUL=0` on AMD at the same settings. Check 8 GB RDNA1 with XeSS FG off/on and record actual base FPS and DXGI budget. No public release was created; no local GPU playback is claimed.
+
+
+## 0.7.6 upstream synchronization and performance investigation
+
+- Pin [upstream 0.7.6](https://github.com/skuza-oss/vodka/releases/tag/v0.7.6), commit `0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc`, tree `834a1a8596d74cb42c47caa750839cd1f5f740a9`. Three-way merge against the exact prior Legacy tree, preserving the existing compatibility paths and shader variants. The final source tree is `995bae454d67e9fcc123f8dacec1743bd8ad1695` (1376 tracked files).
+- Integrate upstream resource-streaming stalls (#1896), promoted descriptor caching and typed placeholder handling, card budget growth accounting, driver-cache and pipeline worker priority handling, asynchronous logging, lighting and HDR controls, controller/input and launcher updates. Retain compact descriptor reservations and validation against the active heap, Legacy barrier rules, existing GPU compatibility and cache/package isolation. Avoid stock sidecar auto-repair.
+- Resolve overlapping live HDR paper-white and startup display-peak settings without duplicate variable parsing; preserve range clamping and the legacy HDR maximum-nits option.
+- Investigate Legacy #6, #171, #173 and #175. With `LARP_CARD_TIMES=1`, exact compute hash `39f0e9aeb156a61c` gets dedicated direct/indirect dispatch zones and workload counts per frame. Direct groups count dispatched groups; indirect maximum records are an upper bound, not actual executed records. Existing broad pipeline timing can include unrelated work between markers. This is diagnostic instrumentation, not a verified shader fix. The shader hash was not found in the replacement source list. No speculative global disabling of shader optimizations, descriptor cache, lighting, or barriers.
+- Reproduce the RDNA1 performance report on the same scene and settings using 0.8.6, 0.8.7, and the candidate. First benchmark with diagnostics off, then collect `LARP_CARD_TIMES=1` and `LARP_DESC_STATS=1` separately. Compare dispatch counts, direct groups, indirect record limits, isolated queue time, heap demand, AliasPool, GPU local/non-local budget and CPU submit time. Repeat after 20–30 minutes of driving. A count increase versus a per-dispatch time increase requires different fixes.
+- Local replay and content hash verification: all 1376 tracked files passed. Launcher: all 205 tests passed; TypeScript/Vite build passed. Native Windows CI must still check compilation, shader and runtime regression tests and package integrity. No actual AMD GPU test, no claim of recovery to 0.8.6 FPS, and no public release.
