@@ -1,0 +1,231 @@
+diff --git a/crates/larp-gpu/src/cardzones.rs b/crates/larp-gpu/src/cardzones.rs
+index 8607ffa..237de99 100644
+--- a/crates/larp-gpu/src/cardzones.rs
++++ b/crates/larp-gpu/src/cardzones.rs
+@@ -1011,6 +1011,7 @@ pub(crate) fn report() {
+         draws.join("; ")
+     );
+     report_tracked_compute(frames);
++    crate::rt::report_refit_probe(frames);
+     crate::framewaits::report(frames);
+     crate::tablefill::report(frames);
+     crate::descriptor::stage::ways::report(frames);
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+index 21d380d..867cc98 100644
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -60,6 +60,7 @@ const RECORD: usize = 32;
+ /// runtime knobs, logging, UI/presentation toggles, stall and crash
+ /// diagnostics, and this switch itself.
+ const RUNTIME_ONLY: &[&str] = &[
++    "LARP_AMD_RT_REBUILD",
+     "LARP_LAZY_COMPUTE",
+     "LARP_COPY_SLAB",
+     "LARP_LIST_UPLOAD_POOL",
+diff --git a/crates/larp-gpu/src/rt.rs b/crates/larp-gpu/src/rt.rs
+index 729dd5f..e30bf10 100644
+--- a/crates/larp-gpu/src/rt.rs
++++ b/crates/larp-gpu/src/rt.rs
+@@ -4072,6 +4072,57 @@ fn fast_trace_flags(top: bool, flags: u32) -> u32 {
+     }
+ }
+ 
++fn rdna2_refit_probe_requested(rdna2: bool, no_rt: bool, value: Option<&str>) -> bool {
++    rdna2 && !no_rt && value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
++}
++
++fn rdna2_refit_probe() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| {
++        let on = rdna2_refit_probe_requested(
++            larp_shader::emit::host_is_rdna2(),
++            larp_shader::emit::sites::host_no_rt(),
++            std::env::var("LARP_AMD_RT_REBUILD").ok().as_deref(),
++        );
++        if on {
++            tracing::info!("RDNA2 RT experiment: rebuild compatible refits only when the existing result and scratch allocations fit");
++        }
++        on
++    })
++}
++
++fn refit_probe_flags(flags: u32, enabled: bool, full: u64, standing: Option<u64>, scratch: u64, full_scratch: u64) -> u32 {
++    if enabled && flags & PERFORM_UPDATE != 0 && full != 0
++        && standing.is_some_and(|size| full <= size)
++        && full_scratch != 0 && scratch >= full_scratch
++    {
++        flags & !PERFORM_UPDATE
++    } else {
++        flags
++    }
++}
++
++static REFIT_COMPATIBLE: AtomicU64 = AtomicU64::new(0);
++static REFIT_REBUILT: AtomicU64 = AtomicU64::new(0);
++static REFIT_NO_FIT: AtomicU64 = AtomicU64::new(0);
++static REFIT_INCOMPATIBLE: AtomicU64 = AtomicU64::new(0);
++
++pub(crate) fn report_refit_probe(frames: f64) {
++    let compatible = REFIT_COMPATIBLE.swap(0, Ordering::Relaxed);
++    let rebuilt = REFIT_REBUILT.swap(0, Ordering::Relaxed);
++    let no_fit = REFIT_NO_FIT.swap(0, Ordering::Relaxed);
++    let incompatible = REFIT_INCOMPATIBLE.swap(0, Ordering::Relaxed);
++    if compatible != 0 || incompatible != 0 {
++        tracing::info!(
++            compatible_per_frame = compatible as f64 / frames,
++            incompatible_per_frame = incompatible as f64 / frames,
++            rebuild_decisions_per_frame = rebuilt as f64 / frames,
++            unchanged_for_capacity_per_frame = no_fit as f64 / frames,
++            "RT update decisions (before final recording checks)"
++        );
++    }
++}
++
+ /// Adapted from iceboerg00/larp-amd 5414ec2 via VGLALALA/vodka-rdna 6b35050
+ /// and VGLALALA's VODKA #1160.
+ /// DXR forbids adding compaction to a source built without it. Dropping
+@@ -4097,6 +4148,27 @@ fn resolved_build_flags(
+     if amd { flags } else { flags & !ALLOW_COMPACTION }
+ }
+ 
++#[test]
++fn rdna2_refit_probe_is_opt_in_and_requires_hardware_rt() {
++    assert!(!rdna2_refit_probe_requested(true, false, None));
++    assert!(!rdna2_refit_probe_requested(false, false, Some("1")));
++    assert!(!rdna2_refit_probe_requested(true, true, Some("1")));
++    assert!(rdna2_refit_probe_requested(true, false, Some("ON")));
++}
++
++#[test]
++fn refit_probe_never_expands_the_result_or_scratch_range() {
++    let base = ALLOW_UPDATE | ALLOW_COMPACTION;
++    let flags = base | PERFORM_UPDATE;
++    assert_eq!(refit_probe_flags(flags, true, 1024, Some(1024), 2048, 2048), base);
++    assert_eq!(refit_probe_flags(flags, false, 1024, Some(1024), 2048, 2048), flags);
++    assert_eq!(refit_probe_flags(flags, true, 1025, Some(1024), 2048, 2048), flags);
++    assert_eq!(refit_probe_flags(flags, true, 1024, Some(1024), 2047, 2048), flags);
++    assert_eq!(refit_probe_flags(flags, true, 1024, None, 2048, 2048), flags);
++    assert_eq!(refit_probe_flags(flags, true, 0, Some(1024), 2048, 2048), flags);
++    assert_eq!(refit_probe_flags(base, true, 1024, Some(1024), 2048, 2048), base);
++}
++
+ /// An update inherits eligibility for a later COMPACT copy (#66), even if
+ /// the driver workaround stripped the flag. A compacted copy also retains
+ /// its original build flags, but must never be compacted a second time.
+@@ -4982,6 +5054,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
+     // flags for capacity but allocate only after resolving the effective flags.
+     let max_slots = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
+     let amd = larp_shader::emit::host_is_amd();
++    let probe = rdna2_refit_probe();
++    let measure_updates = crate::cardzones::times();
+     let post = std::cell::OnceCell::new();
+     let mut slots = 0u32;
+     let mut recording = Recordings::default();
+@@ -5024,9 +5098,33 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
+             let (source, was_compactable, old_lease) = previous.as_ref()
+                 .map_or((None, false, None), |s| (Some(s.update_source()), s.compactable, s.lease.clone()));
+             let geom_sig = job.geom_sig;
+-            let flags = resolved_build_flags(job.flags, source, job.top, geom_sig, amd);
++            let ordinary = resolved_build_flags(job.flags, source, job.top, geom_sig, amd);
++            let flags = if probe && ordinary & PERFORM_UPDATE != 0 {
++                let fitting = previous.as_ref().and_then(|s| match &job.placement {
++                    Placement::Block { capacity, .. } if s.gpu == job.dest => Some(s.size.min(*capacity)),
++                    Placement::Slab => old_lease.as_ref().filter(|lease| lease.gpu == s.gpu)
++                        .map(|lease| s.size.min(lease.len)),
++                    _ => None,
++                });
++                refit_probe_flags(ordinary, true, job.info.ResultDataMaxSizeInBytes,
++                    fitting, job.scratch.map_or(0, |(_, range)| range), job.scratch_size(false))
++            } else {
++                ordinary
++            };
++            if measure_updates && job.flags & PERFORM_UPDATE != 0 {
++                if ordinary & PERFORM_UPDATE != 0 {
++                    REFIT_COMPATIBLE.fetch_add(1, Ordering::Relaxed);
++                    if flags & PERFORM_UPDATE == 0 {
++                        REFIT_REBUILT.fetch_add(1, Ordering::Relaxed);
++                    } else if probe {
++                        REFIT_NO_FIT.fetch_add(1, Ordering::Relaxed);
++                    }
++                } else {
++                    REFIT_INCOMPATIBLE.fetch_add(1, Ordering::Relaxed);
++                }
++            }
+             let updating = flags & PERFORM_UPDATE != 0;
+-            if job.flags & PERFORM_UPDATE != 0 && !updating {
++            if job.flags & PERFORM_UPDATE != 0 && ordinary & PERFORM_UPDATE == 0 {
+                 C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
+             }
+             let need = job.scratch_size(updating);
+diff --git a/crates/larp-gpu/src/shader_cache.rs b/crates/larp-gpu/src/shader_cache.rs
+index 90a242f..a18240a 100644
+--- a/crates/larp-gpu/src/shader_cache.rs
++++ b/crates/larp-gpu/src/shader_cache.rs
+@@ -380,6 +380,7 @@ pub(crate) fn translation_settings_for(float_bits: u32, wave64_only: bool) -> [u
+     }
+     // And which clean-up passes ran over the translated code.
+     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
++    hash.update(&[u8::from(screen_probe_compat_enabled())]);
+     if larp_shader::emit::shore_mul_enabled() {
+         hash.update(b"SHORE_MUL_V1");
+     }
+@@ -434,12 +435,33 @@ enum Variant {
+     QuadUnpromoted,
+ }
+ 
++fn screen_probe_compat_requested(value: Option<&str>) -> bool {
++    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
++}
++
++fn screen_probe_compat_enabled() -> bool {
++    static ENABLED: OnceLock<bool> = OnceLock::new();
++    larp_shader::emit::host_is_amd()
++        && larp_shader::emit::sites::host_no_rt()
++        && *ENABLED.get_or_init(|| screen_probe_compat_requested(std::env::var("LARP_SCREEN_PROBE_LEAN").ok().as_deref()))
++}
++
++fn screen_probe_compat(hash: &[u8; 8], enabled: bool) -> bool {
++    enabled && *hash == [0x39, 0xf0, 0xe9, 0xae, 0xb1, 0x56, 0xa6, 0x1c]
++}
++
+ fn base_variant(container: &[u8]) -> Variant {
+     if crate::ambient::role(container).is_some() {
+-        Variant::BaseUnpromoted
+-    } else {
+-        Variant::Base
++        return Variant::BaseUnpromoted;
+     }
++    if screen_probe_compat_enabled()
++        && screen_probe_compat(blake3::hash(container).as_bytes()[..8].try_into().unwrap(), true)
++    {
++        static SAID: std::sync::Once = std::sync::Once::new();
++        SAID.call_once(|| tracing::info!("ScreenProbes ActivateRays: using the unpromoted binding ABI on Radeon without DXR"));
++        return Variant::BaseUnpromoted;
++    }
++    Variant::Base
+ }
+ 
+ fn variant_id(variant: Variant) -> &'static str {
+@@ -1213,6 +1235,22 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn screen_probe_compat_is_hash_exact_and_optional() {
++        let hash = [0x39, 0xf0, 0xe9, 0xae, 0xb1, 0x56, 0xa6, 0x1c];
++        assert!(screen_probe_compat(&hash, true));
++        assert!(!screen_probe_compat(&hash, false));
++        let mut other = hash;
++        other[7] ^= 1;
++        assert!(!screen_probe_compat(&other, true));
++        assert!(screen_probe_compat_requested(None));
++        for v in ["0", "off", " FALSE ", "no"] {
++            assert!(!screen_probe_compat_requested(Some(v)));
++        }
++        assert!(screen_probe_compat_requested(Some("1")));
++        assert_ne!(variant_id(Variant::Base), variant_id(Variant::BaseUnpromoted));
++    }
++
+     #[test]
+     fn ambient_hooks_require_the_listed_descriptor_abi() {
+         for name in [

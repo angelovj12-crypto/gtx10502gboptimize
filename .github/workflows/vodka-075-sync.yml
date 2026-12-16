@@ -38,7 +38,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate076.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree 995bae454d67e9fcc123f8dacec1743bd8ad1695
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree 8f9775c975c061a0b8cc63c0181826f417ff1d4f
       - name: Memory lifecycle and compact layout generator tests
         run: |
           python tools/test-memory-lifecycle.py
@@ -127,6 +127,8 @@ jobs:
           cargo test --locked -p larp-gpu --lib peer_upload_pool_reuses_bounds_and_trims
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib tracks_only_the_reported_compute_hash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib refit_probe_
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-game --lib
       - uses: pnpm/action-setup@v4

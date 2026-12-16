@@ -20,7 +20,9 @@ COMPAT_SOURCE_TREE = "bfd78899020e3b4b88e103a49b2f33d49bdcf271"
 TERRAIN_SOURCE_TREE = "5b8797af2395ada500cfc6059fd26183bd66673d"
 UPSTREAM_076 = "0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc"
 UPSTREAM_076_TREE = "834a1a8596d74cb42c47caa750839cd1f5f740a9"
-SOURCE_TREE = "995bae454d67e9fcc123f8dacec1743bd8ad1695"
+SYNC076_SOURCE_TREE = "995bae454d67e9fcc123f8dacec1743bd8ad1695"
+SOURCE_TREE = "8f9775c975c061a0b8cc63c0181826f417ff1d4f"
+SCREENPROBE_SHA256 = "6747e2ffdaf6e9b23ea1f19cca3ace2f3dffbcd51bee924118dbea9f4edaa3fb"
 SYNC076_SHA256 = "e09ca35df75e7c81639e0ffad9c5037156ab6992f5563e208b6b21e959375c03"
 SYNC076_PARTS = 6
 TERRAIN_PATCH_SHA256 = "23d44f4901f8f891a6171c04194df247196034b0479d521938a01d657e5c62bf"
@@ -65,6 +67,9 @@ def main():
     terrain_patch = HERE / "vodka075_candidate" / "terrain-followup.patch"
     if hashlib.sha256(terrain_patch.read_bytes()).hexdigest() != TERRAIN_PATCH_SHA256:
         raise SystemExit("terrain patch digest mismatch")
+    screenprobe_patch = HERE / "vodka075_candidate" / "screenprobe-followup.patch"
+    if hashlib.sha256(screenprobe_patch.read_bytes()).hexdigest() != SCREENPROBE_SHA256:
+        raise SystemExit("screen probe compatibility patch digest mismatch")
     with tempfile.TemporaryDirectory(prefix="vodka075-") as directory:
         stage = Path(directory) / "source"
         patch = Path(directory) / "legacy.patch"
@@ -113,13 +118,19 @@ def main():
             git(stage, "apply", sync076_patch)
             git(stage, "add", "-A")
             tree = git(stage, "write-tree", capture=True).strip()
+            if tree != SYNC076_SOURCE_TREE:
+                raise RuntimeError(f"0.7.6 source tree differs: {tree}, expected {SYNC076_SOURCE_TREE}")
+            git(stage, "apply", "--check", screenprobe_patch)
+            git(stage, "apply", screenprobe_patch)
+            git(stage, "add", "-A")
+            tree = git(stage, "write-tree", capture=True).strip()
             if tree != SOURCE_TREE:
                 raise RuntimeError(f"release candidate tree differs: {tree}, expected {SOURCE_TREE}")
             names = [n for n in git(stage, "ls-files", "-z", capture=True).split("\0") if n]
             files = {n: hashlib.sha256((stage / n).read_bytes()).hexdigest() for n in names}
             shutil.copytree(stage, out, ignore=shutil.ignore_patterns(".git"))
             ledger.parent.mkdir(parents=True, exist_ok=True)
-            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM_076, vodka_release_commit=UPSTREAM_076, upstream_tree=UPSTREAM_076_TREE, base_upstream_commit=UPSTREAM, base_upstream_tree=UPSTREAM_TREE, legacy_base_commit="a6bac01298f471f584032acf21d64d14b9f74701", integration_patch_sha256=PATCH_SHA256, first_source_tree=FIRST_SOURCE_TREE, core_patch_sha256=CORE_PATCH_SHA256, core_source_tree=CORE_SOURCE_TREE, peer_patch_sha256=PEER_PATCH_SHA256, peer_source_tree=PEER_SOURCE_TREE, compat_patch_sha256=COMPAT_PATCH_SHA256, compat_source_tree=COMPAT_SOURCE_TREE, terrain_patch_sha256=TERRAIN_PATCH_SHA256, terrain_source_tree=TERRAIN_SOURCE_TREE, sync076_patch_sha256=SYNC076_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.8", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
+            ledger.write_text(json.dumps(dict(vodka_commit=UPSTREAM_076, vodka_release_commit=UPSTREAM_076, upstream_tree=UPSTREAM_076_TREE, base_upstream_commit=UPSTREAM, base_upstream_tree=UPSTREAM_TREE, legacy_base_commit="a6bac01298f471f584032acf21d64d14b9f74701", integration_patch_sha256=PATCH_SHA256, first_source_tree=FIRST_SOURCE_TREE, core_patch_sha256=CORE_PATCH_SHA256, core_source_tree=CORE_SOURCE_TREE, peer_patch_sha256=PEER_PATCH_SHA256, peer_source_tree=PEER_SOURCE_TREE, compat_patch_sha256=COMPAT_PATCH_SHA256, compat_source_tree=COMPAT_SOURCE_TREE, terrain_patch_sha256=TERRAIN_PATCH_SHA256, terrain_source_tree=TERRAIN_SOURCE_TREE, sync076_patch_sha256=SYNC076_SHA256, sync076_source_tree=SYNC076_SOURCE_TREE, screenprobe_patch_sha256=SCREENPROBE_SHA256, source_tree=tree, source_files_sha256=files, release_version="0.8.8", candidate=True, production_ready=False), indent=2) + "\n", encoding="utf-8")
             print(f"Vodka 0.7.6 Legacy sync candidate: {tree} ({len(names)} tracked source files)")
         finally:
             git(repo, "worktree", "remove", "--force", stage)
