@@ -1,0 +1,13 @@
+diff --git a/apps/larp/src/translate/digests.rs b/apps/larp/src/translate/digests.rs
+index 05ef2cba6c8dee859b1733444f562e810bc42b6e..00459ecf599b133e11515ee5a8c4c1da82dcf8a8 100644
+--- a/apps/larp/src/translate/digests.rs
++++ b/apps/larp/src/translate/digests.rs
+@@ -327,7 +327,7 @@ pub(crate) fn collect(paths: &[PathBuf], validate: bool, jobs: usize) -> Result<
+         "max_wave"=>emit::host_max_wave(),"wave32"=>emit::host_uses_wave32(),"heap"=>emit::view_heap_limit(),"title"=>emit::view_title_limit(),
+         "float"=>emit::host_float_bits(),"passes"=>emit::shader_opt(),"kills"=>emit::kills_go_on_key().unwrap_or_default(),
+         "coherent"=>emit::coherent_views_enabled(),"bvh"=>emit::bvh_fences_enabled(),"first_lane"=>emit::heap_first_lane_enabled(),
+-        "classifier"=>emit::classifier_uint(),"no_live"=>emit::no_live_quads(),"promote"=>emit::promote_bindings_enabled(),
++        "classifier"=>emit::classifier_uint(),"no_live"=>emit::no_live_quads_key().is_some(),"promote"=>emit::promote_bindings_enabled(),
+         "root_guard"=>emit::root_budget_guard(),"loop_limit"=>emit::loop_limit(),"loop_report"=>emit::loop_report(),
+         "environment"=>environment.finalize().to_hex(),"toolchain"=>include_str!("../../../../rust-toolchain.toml").replace("\r\n","\n"),
+         "diagnostics"=>cfg!(feature="diagnostics"),"debug"=>cfg!(debug_assertions),"host"=>true,
