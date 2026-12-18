@@ -1,11 +1,13 @@
-name: Vodka 0.7.6 Legacy sync validation
+name: Vodka 0.7.7 Legacy sync validation
 on:
   workflow_dispatch:
   push:
     branches: [vodka-dev]
     paths:
-      - 'tools/prepare-vodka075.py'
-      - 'tools/vodka075_candidate/**'
+      - 'tools/prepare-vodka077.py'
+      - 'tools/prepare_vodka_shaders.py'
+      - 'larp/shaders/replace/**'
+      - 'tools/vodka077_candidate/**'
       - '.github/workflows/vodka-075-sync.yml'
       - 'tools/build-compact-views.py'
       - 'tools/test-build-compact-views.py'
@@ -32,13 +34,12 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.longpaths true
           git init vodka-base
-          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
+          git -C vodka-base fetch --depth=1 --no-tags https://github.com/skuza-oss/vodka.git 6a4f304a73eb96a7ba3504a956ec93f4d6527614:refs/heads/vodka077
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc:refs/heads/vodka076
+          python tools/prepare-vodka077.py --vodka vodka-base --out vodka-candidate --ledger candidate077.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/prepare-vodka075.py --vodka vodka-base --out vodka-candidate --ledger candidate076.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate076.json --expected-tree afb2758358de1e55bb12284484bfd3d0a811c8c9
+          $tree = (Get-Content tools/vodka077_candidate/manifest.json -Raw | ConvertFrom-Json).source_tree
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate077.json --expected-tree $tree
       - name: Memory lifecycle and compact layout generator tests
         run: |
           python tools/test-memory-lifecycle.py
@@ -89,6 +90,10 @@ jobs:
           cargo test --locked -p larp-gpu --lib owned_copy_scratch_is_required_only_for_same_buffer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib barriers::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib retirement_check_identifies_the_first_unconfirmed_flight
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib alias_tag_flow_counts_all_events_independently_of_net_bytes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib draw::promoted_stage_cache_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -149,7 +154,7 @@ jobs:
           pnpm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo check --manifest-path src-tauri/Cargo.toml --locked --tests
-      - name: Build matching 0.8.8 candidate binaries
+      - name: Build matching Vodka 0.7.7 Legacy development binaries
         shell: pwsh
         run: |
           $date = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim()).UtcDateTime.ToString('yyyyMMddHHmmss')
@@ -180,9 +185,9 @@ jobs:
           Copy-Item vodka-candidate/target/release/vodka.exe stage/vodka.exe
           Copy-Item vodka-candidate/launcher/src-tauri/target/release/larp-launcher.exe stage/vodka-launcher.exe
           Copy-Item vodka-candidate/target/shader-replace stage/ -Recurse
-          Copy-Item candidate076.json stage/SOURCE-LEDGER.json
+          Copy-Item candidate077.json stage/SOURCE-LEDGER.json
           Copy-Item BUILD-ID.txt stage/
-          Copy-Item examples/Launch-LARP-NoMesh.ps1,examples/Play-LARP-NoMesh.cmd,docs/v075-sync.md stage/
+          Copy-Item examples/Launch-LARP-NoMesh.ps1,examples/Play-LARP-NoMesh.cmd,docs/v077-sync.md stage/
           Copy-Item vodka-candidate/LICENSE,vodka-candidate/CHANGELOG.md stage/
           New-Item -ItemType Directory -Path stage/scripts,stage/licenses | Out-Null
           Copy-Item vodka-candidate/scripts/get-runtimes.ps1 stage/scripts/
@@ -199,13 +204,13 @@ jobs:
           }
           & ./vodka-candidate/scripts/get-runtimes.ps1 -Destination (Resolve-Path stage).Path
           $env:GITHUB_SHA | Set-Content -Encoding ascii stage/BUILD-COMMIT.txt
-          '0.8.8-vodka076-sync' | Set-Content -Encoding ascii stage/VERSION.txt
+          '0.8.8-dev-vodka077' | Set-Content -Encoding ascii stage/VERSION.txt
           foreach ($f in @('vodka.exe','vodka-launcher.exe','BUILD-COMMIT.txt','BUILD-ID.txt','VERSION.txt','SOURCE-LEDGER.json','D3D12/D3D12Core.dll','shader-replace','xess/libxess.dll','xess/libxess_fg.dll','fsr/amd_fidelityfx_loader_dx12.dll','fsr/amd_fidelityfx_framegeneration_dx12.dll','SDL3.dll','dittosr')) {
             if (-not (Test-Path "stage/$f")) { throw "Missing $f" }
           }
           python tools/verify-vodka071-deployment.py --source vodka-candidate --deployment stage/shader-replace --compiled vodka-candidate/target/shader-replace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $zip = 'dist/vodka-nomesh-v0.8.8-v076-sync-win64.zip'
+          $zip = 'dist/vodka-legacy-v077-dev-win64.zip'
           Compress-Archive -Path stage/* -DestinationPath $zip -CompressionLevel Optimal
           Expand-Archive $zip -DestinationPath verify
           $root = (Resolve-Path stage).Path
@@ -218,9 +223,9 @@ jobs:
           }
           python tools/verify-vodka071-deployment.py --source vodka-candidate --deployment verify/shader-replace --compiled vodka-candidate/target/shader-replace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant())  vodka-nomesh-v0.8.8-v076-sync-win64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant())  vodka-legacy-v077-dev-win64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: vodka-nomesh-v0.8.8-v076-sync-win64
+          name: vodka-legacy-v077-dev-win64
           path: dist/*
           if-no-files-found: error

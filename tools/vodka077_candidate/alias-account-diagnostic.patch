@@ -1,0 +1,107 @@
+diff --git a/crates/larp-gpu/src/hostmem.rs b/crates/larp-gpu/src/hostmem.rs
+index b3d6572..8f1e6b1 100644
+--- a/crates/larp-gpu/src/hostmem.rs
++++ b/crates/larp-gpu/src/hostmem.rs
+@@ -171,12 +171,71 @@ static IN_HEAPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+ /// Objects that took no private data, so are not counted (said once).
+ static UNTAGGED: AtomicU64 = AtomicU64::new(0);
+ 
++/// Cumulative changes to the AliasPool Card account, including a tag that
++/// is immediately rolled back if the driver refuses private data. These
++/// are bookkeeping events, not WDDM residency samples. No heap is retained.
++#[derive(Default)]
++struct AliasTagFlow {
++    tags: AtomicU64,
++    bytes: AtomicU64,
++}
++
++impl AliasTagFlow {
++    fn record(&self, bytes: u64) {
++        self.bytes.fetch_add(bytes, Ordering::Relaxed);
++        self.tags.fetch_add(1, Ordering::Relaxed);
++    }
++
++    fn snapshot(&self) -> (u64, u64) {
++        (self.tags.load(Ordering::Relaxed), self.bytes.load(Ordering::Relaxed))
++    }
++}
++
++static ALIAS_ADDED: AliasTagFlow = AliasTagFlow { tags: AtomicU64::new(0), bytes: AtomicU64::new(0) };
++static ALIAS_REMOVED: AliasTagFlow = AliasTagFlow { tags: AtomicU64::new(0), bytes: AtomicU64::new(0) };
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) struct AliasAccount {
++    pub bytes: u64,
++    /// (tag events, bytes), from process start.
++    pub added: (u64, u64),
++    pub removed: (u64, u64),
++}
++
++pub(crate) fn alias_account() -> AliasAccount {
++    AliasAccount {
++        bytes: BYTES[Pool::AliasPool as usize][Place::Card as usize].load(Ordering::Relaxed),
++        added: ALIAS_ADDED.snapshot(),
++        removed: ALIAS_REMOVED.snapshot(),
++    }
++}
++
++#[test]
++fn alias_tag_flow_counts_all_events_independently_of_net_bytes() {
++    let added = AliasTagFlow::default();
++    let removed = AliasTagFlow::default();
++    added.record(3);
++    added.record(5);
++    removed.record(3);
++    assert_eq!(added.snapshot(), (2, 8));
++    assert_eq!(removed.snapshot(), (1, 3));
++    removed.record(5);
++    assert_eq!(added.snapshot().1 - removed.snapshot().1, 0);
++    assert_eq!(removed.snapshot(), (2, 8));
++}
++
+ fn add(pool: Pool, place: Place, bytes: u64) {
+     BYTES[pool as usize][place as usize].fetch_add(bytes, Ordering::Relaxed);
++    if pool == Pool::AliasPool && place == Place::Card {
++        ALIAS_ADDED.record(bytes);
++    }
+ }
+ 
+ fn sub(pool: usize, place: usize, bytes: u64) {
+     BYTES[pool][place].fetch_sub(bytes, Ordering::Relaxed);
++    if pool == Pool::AliasPool as usize && place == Place::Card as usize {
++        ALIAS_REMOVED.record(bytes);
++    }
+ }
+ 
+ /// `resource`, made committed in a heap of `heap`'s properties, is counted
+diff --git a/crates/larp-gpu/src/sessionwatch.rs b/crates/larp-gpu/src/sessionwatch.rs
+index a83af63..b14f6f7 100644
+--- a/crates/larp-gpu/src/sessionwatch.rs
++++ b/crates/larp-gpu/src/sessionwatch.rs
+@@ -431,12 +431,24 @@ fn figures() -> Vec<Figure> {
+     let [.., heaps, released] = crate::heaps::counts();
+     out.push(Figure::count("heaps of placed buffers held", heaps));
+     out.push(Figure::count("heaps of placed buffers released", released));
++    let before_alias = crate::hostmem::alias_account();
+     let (layouts, members, layout_bytes) = crate::poolheap::live_counts();
++    let alias = crate::hostmem::alias_account();
+     out.push(Figure::count("alias layouts held", layouts));
+     out.push(Figure::count("alias members held", members));
+     out.push(Figure::bytes("alias current layout memory", layout_bytes));
+-    let alias_total = a.pools[crate::hostmem::Pool::AliasPool as usize][Place::Card as usize];
+-    out.push(Figure::bytes("alias memory outside current layouts", alias_total.saturating_sub(layout_bytes)));
++    // These independent snapshots are not atomic. Explicitly flag observed
++    // churn during the read, or a live layout larger than the tagged total,
++    // instead of reporting a precise-looking difference for those samples.
++    let outside = if before_alias == alias { alias.bytes.checked_sub(layout_bytes) } else { None };
++    out.push(Figure::count("alias split unavailable", u64::from(outside.is_none())));
++    if let Some(bytes) = outside {
++        out.push(Figure::bytes("alias memory outside current layouts", bytes));
++    }
++    out.push(Figure::count("alias heap tags added", alias.added.0));
++    out.push(Figure::bytes("alias tagged memory added", alias.added.1));
++    out.push(Figure::count("alias heap tags removed", alias.removed.0));
++    out.push(Figure::bytes("alias tagged memory removed", alias.removed.1));
+     let (pipelines, unused) = crate::pipeline::cache_counts();
+     out.push(Figure::count("pipeline cache entries", pipelines));
+     out.push(Figure::count("cache-only pipelines", unused));

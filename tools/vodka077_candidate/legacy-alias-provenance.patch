@@ -1,0 +1,136 @@
+diff --git a/crates/larp-gpu/d3d12ma/shim.cpp b/crates/larp-gpu/d3d12ma/shim.cpp
+--- a/crates/larp-gpu/d3d12ma/shim.cpp
++++ b/crates/larp-gpu/d3d12ma/shim.cpp
+@@ -241,6 +241,14 @@ static Piece* piece_of(ID3D12Resource* texture) {
+     return static_cast<Piece*>(held);
+ }
+ 
++// Placement provenance only: no heap statistics or allocator lock.
++extern "C" int larp_d3d12ma_is_placed(ID3D12Resource* texture) {
++    Piece* piece = piece_of(texture);
++    if (!piece) return 0;
++    piece->Release();
++    return 1;
++}
++
+ // The allocator and its size-segregated pools of heaps.
+ static HRESULT create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, UINT32 flags, Heaps** heaps) {
+     D3D12MA::ALLOCATOR_DESC desc = {};
+diff --git a/crates/larp-gpu/src/barriers/legacy.rs b/crates/larp-gpu/src/barriers/legacy.rs
+--- a/crates/larp-gpu/src/barriers/legacy.rs
++++ b/crates/larp-gpu/src/barriers/legacy.rs
+@@ -104,7 +104,9 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, globals: &[Global], textu
+         let desc = unsafe { resource.GetDesc() };
+         let from = state(t.layout[0], desc.Flags.0 as u32);
+         let to = state(t.layout[1], desc.Flags.0 as u32);
+-        if t.layout[0] == LAYOUT_UNDEFINED || t.flags & 1 != 0 {
++        if (t.layout[0] == LAYOUT_UNDEFINED || t.flags & 1 != 0)
++            && (crate::poolheap::holds_alias_heap(resource) || crate::texheap::is_placed(resource))
++        {
+             unsafe { list.ResourceBarrier(&[alias(resource)]); }
+         }
+         if from != to {
+@@ -248,7 +250,35 @@ mod tests {
+                 sync: [1, 1], access: [0, 0], layout: [from, to],
+                 resource: resource.as_raw(), sub: super::super::WHOLE, flags: 0,
+             };
+-            record(&list, &[super::super::FULL], &[barrier(&src, 0, 7), barrier(&dst, 0, 8)]);
++            assert!(!crate::poolheap::holds_alias_heap(&src));
++            assert!(!crate::poolheap::holds_alias_heap(&dst));
++            let heap_properties = D3D12_HEAP_PROPERTIES {
++                Type: D3D12_HEAP_TYPE_DEFAULT, CreationNodeMask: 1, VisibleNodeMask: 1, ..Default::default()
++            };
++            let allocation = device.GetResourceAllocationInfo(0, &[texture_desc]);
++            let mut heap: Option<ID3D12Heap> = None;
++            device.CreateHeap(&D3D12_HEAP_DESC {
++                SizeInBytes: allocation.SizeInBytes,
++                Properties: heap_properties,
++                Alignment: allocation.Alignment,
++                Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES,
++            }, &mut heap).unwrap();
++            let heap = heap.unwrap();
++            let mut placed: Option<ID3D12Resource> = None;
++            device.CreatePlacedResource(&heap, 0, &texture_desc, D3D12_RESOURCE_STATE_COMMON, None, &mut placed).unwrap();
++            let placed = placed.unwrap();
++            assert!(crate::poolheap::hold(&placed, &heap));
++            assert!(crate::poolheap::holds_alias_heap(&placed));
++            // All three declarations look like alias activations at the
++            // title boundary. Only the resource in the shared host heap
++            // should get an aliasing barrier; all still get transitions.
++            record(&list, &[super::super::FULL], &[
++                barrier(&src, LAYOUT_UNDEFINED, 7),
++                Texture { flags: 1, ..barrier(&dst, 0, 8) },
++                barrier(&placed, LAYOUT_UNDEFINED, 8),
++            ]);
++            list.CopyResource(&placed, &src);
++            record(&list, &[], &[barrier(&placed, 8, 0)]);
+             list.CopyResource(&dst, &src);
+             record(&list, &[], &[barrier(&src, 7, 0), barrier(&dst, 8, 1)]);
+             record(&list, &[], &[barrier(&dst, 1, 0)]);
+diff --git a/crates/larp-gpu/src/poolheap.rs b/crates/larp-gpu/src/poolheap.rs
+--- a/crates/larp-gpu/src/poolheap.rs
++++ b/crates/larp-gpu/src/poolheap.rs
+@@ -301,15 +301,35 @@ pub(crate) fn refused() {
+     COUNT[REFUSED].fetch_add(1, Relaxed);
+ }
+ 
++const HELD_HEAP: windows::core::GUID =
++    windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
++
++/// Only the host pool's actual placed/tiled creations hold this marker.
++/// Console placement and DISCARD do not establish host aliasing.
++pub(crate) fn holds_alias_heap(resource: &ID3D12Resource) -> bool {
++    use windows::core::{IUnknown, Interface};
++    let mut ptr = std::ptr::null_mut::<std::ffi::c_void>();
++    let mut size = std::mem::size_of_val(&ptr) as u32;
++    // SAFETY: both outputs are live and the private GUID stores an interface
++    // pointer. A successful GetPrivateData returns an owned COM reference.
++    unsafe {
++        if resource.GetPrivateData(&HELD_HEAP, &mut size, Some(std::ptr::from_mut(&mut ptr).cast())).is_err()
++            || ptr.is_null()
++        {
++            return false;
++        }
++        drop(IUnknown::from_raw(ptr));
++    }
++    true
++}
++
+ /// `resource`, placed in `heap`, holds it until the host destroys it.
+ /// `false` where it cannot be made to (said once): the caller lets the
+ /// resource go and makes the copy on its own.
+ pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
+-    // {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}
+-    const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
+     // SAFETY: a plain call on a live object; the host takes a reference of
+     // its own to the heap and releases it when it destroys the resource.
+-    match unsafe { resource.SetPrivateDataInterface(&KEY, heap) } {
++    match unsafe { resource.SetPrivateDataInterface(&HELD_HEAP, heap) } {
+         Ok(()) => true,
+         Err(e) => {
+             static SAID: std::sync::Once = std::sync::Once::new();
+diff --git a/crates/larp-gpu/src/texheap.rs b/crates/larp-gpu/src/texheap.rs
+--- a/crates/larp-gpu/src/texheap.rs
++++ b/crates/larp-gpu/src/texheap.rs
+@@ -58,6 +58,7 @@ unsafe extern "C" {
+     fn larp_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
+     fn larp_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
+     // LarpCity PR #5691: heap compaction.
++    fn larp_d3d12ma_is_placed(texture: *mut c_void) -> i32;
+     fn larp_d3d12ma_where(heaps: *mut c_void, texture: *mut c_void, heap: *mut u64, taken: *mut u64, size: *mut u64);
+     fn larp_d3d12ma_sparse(heaps: *mut c_void, most: u64, sparse: *mut u64, cap: u64, count: *mut u64, free: *mut u64);
+     fn larp_d3d12ma_relocate(
+@@ -245,6 +246,13 @@ pub(crate) fn bytes() -> Option<[u64; 2]> {
+     Some([heaps, taken])
+ }
+ 
++/// True only for a live texture actually placed by our D3D12MA shim,
++/// including dedicated heaps. The private Piece retains the allocation.
++pub(crate) fn is_placed(texture: &ID3D12Resource) -> bool {
++    // SAFETY: a live object query; the shim releases the temporary Piece.
++    unsafe { larp_d3d12ma_is_placed(texture.as_raw()) != 0 }
++}
++
+ /// The heap `texture` was placed in, as a number (never 0); `None` for a
+ /// texture with a heap of its own, or one not placed here.
+ /// (LarpCity PR #5691: heap compaction.)

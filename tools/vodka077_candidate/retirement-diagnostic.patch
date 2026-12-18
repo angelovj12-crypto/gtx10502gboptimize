@@ -1,0 +1,268 @@
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 67434536fc371348b3e0aa54aa93004fe43ff5a2..e9b0ea3ddf81eb75bd41bbd7ac2c7af63f28bf4a 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -2363,16 +2363,26 @@ fn buffer_allocation_failure_mark_is_thread_local() {
+ /// the debug layer's first error, if any (`LARP_D3D12_DEBUG=1` names
+ /// the command, on a D3D12 that has the layer).
+ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
++    fail_with_retirement(what, None)
++}
++
++fn fail_with_retirement(what: std::fmt::Arguments, retirement: Option<RetirementWait>) -> ! {
+     let host = host();
+     // SAFETY: a plain query.
+     let reason = host.and_then(|h| unsafe { h.device.GetDeviceRemovedReason() }.err());
+     let what = what.to_string();
+     let has_dred = ["; page fault", "; breadcrumbs", "; no device-removed data", "; no breadcrumbs"]
+         .iter().any(|marker| what.contains(marker));
+-    finish_failure(host, failure_details(what, reason, || {
++    let (mut text, removed) = failure_details(what, reason, || {
+         if dred_on() && !has_dred { host.map_or_else(String::new, |h| h.removal_data(&[])) }
+         else { String::new() }
+-    }))
++    });
++    if let Some(wait) = retirement {
++        use std::fmt::Write as _;
++        let wait = if removed { wait.unknown_completion() } else { wait };
++        let _ = write!(text, "; {wait}");
++    }
++    finish_failure(host, (text, removed))
+ }
+ 
+ fn failure_details(
+@@ -7312,7 +7322,27 @@ fn landable(line: &[Option<(usize, u64)>], completed: [u64; 2]) -> Option<usize>
+     if completed.contains(&u64::MAX) {
+         return None;
+     }
+-    Some(line.iter().position(|f| f.is_some_and(|(q, f)| f > completed[q])).unwrap_or(line.len()))
++    Some(first_unconfirmed(line, completed.map(Some)).unwrap_or(line.len()))
++}
++
++fn first_unconfirmed(
++    line: &[Option<(usize, u64)>], completed: [Option<u64>; 2],
++) -> Option<usize> {
++    line.iter().position(|flight| {
++        flight.is_some_and(|(queue, target)| completed[queue].is_none_or(|value| value < target))
++    })
++}
++
++#[test]
++fn retirement_check_identifies_the_first_unconfirmed_flight() {
++    let line = [Some((0, 40)), None, Some((0, 42)), Some((1, 17))];
++    assert_eq!(first_unconfirmed(&line, [Some(41), Some(17)]), Some(2));
++    assert_eq!(first_unconfirmed(&line, [Some(41), None]), Some(2));
++    assert_eq!(first_unconfirmed(&line, [Some(42), None]), Some(3));
++    assert_eq!(first_unconfirmed(&line, [Some(42), Some(17)]), None);
++    assert_eq!(landable(&line, [42, u64::MAX]), None);
++    assert_eq!(FenceCompletion(Some(0)).to_string(), "0");
++    assert_eq!(FenceCompletion(crate::fence::completed_fence(u64::MAX)).to_string(), "unknown");
+ }
+ 
+ /// For one plan of copies in the card's memory, with [`late`]: `flags`
+@@ -9391,6 +9421,49 @@ struct RelayFetch {
+     buffer: Option<(ID3D12Resource, usize, u64)>,
+ }
+ 
++struct FenceCompletion(Option<u64>);
++
++impl std::fmt::Display for FenceCompletion {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        match self.0 {
++            Some(value) => write!(f, "{value}"),
++            None => f.write_str("unknown"),
++        }
++    }
++}
++
++#[derive(Clone, Copy)]
++struct RetirementWait {
++    submission: u64,
++    queue: usize,
++    target: u64,
++    completed_at_check: Option<u64>,
++}
++
++impl RetirementWait {
++    fn new(flight: &Flight, completed_at_check: Option<u64>) -> Self {
++        Self { submission: flight.number, queue: flight.queue, target: flight.fence, completed_at_check }
++    }
++
++    fn unknown_completion(self) -> Self {
++        Self { completed_at_check: None, ..self }
++    }
++
++    fn report(self) {
++        tracing::warn!("submission retirement: waiting for fence; {}", self);
++    }
++}
++
++impl std::fmt::Display for RetirementWait {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(
++            f, "submission={} queue={} target_fence={} completed_at_check={}",
++            self.submission, crate::queues::name(self.queue), self.target,
++            FenceCompletion(self.completed_at_check),
++        )
++    }
++}
++
+ /// The thread that lands flights ([`late`]): as soon as the card has run
+ /// the first flights of the line it takes them, with what follows them,
+ /// and does what they left to do ([`Host::relay_land`]); else it waits for
+@@ -9434,18 +9507,30 @@ fn relay_worker() {
+                 // SAFETY: plain queries.
+                 let completed = host.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
+                 let Some(n) = landable(&fences, completed) else {
+-                    let blocked = line.line.iter().find_map(|item| match item {
+-                        Late::Run(flight) => Some((flight.number, flight.queue, flight.fence)),
+-                        _ => None,
+-                    });
++                    let samples = completed.map(crate::fence::completed_fence);
++                    let blocked = first_unconfirmed(&fences, samples)
++                        .and_then(|index| match line.line.get(index) {
++                            Some(Late::Run(flight)) => Some(RetirementWait::new(flight, None)),
++                            _ => None,
++                        });
+                     drop(line);
+-                    tracing::error!(?blocked, ?completed, "submission retirement: first queued submission and queue fence snapshot");
+-
++                    let first: &dyn std::fmt::Display = match &blocked {
++                        Some(wait) => wait,
++                        None => &"first_unconfirmed=unknown",
++                    };
++                    tracing::error!(
++                        "submission retirement snapshot; queue_samples_before_abort=(graphics={}, compute={}); {}",
++                        FenceCompletion(samples[crate::queues::GRAPHICS]),
++                        FenceCompletion(samples[crate::queues::COMPUTE]),
++                        first,
++                    );
+                     fail(format_args!("device removed while checking relay fences ({completed:?})"));
+                 };
+                 if n == 0 {
+-                    // The first thing is a flight the card has not run.
+-                    break Err(fences[0].unwrap_or((crate::queues::GRAPHICS, 0)));
++                    let Late::Run(flight) = &line.line[0] else {
++                        unreachable!("only a flight can block retirement");
++                    };
++                    break Err(RetirementWait::new(flight, Some(completed[flight.queue])));
+                 }
+                 line.settling = true;
+                 let items: Vec<Late> = line.line.drain(..n).collect();
+@@ -9461,12 +9546,12 @@ fn relay_worker() {
+         };
+         match next {
+             Ok(items) => host.relay_land(items, &mut fetch),
+-            Err((queue, target)) => {
++            Err(wait) => {
+                 let waiting = std::time::Instant::now();
+                 // SAFETY: the flight's queue's fence and this thread's event.
+                 let waited = unsafe {
+-                    host.fences[queue].SetEventOnCompletion(target, event).map(|()| {
+-                        wait_card(event, "the relay");
++                    host.fences[wait.queue].SetEventOnCompletion(wait.target, event).map(|()| {
++                        wait_card_with_retirement(event, "the relay", Some(wait));
+                     })
+                 };
+                 if waited.is_err() {
+@@ -14298,7 +14383,7 @@ impl Host {
+                                 }
+                             }
+                         };
+-                        cardwait::wait(self.event, "a synchronous submission", on_slow);
++                        cardwait::wait(self.event, "a synchronous submission", None, on_slow);
+                         stood(started);
+                         working(true);
+                     }
+@@ -17981,8 +18066,12 @@ fn unfinished_flights() {
+ }
+ 
+ fn wait_card(event: HANDLE, what: &'static str) {
++    wait_card_with_retirement(event, what, None);
++}
++
++fn wait_card_with_retirement(event: HANDLE, what: &str, retirement: Option<RetirementWait>) {
+     let _noted = crate::stall::doing(crate::stall::Doing::CardWait, 0);
+-    cardwait::wait(event, what, || {
++    cardwait::wait(event, what, retirement, || {
+         #[cfg(feature = "diagnostics")]
+         unfinished_flights();
+     });
+diff --git a/crates/larp-gpu/src/host/cardwait.rs b/crates/larp-gpu/src/host/cardwait.rs
+index a075e1eacbcd9110e424dfbfae4e1e13b61a69be..06791c556ca388077fe86e1294fdb6adf93b0bb6 100644
+--- a/crates/larp-gpu/src/host/cardwait.rs
++++ b/crates/larp-gpu/src/host/cardwait.rs
+@@ -41,32 +41,49 @@ fn wait_signaled(result: WAIT_EVENT) -> Result<bool, u32> {
+     }
+ }
+ 
+-fn check_device(what: &str) {
++fn check_device(what: &str, retirement: Option<super::RetirementWait>) {
+     if let Some(host) = super::host_if_initialized()
+         && let Err(error) = unsafe { host.device.GetDeviceRemovedReason() }
+     {
+-        super::fail(format_args!("host GPU device removed while waiting for {what}: {error}"));
++        super::fail_with_retirement(
++            format_args!("host GPU device removed while waiting for {what}: {error}"),
++            retirement.map(super::RetirementWait::unknown_completion),
++        );
+     }
+ }
+ 
+ pub(super) fn wait_unbounded(event: HANDLE, what: &str) {
+-    wait_in_mode(event, what, Mode::Off, || {});
++    wait_in_mode(event, what, Mode::Off, None, || {});
+ }
+ 
+-pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
+-    wait_in_mode(event, what, mode(), on_slow);
++pub(super) fn wait(
++    event: HANDLE,
++    what: &str,
++    retirement: Option<super::RetirementWait>,
++    on_slow: impl FnOnce(),
++) {
++    wait_in_mode(event, what, mode(), retirement, on_slow);
+ }
+ 
+-fn wait_in_mode(event: HANDLE, what: &str, mode: Mode, on_slow: impl FnOnce()) {
++fn wait_in_mode(
++    event: HANDLE,
++    what: &str,
++    mode: Mode,
++    retirement: Option<super::RetirementWait>,
++    on_slow: impl FnOnce(),
++) {
+     let start = Instant::now();
+     let bound = if mode == Mode::Watchdog { bound() } else { None };
+     let mut on_slow = Some(on_slow);
+     loop {
+         let result = unsafe { WaitForSingleObject(event, 1000) };
+         let signaled = wait_signaled(result).unwrap_or_else(|code| {
+-            super::fail(format_args!("card wait for {what} failed ({code:#x})"));
++            super::fail_with_retirement(
++                format_args!("card wait for {what} failed ({code:#x})"),
++                retirement,
++            );
+         });
+-        check_device(what);
++        check_device(what, retirement);
+         let elapsed = start.elapsed();
+         if signaled {
+             if mode != Mode::Off && elapsed >= Duration::from_secs(1) {
+@@ -80,11 +97,14 @@ fn wait_in_mode(event: HANDLE, what: &str, mode: Mode, on_slow: impl FnOnce()) {
+                 elapsed.as_secs(), super::started(), super::finished(),
+             );
+             crate::stall::say(&context);
+-            super::fail(format_args!("{context}"));
++            super::fail_with_retirement(format_args!("{context}"), retirement);
+         }
+         if mode != Mode::Off && elapsed >= Duration::from_secs(5)
+             && let Some(on_slow) = on_slow.take()
+         {
++            if let Some(wait) = retirement {
++                wait.report();
++            }
+             on_slow();
+         }
+     }

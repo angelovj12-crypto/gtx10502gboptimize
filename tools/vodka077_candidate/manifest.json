@@ -1,0 +1,24 @@
+{
+  "parts": 17,
+  "overlay_sha256": "5ca2995df4d86c5d30332df7175e4598ca49e9287be515c89d30009954146b6e",
+  "sync_source_tree": "12548a9917fecdb64e8831b292f4ad50e6541a30",
+  "source_tree": "f2b0601571fb7004e9d38b001358c40fd6abe491",
+  "release_version": "0.8.8",
+  "post_patches": [
+    {
+      "name": "retirement-diagnostic.patch",
+      "sha256": "62813149455196194c601f0d6e6b6dc3c27115cee523b37a0a6e435c51d6650f",
+      "source_tree": "5b34835439bff7d934067db517e97b3d4ae685ec"
+    },
+    {
+      "name": "legacy-alias-provenance.patch",
+      "sha256": "8ffe16d5caab5df61ca225d3aef85f3166e4f54201261200f317bf0aad36c415",
+      "source_tree": "fa071c69c167a4edbb21e3935d81191fb3c42fa0"
+    },
+    {
+      "name": "alias-account-diagnostic.patch",
+      "sha256": "9caee7d44a914a082feb941cacc26df176e655223f1b7e011719cbad1e75550f",
+      "source_tree": "f2b0601571fb7004e9d38b001358c40fd6abe491"
+    }
+  ]
+}
