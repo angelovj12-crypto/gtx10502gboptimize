@@ -100,6 +100,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib owned_copy_scratch_is_required_only_for_same_buffer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-shader --test key gcn_float_cache_tracks_wave_range_and_policy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib -- planner_reuses_storage readback_cancels_every_cut readback_veto_retains gcn_fast_profile tool_and_runtime_publish_same_settings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib barriers::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib retirement_check_identifies_the_first_unconfirmed_flight

@@ -9,6 +9,22 @@ Based on [Vodka v0.8.1](https://github.com/skuza-oss/vodka/tree/da4549a766325fae
 - #213. HCInitialize is still missing. Do not mask this by returning success. #210 needs a minigame-specific trace. #204 and #196 need Arc pipeline traces under Proton.
 - PRs #144 and #163 already have adaptations in the base. #202 and #212 target older overlays and need fresh FG and library compatibility testing. #209 overlaps the native Linux launcher and is outside this Windows package.
 
+## Legacy GPU follow-up on vodka-dev
+
+The [0.8.9 release](https://github.com/cgz12345/vodka-legacy/releases/tag/v0.8.9) does not include this follow-up. The development patch touches shared D3D12 submission, mesh pipeline setup and shader translation. No hardware-specific FPS improvement has been measured.
+
+### Hardware and open reports
+
+- **Radeon Pro VII, Vega 20, 0x66A1 (#167)**. The reporter's D3D12 message 528 identifies a committed resource incorrectly receiving an aliasing barrier in 0.8.8. The 0.8.9 base already checks allocation origin. The barrier constructor now refuses unverified resources itself. The WARP test checks two committed textures and one placed texture directly, then closes and executes the list. Retest the account screen on the original board. Check for message 528 and Close returning 0x80070057.
+- **Vega 56, 0x687F (#131)**. The reporter withdrew the earlier gameplay result. The four logs show 0x887A0006 with five to eight outstanding submissions. Three report no active pipeline creation. Compute 052a2316a03b9ba1 appears in each queue snapshot and also in a successful launch. It is insufficient evidence to skip that shader. For one diagnostic run set LARP_D3D12_DRED=hw before starting the launcher and save the last completed breadcrumb and fault information. [Upstream #2778](https://github.com/skuza-oss/vodka/issues/2778) is an unsupported adapter report, with no upstream Vega fix.
+- **Polaris RX 580 and Vega**. For native Windows AMD adapters reporting only Wave64, try one process at a time with LARP_GCN_FLOAT=1 for min/max, 2 for FP32 fractional part, or 3 for both. Leave it unset for the baseline. Close the launcher fully between runs. Use the same save, fixed camera and warmed caches with FG off. Inspect vehicle edges, mirrors and indoor highlights. No med3, half-precision or legacy-product changes. This experiment follows the [RX 580 comparison by HeitorMinuzzo](https://github.com/HeitorMinuzzo/polaris-port/commit/c8c86fe). Other vendors, mixed-width devices and Wine retain their existing arithmetic.
+- **RX 5700 XT (#159, #197), GTX 1070/1080 Ti (#18, #179)**. Terrain handling and the readback veto from [upstream #1048](https://github.com/skuza-oss/vodka/pull/1048) are already present. Keep the veto while reusing texture keys between calls. Whole-resource transitions avoid two temporary vectors. Compare identical doorway and driving sequences with FG off. [LowSpec 595bddcf](https://github.com/sazory28/vodka-nomesh-lowspec/commit/595bddcf) has overlapping mesh binding, pager backoff and XeSS budgeting work. Do not stack duplicate patches or assume the same speedup.
+- **Pascal Proton (#216) and Arc A770 (#196, #204)**. Keep the Wine view lifetime and RTAS defaults. The Arc stall needs a matching pipeline hash and driver trace. No Pascal or Arc hang fix is claimed.
+
+### Local checks
+
+Eight GPU tests including WARP, two shader policy tests and a shader cache integration test passed. The separate vendor source scanner still flags the diagnostic string at ambient.rs line 2202 on both the original 0.8.9 tree and this branch. The scanner was left enabled and unchanged.
+
 ## Issue snapshot on 2026-12-19
 
 Status before this release. Open reports remain open pending hardware confirmation.

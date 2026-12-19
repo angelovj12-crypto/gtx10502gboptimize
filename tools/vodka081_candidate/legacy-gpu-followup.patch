@@ -1,0 +1,356 @@
+diff --git a/crates/larp-gpu/src/barriers/legacy.rs b/crates/larp-gpu/src/barriers/legacy.rs
+index 641e2eb..d716828 100644
+--- a/crates/larp-gpu/src/barriers/legacy.rs
++++ b/crates/larp-gpu/src/barriers/legacy.rs
+@@ -39,14 +39,14 @@ pub(crate) fn state(layout: u32, flags: u32) -> D3D12_RESOURCE_STATES {
+     D3D12_RESOURCE_STATES(crate::host::legal_for(flags, bits) as i32)
+ }
+ 
+-fn subresources(sub: [u32; 6], [mips, slices, planes]: [u32; 3]) -> Vec<u32> {
++fn subresources(sub: [u32; 6], [mips, slices, planes]: [u32; 3]) -> smallvec::SmallVec<[u32; 4]> {
+     if sub[1] == 0 {
+         if sub[0] == u32::MAX || sub[0] < mips.saturating_mul(slices).saturating_mul(planes) {
+-            return vec![sub[0]];
++            return smallvec::smallvec![sub[0]];
+         }
+-        return Vec::new();
++        return smallvec::SmallVec::new();
+     }
+-    let mut indices = Vec::new();
++    let mut indices = smallvec::SmallVec::new();
+     for plane in sub[4]..sub[4].saturating_add(sub[5]).min(planes) {
+         for slice in sub[2]..sub[2].saturating_add(sub[3]).min(slices) {
+             for mip in sub[0]..sub[0].saturating_add(sub[1]).min(mips) {
+@@ -67,8 +67,13 @@ fn uav() -> D3D12_RESOURCE_BARRIER {
+     }
+ }
+ 
+-fn alias(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
+-    D3D12_RESOURCE_BARRIER {
++// #167: a discard flag alone says nothing about the backing allocation.
++// Require positive placement evidence even when the debug layer is absent.
++fn alias(resource: &ID3D12Resource) -> Option<D3D12_RESOURCE_BARRIER> {
++    if !crate::poolheap::holds_alias_heap(resource) && !crate::texheap::is_placed(resource) {
++        return None;
++    }
++    Some(D3D12_RESOURCE_BARRIER {
+         Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+         Anonymous: D3D12_RESOURCE_BARRIER_0 {
+@@ -77,7 +82,7 @@ fn alias(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
+                 pResourceAfter: unsafe { std::mem::transmute_copy(resource) },
+             }),
+         },
+-    }
++    })
+ }
+ 
+ fn transition(resource: &ID3D12Resource, from: D3D12_RESOURCE_STATES, to: D3D12_RESOURCE_STATES, sub: u32) -> D3D12_RESOURCE_BARRIER {
+@@ -105,17 +110,20 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, globals: &[Global], textu
+         let from = state(t.layout[0], desc.Flags.0 as u32);
+         let to = state(t.layout[1], desc.Flags.0 as u32);
+         if (t.layout[0] == LAYOUT_UNDEFINED || t.flags & 1 != 0)
+-            && (crate::poolheap::holds_alias_heap(resource) || crate::texheap::is_placed(resource))
++            && let Some(activation) = alias(resource)
+         {
+-            unsafe { list.ResourceBarrier(&[alias(resource)]); }
++            unsafe { list.ResourceBarrier(&[activation]); }
+         }
+         if from != to {
+-            let indices = if t.sub[0] == u32::MAX && t.sub[1] == 0 {
+-                vec![u32::MAX]
+-            } else {
+-                subresources(t.sub, crate::resource::shape_of(resource, &desc))
+-            };
+-            let barriers: Vec<_> = indices.into_iter().map(|sub| transition(resource, from, to, sub)).collect();
++            // The common all-subresources transition needs neither a shape
++            // lookup nor heap storage. Keep activation before transition (#167).
++            if t.sub[0] == u32::MAX && t.sub[1] == 0 {
++                unsafe { list.ResourceBarrier(&[transition(resource, from, to, u32::MAX)]); }
++                continue;
++            }
++            let indices = subresources(t.sub, crate::resource::shape_of(resource, &desc));
++            let barriers: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> =
++                indices.into_iter().map(|sub| transition(resource, from, to, sub)).collect();
+             if !barriers.is_empty() {
+                 unsafe { list.ResourceBarrier(&barriers); }
+             }
+@@ -269,6 +277,9 @@ mod tests {
+             let placed = placed.unwrap();
+             assert!(crate::poolheap::hold(&placed, &heap));
+             assert!(crate::poolheap::holds_alias_heap(&placed));
++            assert!(alias(&src).is_none());
++            assert!(alias(&dst).is_none());
++            assert_eq!(alias(&placed).unwrap().Type, D3D12_RESOURCE_BARRIER_TYPE_ALIASING);
+             // All three declarations look like alias activations at the
+             // title boundary. Only the resource in the shared host heap
+             // should get an aliasing barrier; all still get transitions.
+@@ -324,8 +335,11 @@ mod tests {
+         assert_eq!(state(22, 0), D3D12_RESOURCE_STATE_COPY_SOURCE);
+         assert_eq!(state(19, 2).0, 0x8e0);
+         assert_eq!(state(19, 8).0, 0x800);
+-        assert_eq!(subresources([u32::MAX, 0, 0, 0, 0, 0], [4, 3, 2]), [u32::MAX]);
+-        assert_eq!(subresources([1, 2, 1, 2, 1, 1], [4, 3, 2]), [17, 18, 21, 22]);
++        assert_eq!(subresources([u32::MAX, 0, 0, 0, 0, 0], [4, 3, 2]).as_slice(), &[u32::MAX]);
++        assert_eq!(subresources([1, 2, 1, 2, 1, 1], [4, 3, 2]).as_slice(), &[17, 18, 21, 22]);
++        assert!(!subresources([1, 2, 1, 2, 1, 1], [4, 3, 2]).spilled());
++        let large = subresources([0, 4, 0, 3, 0, 2], [4, 3, 2]);
++        assert!(large.into_iter().eq(0..24));
+         assert!(subresources([24, 0, 0, 0, 0, 0], [4, 3, 2]).is_empty());
+         assert_eq!(buffer_state(Who::RootUav, false), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+         assert_eq!(buffer_state(Who::CopyDest, false), D3D12_RESOURCE_STATE_COPY_DEST);
+diff --git a/crates/larp-gpu/src/host/sendprep.rs b/crates/larp-gpu/src/host/sendprep.rs
+index 7600723..0bea186 100644
+--- a/crates/larp-gpu/src/host/sendprep.rs
++++ b/crates/larp-gpu/src/host/sendprep.rs
+@@ -202,7 +202,7 @@ struct Summary {
+ }
+ 
+ /// Resource keys only, collected across all title lists in the call.
+-type TextureWrites = smallvec::SmallVec<[usize; 32]>;
++type TextureWrites = Vec<usize>;
+ 
+ /// The summary of `hosts` (one title list's host lists). With `line` (the
+ /// flights' writes in the air, joined, and by copy), what planning may take
+@@ -351,6 +351,7 @@ struct Plan {
+ 
+ #[derive(Default)]
+ struct PlanScratch {
++    textures: TextureWrites,
+     seen: super::FastSet<This>,
+     written: Vec<(usize, usize)>,
+     by_copy: Vec<(usize, usize, usize)>,
+@@ -360,6 +361,7 @@ struct PlanScratch {
+ impl PlanScratch {
+     fn clear(&mut self) {
+         use super::Reuse;
++        self.textures.reuse();
+         self.seen.reuse();
+         self.written.reuse();
+         self.by_copy.reuse();
+@@ -429,7 +431,7 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
+ }
+ 
+ fn plan_in(lists: &[This], threshold: u64, scratch: &mut PlanScratch) -> Plan {
+-    let PlanScratch { seen, written, by_copy, summaries } = scratch;
++    let PlanScratch { seen, written, by_copy, summaries, textures } = scratch;
+     if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
+         add(CUT_TWICE, 1);
+         return Plan {
+@@ -450,13 +452,12 @@ fn plan_in(lists: &[This], threshold: u64, scratch: &mut PlanScratch) -> Plan {
+         written.extend_from_slice(&line.written);
+         by_copy.extend_from_slice(&line.by_copy);
+     }
+-    let mut textures = TextureWrites::new();
+     if summaries.len() < lists.len() {
+         summaries.resize_with(lists.len(), Summary::default);
+     }
+     let sums = &mut summaries[..lists.len()];
+     for ((&list, hosts), summary) in lists.iter().zip(hosts).zip(sums.iter_mut()) {
+-        summarize(summary, &hosts, Some((written, by_copy)), &mut textures);
++        summarize(summary, &hosts, Some((written, by_copy)), textures);
+         // Keep setup syncs in the first group because they order the whole
+         // submission behind earlier work on the other queue.
+         summary.run |= crate::list::has_setup_sync(list);
+@@ -464,7 +465,7 @@ fn plan_in(lists: &[This], threshold: u64, scratch: &mut PlanScratch) -> Plan {
+     // Check at the last planning step under host.submitted, after releasing
+     // line and every deferred lock. Never hold the registry across submit.
+     let cuts = cut_bounds_with(sums, parts(), threshold, || {
+-        crate::copyback::buffers::will_copy(&textures)
++        crate::copyback::buffers::will_copy(textures)
+     });
+     Plan {
+         cuts,
+@@ -989,10 +990,14 @@ mod tests {
+             writes: vec![(0, 2, 3)],
+             title_writes: vec![(3, 4)],
+         });
++        scratch.textures.extend(0..96);
++        let capacity = scratch.textures.capacity();
+         scratch.written.push((10, 20));
+         scratch.by_copy.push((1, 10, 20));
+         let capacities = (scratch.seen.capacity(), scratch.written.capacity(), scratch.by_copy.capacity());
+         scratch.clear();
++        assert!(scratch.textures.is_empty());
++        assert_eq!(scratch.textures.capacity(), capacity);
+         assert!(scratch.seen.is_empty() && scratch.written.is_empty() && scratch.by_copy.is_empty());
+         assert_eq!(capacities, (scratch.seen.capacity(), scratch.written.capacity(), scratch.by_copy.capacity()));
+         assert!(scratch.seen.insert(list));
+diff --git a/crates/larp-gpu/src/mesh_emu.rs b/crates/larp-gpu/src/mesh_emu.rs
+index d9180ae..2280ed7 100644
+--- a/crates/larp-gpu/src/mesh_emu.rs
++++ b/crates/larp-gpu/src/mesh_emu.rs
+@@ -570,15 +570,20 @@ fn fast_enabled_for(value: Option<&str>, wine: bool, clear: bool, auto: bool) ->
+     }
+ }
+ 
++fn fast_override() -> Option<&'static str> {
++    static VALUE: OnceLock<Option<String>> = OnceLock::new();
++    VALUE.get_or_init(|| std::env::var("LARP_MESH_FAST").ok()).as_deref()
++}
++
+ pub(crate) fn fast_enabled() -> bool {
+     static ON: OnceLock<bool> = OnceLock::new();
+     *ON.get_or_init(|| {
+-        let value = std::env::var("LARP_MESH_FAST").ok();
++        let value = fast_override();
+         let amd = larp_shader::emit::host_is_amd();
+         let wave64 = larp_shader::emit::host_wave64_only();
+         let dedicated = if amd && wave64 { host().map_or(0, |h| h.adapter_memory()) } else { 0 };
+         let auto = gcn_fast_default(amd, wave64, dedicated);
+-        let enabled = fast_enabled_for(value.as_deref(), crate::host::on_wine(),
++        let enabled = fast_enabled_for(value, crate::host::on_wine(),
+             std::env::var_os("LARP_MESH_EMU_CLEAR").is_some_and(|v| v == "1"), auto);
+         tracing::info!(enabled, auto = enabled && value.is_none(), dedicated_mb = dedicated >> 20,
+             "mesh fast: indexed vertex recomputation profile");
+@@ -587,7 +592,7 @@ pub(crate) fn fast_enabled() -> bool {
+ }
+ 
+ pub(crate) fn fast_requires_minimal() -> bool {
+-    std::env::var_os("LARP_MESH_FAST").is_none()
++    fast_override().is_none()
+ }
+ 
+ fn mesh_output_size_for(value: Option<&str>) -> Option<u64> {
+diff --git a/crates/larp-gpu/src/vendor.rs b/crates/larp-gpu/src/vendor.rs
+index 8b28001..c891b68 100644
+--- a/crates/larp-gpu/src/vendor.rs
++++ b/crates/larp-gpu/src/vendor.rs
+@@ -376,6 +376,7 @@ fn publish_translator_facts(policy: &HostPolicy, wave: Option<u32>, null_slot: O
+         promoted_cbv_shift,
+     } = policy.translator;
+     emit::set_translator_facts(emit::TranslatorFacts {
++        allow_gcn_float: policy.vendor == Vendor::Amd && !wine,
+         wine,
+         join_edges,
+         loop_exit,
+diff --git a/crates/larp-shader/src/emit/key.rs b/crates/larp-shader/src/emit/key.rs
+index 45deaac..91f132a 100644
+--- a/crates/larp-shader/src/emit/key.rs
++++ b/crates/larp-shader/src/emit/key.rs
+@@ -33,6 +33,7 @@ pub fn manifest() -> Option<&'static Manifest> {
+ 
+ pub const LATER_SWITCHES: &[&str] = &[
+     "LARP_HOST_FLOAT",
++    "LARP_GCN_FLOAT",
+     "LARP_AMD_FAST_FP",
+     "LARP_KILLS_GO_ON",
+     "LARP_SHADER_PROFILES",
+@@ -53,6 +54,7 @@ pub const EMULATION: &[&str] = &[
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct TranslatorFacts {
++    pub allow_gcn_float: bool,
+     pub wine: bool,
+     pub join_edges: bool,
+     pub loop_exit: bool,
+@@ -61,6 +63,7 @@ pub struct TranslatorFacts {
+     pub promoted_cbv_shift: bool,
+ }
+ static FACTS: RwLock<TranslatorFacts> = RwLock::new(TranslatorFacts {
++    allow_gcn_float: false,
+     wine: false,
+     join_edges: false,
+     loop_exit: false,
+@@ -203,6 +206,7 @@ impl EffectiveSettings {
+             profile_file,
+         } = self;
+         let TranslatorFacts {
++            allow_gcn_float: _, // effective choice is already encoded by float_bits
+             wine,
+             join_edges,
+             loop_exit,
+diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
+index a30698c..ce11462 100644
+--- a/crates/larp-shader/src/emit/lower.rs
++++ b/crates/larp-shader/src/emit/lower.rs
+@@ -3340,6 +3340,31 @@ pub(crate) fn resolve_host_float_bits(raw_bits: u32, is_nvidia: bool) -> u32 {
+     if is_nvidia { raw_bits & 0b111 } else { 0 }
+ }
+ 
++// Polaris-port c8c86fe tested native min/max and FP32 fract on RX 580.
++// Keep legacy product and med3 out of the GCN mask. Bit 3 distinguishes
++// native FP32 fract in the existing shader key, even for a shared cache.
++fn gcn_float_bits(value: Option<&str>, amd: bool, wave64_only: bool) -> u32 {
++    if !amd || !wave64_only { return 0; }
++    match value.map(str::trim) {
++        Some("1") => 1,
++        Some("2") => 8,
++        Some("3") => 9,
++        _ => 0,
++    }
++}
++
++#[test]
++fn gcn_float_is_explicit_and_excludes_med3_and_legacy_mul() {
++    for value in [None, Some("0"), Some("off"), Some("7"), Some("invalid")] {
++        assert_eq!(gcn_float_bits(value, true, true), 0);
++    }
++    for (value, bits) in [("1", 1), ("2", 8), (" 3 ", 9)] {
++        assert_eq!(gcn_float_bits(Some(value), true, true), bits);
++        assert_eq!(gcn_float_bits(Some(value), true, false), 0);
++        assert_eq!(gcn_float_bits(Some(value), false, true), 0);
++    }
++}
++
+ /// Bitmask of enabled host float fast-paths (bit 0: FMax/FMin, bit 1: legacy_mul,
+ /// bit 2: med3 clamp). Opt-in on NVIDIA via `LARP_HOST_FLOAT=1` (or bitmask `1..7`);
+ /// defaults to `0` (off) so existing shader caches and default lowering stay unchanged.
+@@ -3364,6 +3389,12 @@ pub fn host_float_bits() -> u32 {
+             })
+             .unwrap_or(0)
+     });
++    static GCN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
++    if let Some(value) = GCN.get_or_init(|| std::env::var("LARP_GCN_FLOAT").ok()) {
++        if host_wave64_only() && super::translator_facts().allow_gcn_float {
++            return gcn_float_bits(Some(value), true, true);
++        }
++    }
+     resolve_host_float_bits(bits, host_nvidia())
+ }
+ 
+@@ -15026,6 +15057,7 @@ impl<'a> Lower<'a> {
+                 };
+                 let r = match op {
+                     12 | 13 => self.trig_turns(a, op == 12),
++                    22 if host_float_bits() & 8 != 0 => self.unary(22, a),
+                     22 => self.fract(a, 1.0, f32::from_bits(0x3F7F_FFFF)),
+                     _ => self.unary(op, a),
+                 };
+diff --git a/crates/larp-shader/tests/key.rs b/crates/larp-shader/tests/key.rs
+index 6129a63..14f16cf 100644
+--- a/crates/larp-shader/tests/key.rs
++++ b/crates/larp-shader/tests/key.rs
+@@ -301,6 +301,24 @@ fn every_setter_moves_settings_and_generation() {
+     println!("signature {}", hex(&emit::signature_of(&s)));
+ }
+ 
++#[test]
++fn gcn_float_cache_tracks_wave_range_and_policy() {
++    if std::env::var_os("TEST_TRANSLATOR").is_some() {
++        emit::set_host_wave_range(64, 64);
++        assert_eq!(emit::host_float_bits(), 0);
++        emit::set_translator_facts(emit::TranslatorFacts { allow_gcn_float: true, ..Default::default() });
++        let active = emit::effective_settings();
++        assert_eq!(active.float_bits, 9);
++        emit::set_host_wave_range(32, 64);
++        let mixed = emit::effective_settings();
++        assert_eq!(mixed.float_bits, 0);
++        assert_ne!(emit::signature_of(&active), emit::signature_of(&mixed));
++        println!("signature {}", hex(&emit::signature_of(&active)));
++        return;
++    }
++    child("gcn_float_cache_tracks_wave_range_and_policy", "custom", Some(("LARP_GCN_FLOAT", "3".as_ref())));
++}
++
+ #[test]
+ fn each_later_switch_when_set_changes_signature() {
+     if let Ok(mode) = std::env::var("TEST_TRANSLATOR") {
+@@ -626,6 +644,7 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
+     ("emit/lower.rs", "module", "HOST_NVIDIA", Setting("nvidia")),
+     ("emit/lower.rs", "module", "HOST_IS_AMD", Setting("amd")),
+     ("emit/lower.rs", "module", "HOST_RDNA2", Setting("rdna2")),
++    ("emit/lower.rs", "host_float_bits", "GCN", EnvCache("LARP_GCN_FLOAT")),
+     ("emit/lower.rs", "host_float_bits", "ASKED", EnvCache("LARP_HOST_FLOAT")),
+     ("emit/lower.rs", "tls", "NEEDS", ThreadScope),
+     ("emit/lower.rs", "tls", "CONSOLE_BRANCHES", ThreadScope),
