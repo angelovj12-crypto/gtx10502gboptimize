@@ -2,7 +2,7 @@
   "parts": 17,
   "overlay_sha256": "1967021dc990f269b5da1c784defd87cbb08c4452a9c848695104af7ee745607",
   "sync_source_tree": "fc8fcb6de5665f0f43276480977b6fad899ac7aa",
-  "source_tree": "e307ee118f8c8be52b81399b873714280296a3d2",
+  "source_tree": "4b3b511921a31a33e82a1381f67c8bfdbde8d32c",
   "release_version": "0.8.8",
   "post_patches": [
     {
@@ -14,6 +14,11 @@
       "name": "split-fixture-opt-in.patch",
       "sha256": "c3e406b088e07bdacedca90e23e465ce47d78506ab20c43e09ba9fe3db89cf54",
       "source_tree": "e307ee118f8c8be52b81399b873714280296a3d2"
+    },
+    {
+      "name": "pager-legacy-fixtures.patch",
+      "sha256": "8c9f60122bb7696e84b926d4b7eb4ebe285975fe3611751522b67c272f967dee",
+      "source_tree": "4b3b511921a31a33e82a1381f67c8bfdbde8d32c"
     }
   ]
 }

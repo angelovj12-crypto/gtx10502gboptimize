@@ -1,0 +1,51 @@
+diff --git a/crates/larp-gpu/src/pager.rs b/crates/larp-gpu/src/pager.rs
+index 8658dbca73a62192041ae5cbc74ba08ad8c44317..653da49cc0f11e2a96c0b8e03ed33d31fad29510 100644
+--- a/crates/larp-gpu/src/pager.rs
++++ b/crates/larp-gpu/src/pager.rs
+@@ -544,9 +544,10 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
+ }
+ 
+ /// The target for scaling streaming categories. Use the explicit target when
+-/// present. For an adapter under 10 GiB, use half the lesser of dedicated
+-/// memory and the process budget, rounded down to 64 KiB. Cap at 3600 MiB
+-/// so scaling stays active below the Series S native pool of 3977 MiB.
++/// present. For an adapter under 10 GiB, Legacy uses one third of the lesser
++/// of dedicated memory and the process budget, rounded down to 64 KiB.
++/// Adapters with 5500 MiB to under 8 GiB dedicated and at least 4 GiB process
++/// budget get a 2400 MiB minimum.
+ ///
+ /// `nvidia_wine` (a discrete NVIDIA card under Wine/Proton): keep one third
+ /// on a card of any size, but at most [`NVIDIA_WINE_MOST`]. There the title's
+@@ -2848,7 +2849,7 @@ mod tests {
+     fn eight_gb_auto_target_reserves_small_categories_before_scaling() {
+         const MIB: u64 = 1 << 20;
+         let target = auto_category_target(0, 7200 * MIB, 8 << 30, false);
+-        assert_eq!(target, 3600 * MIB);
++        assert_eq!(target, 2400 * MIB);
+         // A 6000 MiB native pool leaves 5976 MiB after the small categories.
+         with_map_pool(6000 * MIB, 1, |t, _| {
+             let mut categories = [3984, 1992, 16, 8, 0, 0, 0, 0, 0, 0].map(|mb| mb * MIB);
+@@ -2864,14 +2865,17 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn eight_gb_auto_target_scales_series_s_without_cutting_small_categories() {
++    fn eight_gb_auto_and_explicit_targets_preserve_small_series_s_categories() {
+         const MIB: u64 = 1 << 20;
+-        // Half of 6629 MiB still includes the final half MiB at 64 KiB granularity.
+-        for (available, expected, pages) in [
+-            (6629, 3314 * MIB + MIB / 2, [13692, 1277, 1330, 1064, 1330]),
+-            (7200, 3600 * MIB, [14887, 1388, 1446, 1157, 1446]),
++        // Legacy auto uses one third, rounded down to whole 64 KiB pages.
++        // Explicit targets retain the original larger Series S fixtures.
++        for (available, asked, expected, pages) in [
++            (6629, 0, 35_354 * PAGE as u64, [9071, 846, 881, 705, 881]),
++            (7200, 0, 2400 * MIB, [9867, 920, 958, 767, 958]),
++            (6629, 3314 * MIB + MIB / 2, 3314 * MIB + MIB / 2, [13692, 1277, 1330, 1064, 1330]),
++            (7200, 3600 * MIB, 3600 * MIB, [14887, 1388, 1446, 1157, 1446]),
+         ] {
+-            let target = auto_category_target(0, available * MIB, 8 << 30, false);
++            let target = auto_category_target(asked, available * MIB, 8 << 30, false);
+             assert_eq!(target, expected);
+             with_map_pool(3977 * MIB, 1, |t, _| {
+                 let mut categories = [1029, 96, 100, 80, 100, 16, 8, 16, 1, 0].map(|mb| mb * MIB);

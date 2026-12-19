@@ -50,7 +50,7 @@ def main():
     if digest(packed) != manifest["overlay_sha256"]:
         raise SystemExit("Legacy 0.8.0 overlay digest mismatch")
     post_patches = manifest.get("post_patches", [])
-    allowed = ("retirement-diagnostic.patch", "legacy-alias-provenance.patch", "alias-account-diagnostic.patch", "translate-manifest-followup.patch", "package-fixture-order.patch", "split-fixture-opt-in.patch")
+    allowed = ("retirement-diagnostic.patch", "legacy-alias-provenance.patch", "alias-account-diagnostic.patch", "translate-manifest-followup.patch", "package-fixture-order.patch", "split-fixture-opt-in.patch", "pager-legacy-fixtures.patch")
     names = [entry["name"] for entry in post_patches]
     if names != [name for name in allowed if name in names]:
         raise SystemExit("unexpected or out-of-order 0.8.0 follow-up patches")
