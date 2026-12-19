@@ -32,6 +32,23 @@ Use these as the first controlled baseline, then change one setting at a time:
 If 720p is still too slow, try 1280x720 with FSR Performance only after recording
 the Balanced baseline. If the image becomes too soft, return to Balanced.
 
+## Diagnosis from the supplied v0.8.7 run
+
+The supplied runtime log is a single-machine observation, not a benchmark:
+
+- Reported GPU memory use reached 2,078 MiB against a local budget of about 1,600 MiB.
+- The worst measured section fell to about 0.7 FPS, with GPU waits exceeding 1,000 ms.
+- A texture allocation of roughly 11 MiB failed and the log reported D3D12 out-of-memory errors.
+- Frame generation was enabled at 2x. The output was 1920x1080 while FSR was rendering internally at 640x368 (Ultra Performance).
+
+This points to GPU-memory pressure and GPU stalls as the immediate bottleneck; simply lowering unrelated CPU settings is unlikely to address it. The first controlled baseline should therefore use 1280x720 output, FSR Balanced if available, and frame generation off. Keep memory and streaming budgets automatic. Do not force a smaller streaming pool: starving the title's stream pool can cause missing assets or scripted streaming failures.
+
+## Why this profile does not include a runtime allocator patch
+
+The log identifies allocation pressure, but it does not identify which allocator, residency, descriptor, or texture-streaming code path caused the over-budget condition. A speculative hard cap or more aggressive eviction could make streaming worse or introduce device-loss bugs. The active development branch is newer than the user's installed v0.8.7 build, so a change against that branch cannot be represented as a fix for the installed binary without a matching build and test.
+
+A runtime optimization should be accepted only after it is made against the exact v0.8.7 source/replay inputs and passes a same-scene before/after comparison with frame generation off, a warmed cache, GPU memory telemetry, frame times, and a regression test. Until then, the profile above is a conservative configuration change, not a claim that the source code has been optimized or that FPS will improve by a particular amount.
+
 ## Compilation and cache
 
 - Use the complete Windows release package, not the GitHub source-code archive.
