@@ -321,7 +321,11 @@ pub(crate) struct Sample {
 
 pub(crate) const MOST_PRESSURE: u32 = 4;
 const CARD_OVER_MOST: u32 = 2;
-const RAISE_FRAMES: u32 = 12;
+// pressure_tick samples no more often than every 250 ms. Two consecutive
+// hot samples can therefore raise pressure in about 500 ms at 4+ FPS; at
+// lower frame rates the response follows the frame cadence. The former
+// twelve-sample threshold took at least three seconds at that cadence.
+const RAISE_SAMPLES: u32 = 2;
 const LOWER_FRAMES: u32 = 40;
 const BOUNCE_FRAMES: u32 = 80;
 const MOST_BOUNCES: u32 = 3;
@@ -348,7 +352,7 @@ impl Pressure {
         if pressed {
             self.calm = 0;
             self.hot = self.hot.saturating_add(1);
-            if self.hot >= RAISE_FRAMES && self.level < MOST_PRESSURE {
+            if self.hot >= RAISE_SAMPLES && self.level < MOST_PRESSURE {
                 self.hot = 0;
                 if self.since_lower <= BOUNCE_FRAMES {
                     self.bounces = (self.bounces + 1).min(MOST_BOUNCES);
@@ -741,8 +745,8 @@ mod pressure_tests {
     const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_over: false };
     const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_over: false };
 
-    fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
-        (0..frames).filter_map(|_| p.step(s)).collect()
+    fn run(p: &mut Pressure, s: Sample, samples: u32) -> Vec<u32> {
+        (0..samples).filter_map(|_| p.step(s)).collect()
     }
 
     #[test]
@@ -773,16 +777,16 @@ mod pressure_tests {
     #[test]
     fn refusals_raise_fast_and_calm_lowers_slowly() {
         let mut p = Pressure::default();
-        assert!(run(&mut p, PRESSED, RAISE_FRAMES - 1).is_empty());
-        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2]);
+        assert!(run(&mut p, PRESSED, RAISE_SAMPLES - 1).is_empty());
+        assert_eq!(run(&mut p, PRESSED, RAISE_SAMPLES * MOST_PRESSURE), [1, 2]);
         assert!(run(&mut p, PRESSED, 1000).is_empty());
-        assert_eq!(run(&mut p, Sample { card_over: true, ..PRESSED }, RAISE_FRAMES * 2), [3, 4]);
+        assert_eq!(run(&mut p, Sample { card_over: true, ..PRESSED }, RAISE_SAMPLES * 2), [3, 4]);
         assert_eq!(run(&mut p, PRESSED, LOWER_FRAMES * 2), [3, 2]);
         assert!(run(&mut p, Sample { refused: 0, pool_milli: 990, card_over: false }, 10_000).is_empty());
         assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
         assert_eq!(run(&mut p, CALM, 1), [1]);
         let mut q = Pressure::default();
-        assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_over: true }, RAISE_FRAMES), [1]);
+        assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_over: true }, RAISE_SAMPLES), [1]);
     }
 
     #[test]
@@ -791,7 +795,7 @@ mod pressure_tests {
         let mut p = Pressure::default();
         assert_eq!(run(&mut p, OVER, 100_000), (1..=CARD_OVER_MOST).collect::<Vec<_>>());
         let hot = Sample { refused: 5, pool_milli: 1000, card_over: true };
-        assert_eq!(run(&mut p, hot, RAISE_FRAMES * 2), [3, 4]);
+        assert_eq!(run(&mut p, hot, RAISE_SAMPLES * 2), [3, 4]);
         let levels = run(&mut p, OVER, 1_000_000);
         assert_eq!(levels.last(), Some(&CARD_OVER_MOST));
         assert!(levels.iter().all(|&l| l >= CARD_OVER_MOST));
@@ -800,15 +804,15 @@ mod pressure_tests {
     #[test]
     fn a_lowering_undone_soon_after_asks_for_a_longer_calm() {
         let mut p = Pressure::default();
-        run(&mut p, PRESSED, RAISE_FRAMES * 2);
+        run(&mut p, PRESSED, RAISE_SAMPLES * 2);
         assert_eq!(p.level, 2);
         assert_eq!(run(&mut p, CALM, LOWER_FRAMES), [1]);
-        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES), [2]);
+        assert_eq!(run(&mut p, PRESSED, RAISE_SAMPLES), [2]);
         assert_eq!(p.bounces, 1);
         assert!(run(&mut p, CALM, LOWER_FRAMES * 2 - 1).is_empty());
         assert_eq!(run(&mut p, CALM, 1), [1]);
         for _ in 0..10 {
-            run(&mut p, PRESSED, RAISE_FRAMES);
+            run(&mut p, PRESSED, RAISE_SAMPLES);
             run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
         }
         assert!(p.bounces <= MOST_BOUNCES);
