@@ -321,10 +321,11 @@ pub(crate) struct Sample {
 
 pub(crate) const MOST_PRESSURE: u32 = 4;
 const CARD_OVER_MOST: u32 = 2;
-// pressure_tick samples at most once every 250 ms. Four consecutive hot
-// samples therefore raise texture pressure in about one second, instead of
-// the three seconds the former twelve-sample threshold could take.
-const RAISE_SAMPLES: u32 = 4;
+// pressure_tick samples no more often than every 250 ms. Two consecutive
+// hot samples can therefore raise pressure in about 500 ms at 4+ FPS; at
+// lower frame rates the response follows the frame cadence. The former
+// twelve-sample threshold took at least three seconds at that cadence.
+const RAISE_SAMPLES: u32 = 2;
 const LOWER_FRAMES: u32 = 40;
 const BOUNCE_FRAMES: u32 = 80;
 const MOST_BOUNCES: u32 = 3;
