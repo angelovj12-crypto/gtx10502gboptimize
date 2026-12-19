@@ -9,6 +9,29 @@ Based on [Vodka v0.8.1](https://github.com/skuza-oss/vodka/tree/da4549a766325fae
 - #213. HCInitialize is still missing. Do not mask this by returning success. #210 needs a minigame-specific trace. #204 and #196 need Arc pipeline traces under Proton.
 - PRs #144 and #163 already have adaptations in the base. #202 and #212 target older overlays and need fresh FG and library compatibility testing. #209 overlaps the native Linux launcher and is outside this Windows package.
 
+## Upstream review and current development changes
+
+The changes below are on vodka-dev only. Upstream Vodka main was da4549a (0.8.1). GitHub returned HTTP 451 for larpcity/larp. The LARP comparison uses local history, including the perspective interpolation fix in 5c5df05 and the RADV changes in 44b6a8d. Legacy already uses perspective mode for approximate float inputs. Do not assume a wide descriptor heap is safe on GCN.
+
+| Reports | Change or remaining question |
+| --- | --- |
+| #101, #188, #197, #208, #214, #217 | Keep one dynamic SRV slot per range across L1 evictions within a list. A 4096-range test checks repeat access and reset. This addresses dynamic slot exhaustion, separate from the fixed title-slot ceiling. |
+| #171, #175, #184, #191 | Count a reversed pressure reduction once. Reduce the recovery delay after a stable interval. Near the VRAM target a 128 MiB release burst within 16 frames temporarily halves automatic idle mip retention. Explicit limits stay intact. Check a warmed drive for pop-in and frame time. |
+| #196, #204 | Intel adapters order the exposure histogram sum after prior compute UAV writes. LARP_EXPOSURE_WAIT=0 disables this for comparison. This targets white output on Arc, separately from the ANV compiler stall. |
+| #131, [#219](https://github.com/cgz12345/vodka-legacy/issues/219) | The Vega 64 log reports the relay waiting on submission 22008. List 2 of 22011 shows 0/31 breadcrumbs. The report now distinguishes unconfirmed execution from partial completion. No shader was dropped. The cause of device loss remains open. |
+| #6, #92, #177, #210 | DRED now includes work preceding consecutive barriers and names the stop even with long barrier sequences. Need evidence of the failing operation in the affected scene. |
+| #213 | [Upstream #4231](https://github.com/skuza-oss/vodka/issues/4231) identifies a title DLL. The launcher now tells players to verify libHttpClient.GDK.dll beside the game executable. No DLL is distributed. |
+| #79, #128, #159, #205 | Rain, room exposure and terrain require separate captures. [Upstream #3111](https://github.com/skuza-oss/vodka/issues/3111) involves optional four-way lighting split. Leave LARP_LIGHTING_SPLIT unset for baseline comparisons. |
+| #130, #165, #215 | [Upstream #3854](https://github.com/skuza-oss/vodka/issues/3854) remains open. Idle texture trimming does not remove HDD latency. |
+
+### Patch provenance and checks
+
+- HombaGay420, [#3999](https://github.com/skuza-oss/vodka/pull/3999) and [#4370](https://github.com/skuza-oss/vodka/pull/4370), descriptor cache and DRED.
+- hodenbaer, [#3688](https://github.com/skuza-oss/vodka/pull/3688), idle mip retention. Adapted the bounce timing from pitxyqq [#3040](https://github.com/skuza-oss/vodka/pull/3040) while keeping Legacy's pressure floor.
+- Not4Eric, [#2872](https://github.com/skuza-oss/vodka/pull/2872), based on emil-011's LARP #1156. Adapted to the current vendor policy and Legacy barrier path.
+
+Local checks passed for 59 GPU tests and four launcher import tests. Six tests requiring isolated D3D12 state were ignored. No hardware FPS or crash-resolution claim.
+
 ## Legacy GPU follow-up on vodka-dev
 
 The [0.8.9 release](https://github.com/cgz12345/vodka-legacy/releases/tag/v0.8.9) does not include this follow-up. The development patch touches shared D3D12 submission, mesh pipeline setup and shader translation. No hardware-specific FPS improvement has been measured.

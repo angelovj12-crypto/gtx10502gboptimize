@@ -2,7 +2,7 @@
   "parts": 17,
   "overlay_sha256": "c242d5c595b1b63ac1e1aadefdf0ed3fbdb56405e1d9dedd17a74718c99949f0",
   "sync_source_tree": "5314591e84751e44d96772e75230734f3babc9db",
-  "source_tree": "e23807a01150f934a4e693c7099e81c1a8702f88",
+  "source_tree": "6c5597e2753f0e0d64de0b1495737388cf6bc39f",
   "release_version": "0.8.9",
   "post_patches": [
     {
@@ -14,6 +14,11 @@
       "name": "arc-compute-startup.patch",
       "sha256": "412b7caaca41bc9b5c3090b05494a33749fe99519ae978b1b0a106f0dc7fc941",
       "source_tree": "e23807a01150f934a4e693c7099e81c1a8702f88"
+    },
+    {
+      "name": "memory-exposure-diagnostics.patch",
+      "sha256": "675f67cf380e68b1e8c357c518ca251b254d1621bdb21104df8fa5c485019962",
+      "source_tree": "6c5597e2753f0e0d64de0b1495737388cf6bc39f"
     }
   ]
 }

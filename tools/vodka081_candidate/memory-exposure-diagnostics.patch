@@ -1,0 +1,566 @@
+diff --git a/crates/larp-gpu/src/barriers.rs b/crates/larp-gpu/src/barriers.rs
+index 454196f..1d44632 100644
+--- a/crates/larp-gpu/src/barriers.rs
++++ b/crates/larp-gpu/src/barriers.rs
+@@ -1780,6 +1780,69 @@ fn record_wait(list: &HostList, _wait: Wait, global: Global) {
+     record(&list.list7, &[global], &[]);
+ }
+ 
++/// The title's compute program that sums the auto-exposure histograms: 15 groups adding
++/// with atomics into two 1024-byte buffers (256 bins each).
++pub(crate) const EXPOSURE_SUMS: &str = "214cae4f6e1ef745";
++
++/// The program dispatched right before [`EXPOSURE_SUMS`] (one group), which writes the same
++/// two buffers: by its size and views, the one that clears the bins the other adds into.
++/// Named for the record; the wait is by [`EXPOSURE_SUMS`] alone, so it also holds where the
++/// two are recorded into different lists.
++#[allow(dead_code)]
++pub(crate) const EXPOSURE_CLEARS: &str = "d511f57ab09c0a90";
++
++/// The wait ahead of a dispatch of [`EXPOSURE_SUMS`]: compute work that stores through
++/// unordered access is done before compute work that reads or stores through it starts.
++/// What a UAV barrier of no one resource says, for the compute stage only: nothing of
++/// draws, copies or indirect arguments waits (the title's barriers order those), and no
++/// texture's layout is named.
++pub(crate) const EXPOSURE_WAIT: Global = Global {
++    sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
++    access: [ACCESS_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS],
++};
++
++/// `LARP_EXPOSURE_WAIT` as asked: `1` on, `0` off, unset by the host ([`exposure_waits`]).
++fn exposure_wait_asked() -> Option<bool> {
++    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
++    *ASKED.get_or_init(|| match std::env::var("LARP_EXPOSURE_WAIT").ok().as_deref().map(str::trim) {
++        Some("1") => Some(true),
++        Some("0") => Some(false),
++        _ => None,
++    })
++}
++
++/// Whether a dispatch of the compute program `hash` gets [`EXPOSURE_WAIT`] ahead of it:
++/// [`EXPOSURE_SUMS`] only, on an Intel adapter (`intel`: `crate::vendor::order_exposure_sum`,
++/// under Windows and under Wine alike) unless `LARP_EXPOSURE_WAIT` (`asked`) says
++/// otherwise. On any other host with the variable unset: never.
++fn exposure_waits(asked: Option<bool>, intel: bool, hash: &str) -> bool {
++    asked.unwrap_or(intel) && hash.eq_ignore_ascii_case(EXPOSURE_SUMS)
++}
++
++/// Ahead of a dispatch of the compute program `hash` on `list`: [`EXPOSURE_WAIT`] where
++/// [`exposure_waits`] says so, nothing otherwise.
++///
++/// The title dispatches [`EXPOSURE_CLEARS`] and then [`EXPOSURE_SUMS`] on the same two
++/// histogram buffers with no barrier and no pipeline sync between them, so the layer
++/// records none either, and on an Intel Arc card the two can run side by side: the
++/// exposure runs away (lights blow out or everything but the HUD turns white; larp #1156,
++/// Arc B580 on ANV under vkd3d-proton and under Windows).
++pub(crate) fn exposure_wait(list: &HostList, hash: &str) {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    let enabled = *ENABLED.get_or_init(|| exposure_wait_asked().unwrap_or_else(crate::vendor::order_exposure_sum));
++    if !exposure_waits(None, enabled, hash) {
++        return;
++    }
++    #[cfg(feature = "diagnostics")]
++    {
++        list.note_op(|| format!("wait (ours, before the exposure histograms' sums): global {}", EXPOSURE_WAIT.text()));
++        other_barrier(list);
++    }
++    list.note_gpu_barrier_work();
++    list.bump_indirect_epoch();
++    record(&list.list7, &[EXPOSURE_WAIT], &[]);
++}
++
+ /// Sanitizes an enhanced-barrier `D3D12_BARRIER_SYNC` mask for a
+ /// `D3D12_COMMAND_LIST_TYPE_COMPUTE` command list (`LARP_ASYNC_COMPUTE=1`).
+ fn compute_sync(sync: u32) -> u32 {
+@@ -2831,6 +2894,35 @@ pub(crate) mod stats {
+ mod tests {
+     use super::*;
+ 
++    /// The wait is ahead of the one program, on an Intel adapter, unless asked otherwise.
++    #[test]
++    fn exposure_wait_is_for_one_program_on_intel_adapters() {
++        assert!(exposure_waits(None, true, EXPOSURE_SUMS));
++        assert!(exposure_waits(None, true, "214CAE4F6E1EF745"));
++        assert!(!exposure_waits(None, false, EXPOSURE_SUMS));
++        assert!(exposure_waits(Some(true), false, EXPOSURE_SUMS));
++        assert!(!exposure_waits(Some(false), true, EXPOSURE_SUMS));
++        for hash in [EXPOSURE_CLEARS, "6318f669e4f17d65", "", "214cae4f6e1ef74", "214cae4f6e1ef7450"] {
++            for asked in [None, Some(true), Some(false)] {
++                for intel in [false, true] {
++                    assert!(!exposure_waits(asked, intel, hash), "{hash:?} {asked:?} intel={intel}");
++                }
++            }
++        }
++    }
++
++    /// The wait is one D3D12 takes as a global barrier, names the compute stage and
++    /// unordered access alone, and orders no indirect arguments (it widens nothing).
++    #[test]
++    fn exposure_wait_is_a_compute_unordered_access_barrier() {
++        assert_eq!(EXPOSURE_WAIT.sync, [SYNC_COMPUTE_SHADING; 2]);
++        assert_eq!(EXPOSURE_WAIT.access, [ACCESS_UNORDERED_ACCESS; 2]);
++        assert!(EXPOSURE_WAIT.global_takes());
++        assert!(EXPOSURE_WAIT.known());
++        assert!(!EXPOSURE_WAIT.orders_indirect());
++        assert_ne!(EXPOSURE_WAIT, FULL);
++    }
++
+     fn transition(mip: u32, slice: u32) -> Texture {
+         Texture {
+             sync: [SYNC_COMPUTE_SHADING; 2],
+diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
+index 4f1b9a6..25245f0 100644
+--- a/crates/larp-gpu/src/cardmem.rs
++++ b/crates/larp-gpu/src/cardmem.rs
+@@ -478,6 +478,10 @@ impl Pressure {
+     /// Steps by one frame's figures; the new level if it changed.
+     pub(crate) fn step(&mut self, s: Sample) -> Option<u32> {
+         self.since_lower = self.since_lower.saturating_add(1);
++        // A stable lowering repays one bounce even above level zero (#3040).
++        if self.since_lower == BOUNCE_FRAMES + 1 {
++            self.bounces = self.bounces.saturating_sub(1);
++        }
+         // Use the same floor for raising and recovery. A return to the
+         // margin allows levels 4 and 3 to unwind while still holding 2.
+         let floor = if s.refused > 0 { MOST_PRESSURE } else { s.card_floor.unwrap_or(0).min(MOST_PRESSURE) };
+@@ -488,6 +492,7 @@ impl Pressure {
+                 self.hot = 0;
+                 if self.since_lower <= BOUNCE_FRAMES {
+                     self.bounces = (self.bounces + 1).min(MOST_BOUNCES);
++                    self.since_lower = u32::MAX; // count this reversal once
+                 }
+                 self.level += 1;
+                 return Some(self.level);
+@@ -504,9 +509,6 @@ impl Pressure {
+             self.calm = 0;
+             self.level -= 1;
+             self.since_lower = 0;
+-            if self.level == 0 {
+-                self.bounces = self.bounces.saturating_sub(1);
+-            }
+             return Some(self.level);
+         }
+         None
+@@ -1574,6 +1576,17 @@ mod tests {
+         assert_eq!(p.step(OVER_TARGET), Some(3));
+     }
+ 
++    #[test]
++    fn one_lowering_can_only_bounce_once() {
++        let mut p = Pressure { level: 1, since_lower: 0, ..Pressure::default() };
++        run(&mut p, PRESSED, RAISE_FRAMES * 2);
++        assert_eq!((p.level, p.bounces), (3, 1));
++        run(&mut p, CALM, LOWER_FRAMES * 2);
++        assert_eq!(p.level, 2);
++        run(&mut p, OVER_TARGET, BOUNCE_FRAMES + 1);
++        assert_eq!((p.level, p.bounces), (2, 0));
++    }
++
+     #[test]
+     fn a_lowering_undone_soon_after_asks_for_a_longer_calm() {
+         let mut p = Pressure::default();
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index 0015997..fbc5851 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -1647,10 +1647,19 @@ const _: () = assert!(std::mem::size_of::<FedTableSrvEntry>() == 32);
+ /// 2-way set-associative cache (256 sets x 2 ways = 512 entries; each set is one
+ /// 64-byte cache line) for fed-heap raw buffer SRVs, avoiding direct-mapped
+ /// conflict evictions and redundant `CreateShaderResourceView` UMD calls.
++///
++/// Behind the ways, `spill` keeps every range the list gave a slot since the
++/// last clear. A way miss alone must not take another slot: each one is held
++/// until the list's submission has run, so a busy list (thousands of distinct
++/// ranges, more than the ways hold) would take a new slot at every bind of an
++/// evicted range and run the dynamic slots out (#3971). The map keeps
++/// v0.7.6's one slot per range and list.
+ struct FedTableSrvCache {
+     entries: Box<[[FedTableSrvEntry; 2]; 256]>,
+     mru: [u8; 256],
+     epoch: u16,
++    /// `(heap, at, len)` -> `(slot, bias, shadow)`, cleared with the ways.
++    spill: crate::host::FastMap<(usize, u64, u32), (u32, u32, bool)>,
+ }
+ 
+ impl Default for FedTableSrvCache {
+@@ -1659,6 +1668,7 @@ impl Default for FedTableSrvCache {
+             entries: Box::new([[FedTableSrvEntry::default(); 2]; 256]),
+             mru: [0; 256],
+             epoch: 1,
++            spill: Default::default(),
+         }
+     }
+ }
+@@ -1683,11 +1693,22 @@ impl FedTableSrvCache {
+                 return Some((e.slot, e.bias));
+             }
+         }
+-        None
++        let &(slot, bias, shadow) = self.spill.get(&key)?;
++        if in_bundle && !shadow {
++            return None;
++        }
++        self.front(key, slot, bias, shadow);
++        Some((slot, bias))
+     }
+ 
+     #[inline]
+     fn insert(&mut self, key: (usize, u64, u32), slot: u32, bias: u32, shadow: bool) {
++        self.front(key, slot, bias, shadow);
++        self.spill.insert(key, (slot, bias, shadow));
++    }
++
++    #[inline]
++    fn front(&mut self, key: (usize, u64, u32), slot: u32, bias: u32, shadow: bool) {
+         let (heap, at, len) = key;
+         let idx = Self::index(key);
+         let ways = &mut self.entries[idx];
+@@ -1707,6 +1728,7 @@ impl FedTableSrvCache {
+     }
+ 
+     fn clear(&mut self) {
++        self.spill.clear();
+         self.epoch = self.epoch.wrapping_add(1);
+         if self.epoch == 0 {
+             self.entries.fill([FedTableSrvEntry::default(); 2]);
+@@ -9019,6 +9041,9 @@ impl State {
+             let all = |n: [u32; 3]| n.into_iter().map(u64::from).fold(1, u64::saturating_mul);
+             crate::list::note_dispatch_x(all(asked), all([x, y, z]));
+         }
++        if let Some(stage) = p.stages.first() {
++            crate::barriers::exposure_wait(list, &stage.shader.hash);
++        }
+         #[cfg(feature = "diagnostics")]
+         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
+         #[cfg(not(feature = "diagnostics"))]
+@@ -19349,10 +19374,16 @@ mod promoted_stage_cache_tests {
+         assert_eq!(cache.get(other, false), Some((11, 4)));
+         // A third colliding key evicts the LRU way (`key`), keeping `other` and `third`.
+         cache.insert(third, 12, 8, true);
+-        assert_eq!(cache.get(key, false), None);
++        let idx = FedTableSrvCache::index(key);
++        assert!(cache.entries[idx].iter().all(|e| (e.heap, e.at, e.len) != key));
+         assert_eq!(cache.get(other, false), Some((11, 4)));
+         assert_eq!(cache.get(third, true), Some((12, 8)));
++        // #3971: the evicted range keeps its slot; the ways refill from the spill.
++        assert_eq!(cache.get(key, false), Some((10, 4)));
++        assert_eq!(cache.get(key, true), Some((10, 4)));
++        assert_eq!(cache.get(other, true), None);
+         cache.clear();
++        assert_eq!(cache.get(key, false), None);
+         assert_eq!(cache.get(other, false), None);
+         assert_eq!(cache.get(third, true), None);
+         cache.epoch = 1;
+@@ -19373,6 +19404,23 @@ mod promoted_stage_cache_tests {
+         }
+     }
+ 
++    #[test]
++    fn fed_table_srv_cache_keeps_one_slot_per_range_past_the_ways() {
++        // #3971: more distinct ranges than the 512 ways must not ask for new
++        // slots when they are bound again in the same list.
++        let mut cache = FedTableSrvCache::default();
++        let keys: Vec<_> = (0..4096u64).map(|i| (7usize, 0x10_0000 + i * 256, 64u32)).collect();
++        for (n, &key) in keys.iter().enumerate() {
++            assert_eq!(cache.get(key, true), None);
++            cache.insert(key, n as u32, 0, true);
++        }
++        for (n, &key) in keys.iter().enumerate().rev() {
++            assert_eq!(cache.get(key, true), Some((n as u32, 0)));
++        }
++        cache.clear();
++        assert!(keys.iter().all(|&key| cache.get(key, false).is_none()));
++    }
++
+     #[test]
+     fn staged_memo_has_carried_flag_and_bias_mask_are_exact() {
+         let mut memo = StagedMemo { enabled: true, ..Default::default() };
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 0aa3d72..b6453ad 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -15509,11 +15509,7 @@ impl Host {
+                         plain = p.pNext;
+                         continue;
+                     };
+-                    text.push_str(&format!(
+-                        "; a list stopped at command {done} of {} ({})",
+-                        p.BreadcrumbCount,
+-                        op_text(history[done as usize])
+-                    ));
++                    text.push_str(&breadcrumb_progress(done, p.BreadcrumbCount, history[done as usize]));
+                     let list = p.pCommandList.as_ref().map(|l| l.as_raw() as usize);
+                     let run = snapshots.iter().find(|r| Some(r.raw) == list);
+                     let mut markers = Vec::new();
+@@ -21858,6 +21854,23 @@ fn fault_in(va: u64, (start, bytes): (u64, u64)) -> String {
+     }
+ }
+ 
++// #219: a zero counter is not evidence that a queued shader executed.
++fn breadcrumb_progress(done: u32, total: u32, next: D3D12_AUTO_BREADCRUMB_OP) -> String {
++    if done == 0 {
++        format!("; no completed breadcrumbs (0/{total}, first op {}), execution unconfirmed", op_text(next))
++    } else {
++        format!("; a list stopped at command {done} of {total} ({})", op_text(next))
++    }
++}
++
++#[test]
++fn zero_breadcrumbs_do_not_attribute_a_hang_to_queued_work() {
++    let text = breadcrumb_progress(0, 31, D3D12_AUTO_BREADCRUMB_OP_BEGIN_COMMAND_LIST);
++    assert!(text.contains("0/31") && text.contains("execution unconfirmed"));
++    assert!(!text.contains("stopped"));
++    assert!(breadcrumb_progress(7, 31, D3D12_AUTO_BREADCRUMB_OP_DISPATCH).contains("stopped at command 7"));
++}
++
+ /// The commands that may have been running where a list stopped at
+ /// command `done`: those between the barriers around it (work between
+ /// barriers overlaps on the GPU), by kind, and what the markers just
+@@ -21869,7 +21882,19 @@ fn in_flight(history: &[D3D12_AUTO_BREADCRUMB_OP], markers: &[(u32, String)], do
+     let barrier = |op: &D3D12_AUTO_BREADCRUMB_OP| {
+         *op == D3D12_AUTO_BREADCRUMB_OP_RESOURCEBARRIER || *op == D3D12_AUTO_BREADCRUMB_OP_BARRIER
+     };
+-    let from = history[..done].iter().rposition(barrier).map_or(0, |b| b + 1);
++    // A list stopped at a barrier waits for the work recorded before it:
++    // step back over the barriers (and markers) just before `done` so the
++    // window holds that work, not the barrier alone (#4237: stopped at a
++    // barrier right after another, the window was `47..48`, the barrier).
++    let mut stop = done;
++    if history.get(done).is_some_and(barrier) {
++        while stop > 0
++            && (barrier(&history[stop - 1]) || history[stop - 1] == D3D12_AUTO_BREADCRUMB_OP_SETMARKER)
++        {
++            stop -= 1;
++        }
++    }
++    let from = history[..stop].iter().rposition(barrier).map_or(0, |b| b + 1);
+     let to = history[done..]
+         .iter()
+         .position(barrier)
+@@ -21879,9 +21904,11 @@ fn in_flight(history: &[D3D12_AUTO_BREADCRUMB_OP], markers: &[(u32, String)], do
+     // From just before the command the GPU had not finished: the first
+     // twelve after the barrier named draws long done when a list of 79
+     // mesh draws stopped at its 45th.
+-    for i in from.max(done.saturating_sub(4))..to {
++    for i in from.max(stop.saturating_sub(4))..to {
+         let op = history[i];
+-        if op == D3D12_AUTO_BREADCRUMB_OP_SETMARKER || shown == 12 {
++        // The stopped command itself is always named, even past the cap
++        // (a long run of back-to-back barriers before it).
++        if op == D3D12_AUTO_BREADCRUMB_OP_SETMARKER || (shown >= 12 && i != done) {
+             continue;
+         }
+         shown += 1;
+@@ -24297,6 +24324,35 @@ mod removal_report_tests {
+         assert!(!text.contains("command 7"), "{text}");
+     }
+ 
++    #[test]
++    fn a_stop_at_back_to_back_barriers_shows_the_work_before_them() {
++        let op = D3D12_AUTO_BREADCRUMB_OP;
++        // #4237: barrier, marker, indirect, marker, indirect, barrier, marker, barrier (stopped), dispatch
++        let history = [op(15), op(0), op(5), op(0), op(5), op(15), op(0), op(15), op(6)];
++        let markers = [(1, "first".to_owned()), (3, "second".to_owned())];
++        let text = in_flight(&history, &markers, 7);
++        assert!(text.starts_with(", commands 1..8 between its barriers:"), "{text}");
++        assert!(text.contains("; command 2 (op 5 ExecuteIndirect): first"), "{text}");
++        assert!(text.contains("; command 4 (op 5 ExecuteIndirect): second"), "{text}");
++        assert!(text.contains("; command 7 (op 15 ResourceBarrier)"), "{text}");
++        assert!(!text.contains("command 8"), "{text}");
++        // A stop at work keeps its own window.
++        let text = in_flight(&history, &markers, 4);
++        assert!(text.starts_with(", commands 1..5 between its barriers:"), "{text}");
++    }
++
++    #[test]
++    fn a_stop_after_a_long_barrier_run_still_names_the_stopped_command() {
++        let op = D3D12_AUTO_BREADCRUMB_OP;
++        // Work, then 14 barriers; the list stopped at the last one.
++        let mut history = vec![op(15), op(5), op(5)];
++        history.extend(std::iter::repeat(op(15)).take(14));
++        history.push(op(6));
++        let done = history.len() - 2;
++        let text = in_flight(&history, &[], done);
++        assert!(text.contains(&format!("; command {done} (op 15 ResourceBarrier)")), "{text}");
++    }
++
+     #[test]
+     fn replay_preserves_wait_only_and_mixed_plans() {
+         let mut p = FastMap::default();
+diff --git a/crates/larp-gpu/src/mips.rs b/crates/larp-gpu/src/mips.rs
+index 44a2e8f..78f3cc6 100644
+--- a/crates/larp-gpu/src/mips.rs
++++ b/crates/larp-gpu/src/mips.rs
+@@ -2653,10 +2653,70 @@ struct Stored {
+     hashes: Option<Arc<Hashes>>,
+ }
+ 
++// The runtime has no reliable area ID. Use a short window of physical
++// chunk returns, including map releases, to detect large streaming changes.
++#[derive(Default)]
++struct ReleaseWindow {
++    samples: [Option<(u64, usize)>; 16],
++    until: u64,
++}
++
++impl ReleaseWindow {
++    // Maintenance and releases sample only when there is idle data to trim.
++    // Use absolute frame numbers so missing samples never extend a deadline.
++    fn observe(&mut self, frame: u64, total: usize, near_target: bool) -> bool {
++        let slot = frame as usize % self.samples.len();
++        if near_target && self.samples.iter().flatten().any(|&(at, bytes)| {
++            frame.checked_sub(at).is_some_and(|age| age <= 16) && total.wrapping_sub(bytes) >= 128 << 20
++        }) {
++            self.until = frame.saturating_add(30);
++            self.samples.fill(None);
++        }
++        self.samples[slot] = Some((frame, total));
++        near_target && frame < self.until
++    }
++}
++
++#[test]
++fn release_burst_needs_recent_samples_and_pressure_and_expires() {
++    let mut window = ReleaseWindow::default();
++    let burst = 128 << 20;
++    assert!(!window.observe(1, 0, true));
++    assert!(!window.observe(18, burst, true));
++    assert!(!window.observe(19, 2 * burst - 1, true));
++    assert!(!window.observe(20, 2 * burst, false));
++    assert!(window.observe(21, 2 * burst, true));
++    assert!(!window.observe(22, 2 * burst, false));
++    assert!(window.observe(50, 2 * burst, true));
++    assert!(!window.observe(51, 2 * burst, true));
++}
++
++#[test]
++fn release_windows_expire_by_frame_number_even_when_no_textures_are_kept() {
++    let mut window = ReleaseWindow::default();
++    let burst = 128 << 20;
++    assert!(!window.observe(100, 0, true));
++    assert!(window.observe(116, burst, true));
++    // No kept textures, so trim has no reason to sample frames 117..145.
++    assert!(!window.observe(146, burst, true));
++    // A long gap also makes a new burst impossible to date.
++    assert!(!window.observe(200, 2 * burst, true));
++    assert!(window.observe(201, 3 * burst, true));
++}
++
++#[test]
++fn release_counter_wrap_preserves_the_threshold() {
++    let mut window = ReleaseWindow::default();
++    assert!(!window.observe(2, usize::MAX - 3, true));
++    assert!(!window.observe(3, 0, true));
++    assert!(window.observe(18, (128 << 20) - 4, true));
++}
++
+ /// Every complete mip texture on the card by its name (module comment,
+ /// "Kept textures"). Under the handles' lock.
+ #[derive(Default)]
+ struct Store {
++    releases: ReleaseWindow,
+     by_name: HashMap<Name, Stored>,
+     /// The kept side, least recently kept first: by when, the name.
+     kept: BTreeMap<u64, Name>,
+@@ -2796,7 +2856,17 @@ impl Store {
+             self.trim_to_limit(frame);
+             return;
+         };
+-        self.limit = kept_limit(f.target(), kept_cap());
++        let cap = kept_cap();
++        self.limit = kept_limit(f.target(), cap);
++        // Keep explicit limits intact. Only zero-user entries can be
++        // retired by trim_to_limit, using the existing oldest-first path.
++        if cap.is_none() && self.releases.observe(
++            frame,
++            crate::streamed::released_bytes(),
++            f.budget != 0 && f.used.saturating_add(f.reserve()) >= f.target(),
++        ) {
++            self.limit /= 2;
++        }
+         self.trim_to_limit(frame);
+         let going: u64 = self.going.iter().map(|g| g.2).sum();
+         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
+diff --git a/crates/larp-gpu/src/streamed.rs b/crates/larp-gpu/src/streamed.rs
+index d5bb486..4ad0697 100644
+--- a/crates/larp-gpu/src/streamed.rs
++++ b/crates/larp-gpu/src/streamed.rs
+@@ -218,11 +218,20 @@ pub enum Release {
+     InMap,
+ }
+ 
++// A release burst is a hint for optional cache retention only. These
++// are title bytes, not a measure of how much VRAM can be reclaimed.
++static RELEASED_BYTES: AtomicUsize = AtomicUsize::new(0);
++
++pub(crate) fn released_bytes() -> usize {
++    RELEASED_BYTES.load(Relaxed)
++}
++
+ /// The title gives the physical chunk at `title` (window A), `size` bytes,
+ /// back to the pager: what is final there stops being so. Called before
+ /// the title's function runs, so before the range can be handed out again.
+ pub fn released(windows: Windows, title: usize, size: usize, how: Release) {
+     let _zone = larp_tracy::zone_fine!("streamed: released");
++    RELEASED_BYTES.fetch_add(size, Relaxed);
+     // Textures the title placed there leave `crate::texevents`.
+     crate::texevents::released(windows.bound(title), size.max(1));
+     note_windows(windows);
+diff --git a/crates/larp-gpu/src/vendor.rs b/crates/larp-gpu/src/vendor.rs
+index c891b68..54d98b3 100644
+--- a/crates/larp-gpu/src/vendor.rs
++++ b/crates/larp-gpu/src/vendor.rs
+@@ -349,6 +349,10 @@ static HOST: OnceLock<HostPolicy> = OnceLock::new();
+ static STAND_IN: OnceLock<TranslationProfile> = OnceLock::new();
+ static PUBLICATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+ 
++pub(crate) fn order_exposure_sum() -> bool {
++    policy().vendor == Vendor::Intel
++}
++
+ pub(crate) fn selected() -> bool {
+     HOST.get().is_some()
+ }
+diff --git a/launcher/src-tauri/src/process/crash.rs b/launcher/src-tauri/src/process/crash.rs
+index 1d0a4e7..5c4b766 100644
+--- a/launcher/src-tauri/src/process/crash.rs
++++ b/launcher/src-tauri/src/process/crash.rs
+@@ -83,7 +83,7 @@ const ACCESS: u32 = 0xc000_0005;
+ // Specific evidence precedes code-only fallbacks. One row per rule, first match wins.
+ #[rustfmt::skip]
+ const RULES: &[Rule] = &[
+-    Rule("http-init", |e| e.import.is_some_and(|i| i.eq_ignore_ascii_case("libHttpClient.GDK.dll!HCInitialize")), Likely, "The game could not start its HTTP client (libHttpClient.GDK.dll!HCInitialize).", &[VERIFY, UPDATE]),
++    Rule("http-init", |e| e.import.is_some_and(|i| i.eq_ignore_ascii_case("libHttpClient.GDK.dll!HCInitialize")), Likely, "The game could not start its HTTP client (libHttpClient.GDK.dll!HCInitialize). Verify the original game DLL beside game_scarlett_master.exe.", &[VERIFY, UPDATE]),
+     Rule("import", |e| e.import.is_some(), Likely, "A function required by the game was unavailable.", &[LOGS, VERIFY, UPDATE]),
+     Rule("gpu", |e| matches!(e.code, 0x887a_0005..=0x887a_0007) || e.header.starts_with("host gpu failure:"), Likely, "The graphics device stopped responding or became unavailable.", &[SYSTEM, PROFILE]),
+     Rule("commit-limit", |e| e.header.starts_with("windows commit limit reached"), Likely, "Virtual memory ran out.", &["Close memory-intensive apps.", if crate::platform::WRAPPED { "Check available RAM and swap in System." } else { "Check that Windows manages the paging file and has free disk space." }]),
+diff --git a/launcher/src-tauri/src/process/diagnose.rs b/launcher/src-tauri/src/process/diagnose.rs
+index 266ae2c..3411211 100644
+--- a/launcher/src-tauri/src/process/diagnose.rs
++++ b/launcher/src-tauri/src/process/diagnose.rs
+@@ -198,6 +198,11 @@ pub(super) fn diagnose_run(
+         && hex == 0xC000_0409
+         && let Some(import) = loader_failure_header(crash_tail).and_then(trapped_import)
+     {
++        if import.eq_ignore_ascii_case("libHttpClient.GDK.dll!HCInitialize") {
++            return format!(
++                "VODKA could not resolve the import {import} (0xC0000409). Verify libHttpClient.GDK.dll beside game_scarlett_master.exe in the game folder. Restore missing or mismatched files from the original installation."
++            );
++        }
+         return format!(
+             "VODKA could not resolve the import {import} (0xC0000409). See launcher.log for details."
+         );
+diff --git a/launcher/src-tauri/src/process/tests_evidence.rs b/launcher/src-tauri/src/process/tests_evidence.rs
+index 7f73617..732ee2f 100644
+--- a/launcher/src-tauri/src/process/tests_evidence.rs
++++ b/launcher/src-tauri/src/process/tests_evidence.rs
+@@ -730,6 +730,9 @@ fn import_trap_requires_play_fast_fail_and_the_latest_fault() {
+     let tail = d.fault.join("\n");
+     let message = diagnose_run(Kind::Play, FAST_FAIL, d.panic.as_deref(), &tail);
+     assert!(message.contains("libHttpClient.GDK.dll!HCInitialize (0xC0000409)"));
++    assert!(message.contains("beside game_scarlett_master.exe"));
++    let other = tail.replace("HCInitialize", "Other");
++    assert!(!diagnose_run(Kind::Play, FAST_FAIL, None, &other).contains("beside game_scarlett_master.exe"));
+     assert!(!diagnose_run(Kind::Play, Some(101), None, &tail).contains("HCInitialize"));
+     for kind in [Kind::Shaders, Kind::Profile] {
+         assert!(diagnostics_for(kind, &[IMPORT_TRAP]).fault.is_empty());
