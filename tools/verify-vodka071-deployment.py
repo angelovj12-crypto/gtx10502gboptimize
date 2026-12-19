@@ -58,14 +58,28 @@ def verify(source, deployment, compiled=None):
     return len(entries), sum(name.endswith(".dxil") for name in entries)
 
 
+def fingerprint(source, deployment):
+    """Hash the exact validated pack, including relative paths of variants."""
+    verify(source, deployment)
+    result = hashlib.sha256()
+    for name in sorted(expected(source)):
+        result.update(name.encode("utf-8") + b"\0")
+        result.update(bytes.fromhex(digest(deployment / name)))
+    return result.hexdigest()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--deployment", type=Path, required=True)
     parser.add_argument("--compiled", type=Path)
+    parser.add_argument("--fingerprint", action="store_true")
     args = parser.parse_args()
     try:
         total, dxil = verify(args.source, args.deployment, args.compiled)
+        if args.fingerprint:
+            print(fingerprint(args.source, args.deployment))
+            parser.exit()
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Shader deployment verification failed:\n{error}\n")
     print(f"Verified {total} shader files, {dxil} DXIL containers")

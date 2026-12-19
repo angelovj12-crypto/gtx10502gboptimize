@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import tempfile
 import unittest
@@ -32,6 +33,15 @@ class DeploymentTests(unittest.TestCase):
 
     def test_complete(self):
         self.assertEqual(verify.verify(self.source, self.pack, self.compiled), (7, 6))
+
+    def test_fingerprint_covers_nested_variants_and_exact_metadata(self):
+        entries = sorted(verify.expected(self.source))
+        encoded = [name.encode() + b"\0" + hashlib.sha256((self.pack / name).read_bytes()).digest()
+                   for name in entries]
+        expected = hashlib.sha256(b"".join(encoded)).hexdigest()
+        self.assertEqual(verify.fingerprint(self.source, self.pack), expected)
+        self.write(self.pack, "heap-2097152/" + verify.SHADOW + ".dxil", b"DXBC" + bytes(36))
+        self.assertNotEqual(verify.fingerprint(self.source, self.pack), expected)
 
     def test_missing_interface(self):
         (self.pack / "e4a9f58e3acfcf7b.compute.interface").unlink()
