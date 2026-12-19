@@ -1,0 +1,82 @@
+diff --git a/apps/larp/src/subrender.rs b/apps/larp/src/subrender.rs
+index 184f42ae8abe15fad777fc0325cff5a7b0564142..c9aa81e7437894577cc6d6b5feca171493c4b3fd 100644
+--- a/apps/larp/src/subrender.rs
++++ b/apps/larp/src/subrender.rs
+@@ -1135,7 +1135,9 @@ mod tests {
+         let ring = [at(&others[0]), at(&first), at(&others[1]), at(&dup), at(&others[2])];
+ 
+         let list = FakeList::new(&ring);
+-        assert_eq!(inject_lighting_split(list.addr(), base), (true, false, false));
++        assert_eq!(inject_lighting_split_with(list.addr(), base, false), (false, false, false));
++        assert_eq!(list.ring(), ring);
++        assert_eq!(inject_lighting_split_with(list.addr(), base, true), (true, false, false));
+         assert_eq!(list.ring(), [ring[0], ring[1], PART_B_PHASE.addr(), ring[2], ring[3], ring[4]]);
+         assert_eq!(LIGHT_SRC_PHASE.load(Ordering::Acquire), at(&first));
+         assert_eq!(LIGHT_IN_FLIGHT.load(Ordering::Acquire), LIGHT_PART_A | LIGHT_PART_B);
+@@ -1157,13 +1159,13 @@ mod tests {
+         // and its ring is left alone.
+         release_split_part(&LIGHT_IN_FLIGHT, LIGHT_PART_A);
+         let next = FakeList::new(&ring);
+-        assert_eq!(inject_lighting_split(next.addr(), base), (false, false, false));
++        assert_eq!(inject_lighting_split_with(next.addr(), base, true), (false, false, false));
+         assert_eq!(next.ring(), ring);
+         assert_eq!(LIGHT_SRC_PHASE.load(Ordering::Acquire), 0);
+ 
+         // Drained: the next frame splits again.
+         release_split_part(&LIGHT_IN_FLIGHT, LIGHT_PART_B);
+-        assert_eq!(inject_lighting_split(next.addr(), base), (true, false, false));
++        assert_eq!(inject_lighting_split_with(next.addr(), base, true), (true, false, false));
+         assert_eq!(LIGHT_SRC_PHASE.load(Ordering::Acquire), at(&first));
+         assert!(take_split_source(&LIGHT_SRC_PHASE, at(&first)));
+         LIGHT_IN_FLIGHT.store(0, Ordering::Release);
+@@ -1180,7 +1182,9 @@ mod tests {
+         let ring = [at(&others[0]), at(&first), at(&others[1]), at(&dup), at(&others[2])];
+ 
+         let list = FakeList::new(&ring);
+-        assert!(inject_p11_split(list.addr(), base));
++        assert_eq!(inject_p11_split_with(list.addr(), base, false), false);
++        assert_eq!(list.ring(), ring);
++        assert!(inject_p11_split_with(list.addr(), base, true));
+         assert_eq!(list.ring(), [ring[0], ring[1], P11_B_PHASE.addr(), ring[2], ring[3], ring[4]]);
+         assert_eq!(P11_SRC_PHASE.load(Ordering::Acquire), at(&first));
+         assert_eq!(P11_IN_FLIGHT.load(Ordering::Acquire), P11_PART_A | P11_PART_B);
+@@ -1193,11 +1197,11 @@ mod tests {
+         // P11 Part B still in flight: no reuse of `P11_B_PHASE` this frame.
+         release_split_part(&P11_IN_FLIGHT, P11_PART_A);
+         let next = FakeList::new(&ring);
+-        assert!(!inject_p11_split(next.addr(), base));
++        assert!(!inject_p11_split_with(next.addr(), base, true));
+         assert_eq!(next.ring(), ring);
+ 
+         release_split_part(&P11_IN_FLIGHT, P11_PART_B);
+-        assert!(inject_p11_split(next.addr(), base));
++        assert!(inject_p11_split_with(next.addr(), base, true));
+         assert!(take_split_source(&P11_SRC_PHASE, at(&first)));
+         P11_IN_FLIGHT.store(0, Ordering::Release);
+     }
+@@ -3588,7 +3592,11 @@ extern "system" fn safe_free_phase(mgr: usize, phase: usize) -> u64 {
+ /// `phase=1` (`0x15b4aa0`, `dep_sem == 0`, parallel flag set).
+ /// Returns `(split_active, three_way_active, four_way_active)`.
+ fn inject_lighting_split(list: usize, base: usize) -> (bool, bool, bool) {
+-    if list == 0 || !lighting_split_enabled() {
++    inject_lighting_split_with(list, base, list != 0 && lighting_split_enabled())
++}
++
++fn inject_lighting_split_with(list: usize, base: usize, enabled: bool) -> (bool, bool, bool) {
++    if list == 0 || !enabled {
+         return (false, false, false);
+     }
+     let want_3way = SPLIT_3WAY_INSTALLED.load(Ordering::Acquire) && lighting_split_3way_enabled();
+@@ -3725,7 +3733,11 @@ fn p11_wait_ready() {
+ /// upon passing the semaphore wait (`lpt_exec_task` entry), while `P11-B`
+ /// waits on `P11_READY` if `dep_sem` wasn't already signaled.
+ fn inject_p11_split(list: usize, base: usize) -> bool {
+-    if list == 0 || !p11_split_enabled() {
++    inject_p11_split_with(list, base, list != 0 && p11_split_enabled())
++}
++
++fn inject_p11_split_with(list: usize, base: usize, enabled: bool) -> bool {
++    if list == 0 || !enabled {
+         return false;
+     }
+     // SAFETY: called on the single Render thread at entry of `run_phases(list)`.

@@ -2,13 +2,18 @@
   "parts": 17,
   "overlay_sha256": "1967021dc990f269b5da1c784defd87cbb08c4452a9c848695104af7ee745607",
   "sync_source_tree": "fc8fcb6de5665f0f43276480977b6fad899ac7aa",
-  "source_tree": "4ae50bf3c3d1906be5171fb54719235ee765203a",
+  "source_tree": "e307ee118f8c8be52b81399b873714280296a3d2",
   "release_version": "0.8.8",
   "post_patches": [
     {
       "name": "package-fixture-order.patch",
       "sha256": "3414d7cd6aeb4a69135e96be18038517486731fb4e27463201a270270c73e4b8",
       "source_tree": "4ae50bf3c3d1906be5171fb54719235ee765203a"
+    },
+    {
+      "name": "split-fixture-opt-in.patch",
+      "sha256": "c3e406b088e07bdacedca90e23e465ce47d78506ab20c43e09ba9fe3db89cf54",
+      "source_tree": "e307ee118f8c8be52b81399b873714280296a3d2"
     }
   ]
 }
