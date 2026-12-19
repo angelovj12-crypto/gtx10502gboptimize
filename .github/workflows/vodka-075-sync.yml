@@ -102,7 +102,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-shader --test key gcn_float_cache_tracks_wave_range_and_policy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-gpu --lib -- planner_reuses_storage readback_cancels_every_cut readback_veto_retains gcn_fast_profile tool_and_runtime_publish_same_settings
+          cargo test --locked -p larp-gpu --lib -- cold_compute peer_compute_preload stalled_driver_snapshot large_queue_stall stalled_queue_tracks automatic_shader_modes planner_reuses_storage readback_cancels_every_cut readback_veto_retains gcn_fast_profile tool_and_runtime_publish_same_settings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib barriers::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

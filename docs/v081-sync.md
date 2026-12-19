@@ -21,6 +21,14 @@ The [0.8.9 release](https://github.com/cgz12345/vodka-legacy/releases/tag/v0.8.9
 - **RX 5700 XT (#159, #197), GTX 1070/1080 Ti (#18, #179)**. Terrain handling and the readback veto from [upstream #1048](https://github.com/skuza-oss/vodka/pull/1048) are already present. Keep the veto while reusing texture keys between calls. Whole-resource transitions avoid two temporary vectors. Compare identical doorway and driving sequences with FG off. [LowSpec 595bddcf](https://github.com/sazory28/vodka-nomesh-lowspec/commit/595bddcf) has overlapping mesh binding, pager backoff and XeSS budgeting work. Do not stack duplicate patches or assume the same speedup.
 - **Pascal Proton (#216) and Arc A770 (#196, #204)**. Keep the Wine view lifetime and RTAS defaults. The Arc stall needs a matching pipeline hash and driver trace. No Pascal or Arc hang fix is claimed.
 
+### Arc A770 under Proton (#196 and #204)
+
+On the reported Mesa stack, native mesh shaders are available but fragment barycentrics are missing. Legacy handles these capabilities independently. Keep automatic GPU settings. Translation wrote 25,753 shader files in #196. In #204 four workers were inside ANV via vkCreateComputePipelines, memory kept growing and progress stopped at 62486/83490. This does not identify the offending hash or prove a register allocator defect.
+
+Development builds can try **LARP_LAZY_PIPELINES=1 LARP_LAZY_COMPUTE=cold** before launching with the same Proton command. The older value 1 for lazy compute requires 50 previously dispatched keys. The new cold mode starts immediately with culling and previously dispatched compute pipelines, deferring the rest until needed. Keep memory limits in place. A required pipeline can still stall at first use. Stop if memory rises without progress. Unset both switches to restore defaults.
+
+After 30 seconds without progress, capture the driver field and compare shader labels on repeat runs. It samples up to four active calls without blocking, even with a large queue. Adapted from [HombaGay420's upstream PR 2792](https://github.com/skuza-oss/vodka/pull/2792) at 0fb9d2281c9c7f7f6c7a49bb26d19bab9e5c58d6. Seven targeted tests passed locally. No physical Arc validation yet.
+
 ### Local checks
 
 Eight GPU tests including WARP, two shader policy tests and a shader cache integration test passed. The separate vendor source scanner still flags the diagnostic string at ambient.rs line 2202 on both the original 0.8.9 tree and this branch. The scanner was left enabled and unchanged.

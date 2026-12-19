@@ -1,0 +1,192 @@
+diff --git a/crates/larp-gpu/src/pipeline/blobs.rs b/crates/larp-gpu/src/pipeline/blobs.rs
+index 3366aac..048e44f 100644
+--- a/crates/larp-gpu/src/pipeline/blobs.rs
++++ b/crates/larp-gpu/src/pipeline/blobs.rs
+@@ -1493,6 +1493,16 @@ mod tests {
+         assert!(note.contains("key-3") && !note.contains("key-4") && note.ends_with("2 more"));
+     }
+ 
++    #[test]
++    fn stalled_driver_snapshot_tells_an_empty_registry_and_each_call() {
++        let calls = Mutex::new(Vec::new());
++        assert_eq!(stall_snapshot(&calls), "pipelines: no creation running");
++        calls.lock().unwrap().push((7, "load", "abc graphics".to_owned(), 0));
++        let note = stall_snapshot(&calls);
++        assert!(note.starts_with("pipelines: load of abc graphics running for "), "{note}");
++        assert!(note.ends_with(" ms on thread 7") && !note.contains("more"), "{note}");
++    }
++
+     #[test]
+     fn only_graphics_and_mesh_record_warm_manifest_names() {
+         let _ = take_last_name();
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+index 432d53b..3ba48c2 100644
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -1798,8 +1798,9 @@ fn prior_draws() -> &'static HashSet<String> {
+ 
+ const MIN_COMPUTE_HISTORY: usize = 50;
+ 
+-fn preload_compute(lazy: bool, asked: bool, history: usize, known: bool, essential: bool) -> bool {
+-    !lazy || !asked || history < MIN_COMPUTE_HISTORY || known || essential
++fn preload_compute(lazy: bool, history: usize, known: bool, essential: bool, mode: ComputeMode) -> bool {
++    !lazy || mode == ComputeMode::All || known || essential
++        || (mode == ComputeMode::History && history < MIN_COMPUTE_HISTORY)
+ }
+ 
+ fn compute_history() -> &'static HashSet<String> {
+@@ -1807,10 +1808,42 @@ fn compute_history() -> &'static HashSet<String> {
+     HISTORY.get_or_init(super::created::dispatched)
+ }
+ 
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum ComputeMode { All, History, Cold }
++
++fn compute_mode_for(value: &str) -> ComputeMode {
++    match value.trim().to_ascii_lowercase().as_str() {
++        "1" | "on" | "true" | "yes" => ComputeMode::History,
++        "cold" => ComputeMode::Cold,
++        _ => ComputeMode::All,
++    }
++}
++
++fn compute_mode() -> ComputeMode {
++    static MODE: OnceLock<ComputeMode> = OnceLock::new();
++    *MODE.get_or_init(|| {
++        let mode = compute_mode_for(&std::env::var("LARP_LAZY_COMPUTE").unwrap_or_default());
++        if mode == ComputeMode::Cold {
++            tracing::info!("pipelines: cold selective compute, unknown nonessential pipelines wait for dispatch");
++        }
++        mode
++    })
++}
++
+ fn selective_compute() -> bool {
+-    static ENABLED: OnceLock<bool> = OnceLock::new();
+-    *ENABLED.get_or_init(|| std::env::var("LARP_LAZY_COMPUTE").is_ok_and(|v|
+-        matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")))
++    compute_mode() != ComputeMode::All
++}
++
++// Arc ANV #204: even a fresh cache can encounter pathological driver
++// compiles. Keep culling and observed dispatches eager. wait_until_ready
++// still waits for every deferred compute PSO when the title needs it.
++fn queue_on_creation(p: &Pending, lazy: bool) -> bool {
++    if p.computes() && lazy && selective_compute() {
++        let history = compute_history();
++        return preload_compute(true, history.len(), history.contains(p.key()),
++            p.shaders.iter().any(|shader| shader.cull), compute_mode());
++    }
++    preload_on_creation(lazy, p.computes(), p.preload_tier())
+ }
+ 
+ fn prior_quads() -> &'static HashSet<String> {
+@@ -1965,14 +1998,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
+     } else if plan.cuts {
+         mark_prediction(&p, lazy, true, false, &CUTS);
+     }
+-    let should_queue = if p.computes() && lazy && selective_compute() {
+-        let history = compute_history();
+-        preload_compute(true, true, history.len(), history.contains(p.key()),
+-            p.shaders.iter().any(|shader| shader.cull))
+-    } else {
+-        preload_on_creation(lazy, p.computes(), p.preload_tier())
+-    };
+-    if should_queue {
++    if queue_on_creation(&p, lazy) {
+         queue(&p);
+     }
+     if lazy && !p.computes() && prior_quads().contains(p.key()) {
+@@ -2148,7 +2174,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions, baseline: ProgressC
+                     related_preloads += 1;
+                 }
+             }
+-            if !preload_on_creation(lazy, p.computes(), p.preload_tier()) {
++            if !queue_on_creation(&p, lazy) {
+                 return;
+             }
+             if !no_hold() || drawn_keys.contains(p.key()) {
+@@ -2446,9 +2472,10 @@ fn stalled_jobs(
+ fn report_stall(waiting: u64, finished: u64) -> bool {
+     if waiting > STALLED_TAIL as u64 {
+         // A large backlog (#1142) says little about which jobs are active.
+-        // Avoid both the shared map scan and the driver registry lock.
++        // Upstream #2792: try-lock the bounded driver snapshot without scanning the shared map.
+         tracing::warn!(
+             waiting, finished,
++            driver = %super::blobs::stall_note(),
+             workers = WORKERS.load(Ordering::Relaxed),
+             workers_making = BUSY.load(Ordering::Relaxed),
+             title_threads_making = HERE_NOW.load(Ordering::Relaxed),
+@@ -4111,6 +4138,39 @@ mod tests {
+         }
+     }
+ 
++    /// The large-queue 30 s warning must carry the driver snapshot (#2774).
++    #[test]
++    fn large_queue_stall_warning_names_the_driver_calls() {
++        use std::sync::{Arc, Mutex};
++        use tracing::field::{Field, Visit};
++        use tracing::span::{Attributes, Id, Record};
++        use tracing::{Event, Metadata, Subscriber};
++
++        #[derive(Clone, Default)]
++        struct Fields(Arc<Mutex<Vec<(String, String)>>>);
++        impl Visit for Fields {
++            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
++                self.0.lock().unwrap().push((field.name().into(), format!("{value:?}")));
++            }
++        }
++        impl Subscriber for Fields {
++            fn enabled(&self, _: &Metadata<'_>) -> bool { true }
++            fn new_span(&self, _: &Attributes<'_>) -> Id { Id::from_u64(1) }
++            fn record(&self, _: &Id, _: &Record<'_>) {}
++            fn record_follows_from(&self, _: &Id, _: &Id) {}
++            fn event(&self, event: &Event<'_>) { event.record(&mut self.clone()) }
++            fn enter(&self, _: &Id) {}
++            fn exit(&self, _: &Id) {}
++        }
++
++        let fields = Fields::default();
++        let reported = tracing::subscriber::with_default(fields.clone(), || report_stall(5, 1));
++        assert!(reported);
++        let fields = fields.0.lock().unwrap();
++        let driver = fields.iter().find(|(name, _)| name == "driver");
++        assert!(driver.is_some_and(|(_, v)| v.starts_with("pipeline")), "{fields:?}");
++    }
++
+     #[test]
+     fn world_wait_is_bounded_and_marks_slow() {
+         let p = Arc::new(Pending::new(vec![test_shader("pixel", "0123456789abcdef")], None));
+@@ -4231,14 +4291,25 @@ mod tests {
+         assert!(pending.dropped.lock().unwrap().is_none());
+     }
+ 
++    #[test]
++    fn cold_compute_preserves_dispatch_and_culling() {
++        let cold = compute_mode_for(" COLD ");
++        assert!(!preload_compute(true, 0, false, false, cold));
++        assert!(preload_compute(false, 0, false, false, cold));
++        assert!(preload_compute(true, 0, false, true, cold));
++        assert!(preload_compute(true, 1, true, false, cold));
++        assert!(preload_compute(true, 0, false, false, compute_mode_for("1")));
++        assert!(preload_compute(true, 99, false, false, compute_mode_for("invalid")));
++    }
++
+     #[test]
+     fn peer_compute_preload_requires_opt_in_and_history() {
+-        assert!(preload_compute(false, true, 100, false, false));
+-        assert!(preload_compute(true, false, 100, false, false));
+-        assert!(preload_compute(true, true, 49, false, false));
+-        assert!(preload_compute(true, true, 50, true, false));
+-        assert!(preload_compute(true, true, 50, false, true));
+-        assert!(!preload_compute(true, true, 50, false, false));
++        assert!(preload_compute(false, 100, false, false, ComputeMode::History));
++        assert!(preload_compute(true, 100, false, false, ComputeMode::All));
++        assert!(preload_compute(true, 49, false, false, ComputeMode::History));
++        assert!(preload_compute(true, 50, true, false, ComputeMode::History));
++        assert!(preload_compute(true, 50, false, true, ComputeMode::History));
++        assert!(!preload_compute(true, 50, false, false, ComputeMode::History));
+     }
+ 
+     #[test]
