@@ -1,0 +1,8 @@
+{
+  "parts": 17,
+  "overlay_sha256": "c242d5c595b1b63ac1e1aadefdf0ed3fbdb56405e1d9dedd17a74718c99949f0",
+  "sync_source_tree": "5314591e84751e44d96772e75230734f3babc9db",
+  "source_tree": "5314591e84751e44d96772e75230734f3babc9db",
+  "release_version": "0.8.9",
+  "post_patches": []
+}

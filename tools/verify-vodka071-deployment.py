@@ -27,7 +27,10 @@ def expected(source):
 
 def digest(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+        return h.hexdigest()
 
 
 def verify(source, deployment, compiled=None):
