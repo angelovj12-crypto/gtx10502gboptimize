@@ -14,9 +14,9 @@ pressure level. That could delay the first texture-detail reduction by about
 
 ## Change
 
-The hot-sample threshold is reduced from 12 to 4. With the existing 250 ms
+The hot-sample threshold is reduced from 12 to 2. With the existing 250 ms
 sampling interval, sustained pressure can now raise one level in about
-1 second. The existing pressure levels, distance-based texture-band policy,
+500 ms at 4+ FPS (or the equivalent two sampled frames at lower frame rates). The existing pressure levels, distance-based texture-band policy,
 and 40-sample calm-down threshold are unchanged. This preserves hysteresis
 and the rule that far texture bands lose detail before nearby ones.
 
@@ -33,6 +33,6 @@ same-scene hardware A/B test.
 
 The existing `pressure_tests::refusals_raise_fast_and_calm_lowers_slowly`
 and `pressure_tests::the_card_past_its_target_thins_far_bands_only_and_holds`
-tests now exercise the four-sample ramp threshold. The test suite has not been
+tests now exercise the two-sample ramp threshold. The test suite has not been
 run in this environment; build and runtime verification on a Pascal GPU are
 still required before treating this as a release-ready fix.
